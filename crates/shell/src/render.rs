@@ -204,6 +204,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "rates" => What::Island(Island::Rates),
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
@@ -667,6 +668,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
+    let price = |sells, today| smooth_core::rates::Price { sells, today };
+    st.rates = Some(smooth_core::rates::Rates { dollar: price(51.62, 0.08), euro: price(55.3, -0.2), quarter: price(9957.0, -0.4), stamp: "2026-05-14 16:26:01".into() });
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);

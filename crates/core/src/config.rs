@@ -108,6 +108,7 @@ pub enum Island {
     Network,
     Ai,
     Github,
+    Rates,
     ScreenTime,
     Wallpaper,
     Tray,
@@ -125,6 +126,7 @@ impl Island {
         Island::Network,
         Island::Ai,
         Island::Github,
+        Island::Rates,
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
@@ -625,6 +627,14 @@ mod tests {
         assert!(!c.bar.shows(Island::Cpu), "a screen that has no bar shows nothing");
         c.bar.order_for_mut(false).push(Island::Github);
         assert_eq!(c.bar.order.last(), Some(&Island::Github), "with one bar, there is one list");
+    }
+    #[test]
+    fn rates_are_only_shown_when_asked_for() {
+        // Whoever has the island goes online for it, so it is never there by itself.
+        assert!(!Config::default().bar.shows(Island::Rates));
+        let c = Config::parse("[bar]\norder = [\"rates\", \"pill\"]");
+        assert!(c.bar.shows(Island::Rates));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn languages_round_trip() {

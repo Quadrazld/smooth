@@ -9,7 +9,9 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::rates::{lira, percent as change, Price, Rates};
 use smooth_core::{rect, Rect};
+use std::cmp::Ordering;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -101,6 +103,14 @@ fn detail(st: &State, i: Island) -> String {
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
+        Island::Rates => st.rates.as_ref().map_or("Henüz fiyat yok".into(), |r| {
+            let way = |p: &Price| match p.moved() {
+                Ordering::Greater => format!(", bugün {} yükseldi", change(p.today)),
+                Ordering::Less => format!(", bugün {} düştü", change(p.today)),
+                Ordering::Equal => String::new(),
+            };
+            prices(r).map(|(_, name, p)| format!("{name} {} TL{}", lira(p.sells), way(p))).join("; ")
+        }),
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         _ => String::new(),
     }
@@ -137,6 +147,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
+        Island::Rates => Some((super::settings::island_name(i).into(), Act::Toggle(What::Widget(i)))),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
@@ -180,6 +191,24 @@ pub fn limit(ai: &Ai, used: f32) -> String {
 }
 pub fn speed(v: f64) -> String {
     format!("{}{}", bytes(v as u64), tr("/s"))
+}
+
+/// What the island of prices shows, in its order: sign, name, price. Gold has a coin for a sign.
+pub fn prices(r: &Rates) -> [(&'static str, &'static str, &Price); 3] {
+    [("$", "Dolar", &r.dollar), ("€", "Euro", &r.euro), ("", "Çeyrek altın", &r.quarter)]
+}
+/// The way a price has gone today; nothing if it has not moved.
+pub fn arrow(c: &Palette, p: &Price) -> (&'static str, Color) {
+    match p.moved() {
+        Ordering::Greater => ("▲", c.good),
+        Ordering::Less => ("▼", c.bad),
+        Ordering::Equal => ("", c.dim),
+    }
+}
+pub fn coin(ui: &mut Ui, r: Rect) {
+    let (gold, edge) = (smooth_core::color::rgb(0xe8b93a), smooth_core::color::rgb(0x9a6d10));
+    ui.p.circle(r.cx(), r.cy(), 7.0, gold);
+    ui.p.ring(r.cx(), r.cy(), 4.6, 1.2, 1.0, edge, edge);
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -418,6 +447,24 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let level = st.github.iter().find(|d| d.0 == day.add(-i)).map_or(0, |d| d.1);
                 f.add(10.0, |ui, r| ui.p.fill(r.center(10.0, 10.0), 3.0, level_color(&c, level)));
                 f.gap(if i > 0 { 3.0 } else { 0.0 });
+            }
+        }
+        Island::Rates => {
+            let known = st.rates.as_ref().map(prices);
+            for (n, (sign, like)) in [("$", "88,88"), ("€", "88,88"), ("", "8.888")].into_iter().enumerate() {
+                f.gap(if n > 0 { 9.0 } else { 0.0 });
+                if sign.is_empty() {
+                    f.add(15.0, coin);
+                } else {
+                    f.text(sign, 13.0, 600, c.dim);
+                }
+                f.gap(5.0);
+                let price = known.map(|k| k[n].2);
+                f.sized(&price.map_or("–".into(), |p| lira(p.sells)), like, 13.0, 600, if price.is_some() { c.text } else { c.dim });
+                f.gap(2.0);
+                // The arrow keeps its place, so that the island stays as wide without one.
+                let (way, col) = price.map_or(("", c.dim), |p| arrow(&c, p));
+                f.sized(way, "▲", 9.0, 400, col);
             }
         }
         Island::ScreenTime => {

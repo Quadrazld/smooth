@@ -67,6 +67,14 @@ fn network_answers() {
         |t| drop(feeds::weather(t)),
     );
     feed(&[r#"<td data-date="2026-12-24" id="c-1" data-level="2"></td><tool-tip for="c-1">13 contributions on December 24th.</tool-tip>"#], |t| drop(feeds::contributions(t)));
+    feed(
+        &[r#"{"Update_Date":"2026-12-27 23:26:01","USD":{"Buying":51.6108,"Selling":51.6242},"EUR":{"Buying":55.2617,"Selling":55.2974},"CEYREKALTIN":{"Selling":9957,"Change":-0.4,"Buying":9845}}"#],
+        |t| {
+            if let Some(r) = rates::read(t) {
+                let _ = (r.time().len(), rates::lira(r.quarter.sells), rates::percent(r.quarter.today));
+            }
+        },
+    );
     feed(&["\"libraryfolders\"\n{\n \"0\"\n {\n  \"path\"\t\t\"C:\\\\Games\"\n }\n}"], |t| assert!(feeds::vdf(t, "path").len() < 100));
 }
 

@@ -69,6 +69,7 @@ pub enum Tick {
     Weather,
     Calendars,
     Github,
+    Rates,
     Limits,
     Agents,
     /// Is there a new version?
@@ -96,6 +97,8 @@ struct TrayMenu {
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
+/// How long prices are good for. The source works them out about every ten minutes.
+const RATES: Duration = Duration::from_secs(15 * 60);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
@@ -171,6 +174,8 @@ pub struct App {
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
+    /// When the prices are to be asked for again, if somebody can see them then.
+    rates_due: Instant,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -292,6 +297,7 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
+            rates_due: Instant::now(),
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -380,6 +386,14 @@ impl App {
     }
     pub fn cancel(&mut self, t: Tick) {
         self.timers.retain(|x| x.0 != t);
+    }
+    /// Ask for the prices that much later, unless nobody can see them.
+    fn rates_again(&mut self, wait: Duration) {
+        self.rates_due = Instant::now() + wait;
+        if self.waiting(Tick::Rates) {
+            self.cancel(Tick::Rates);
+            self.at(Tick::Rates, self.rates_due);
+        }
     }
     pub fn waiting(&self, t: Tick) -> bool {
         self.timers.iter().any(|x| x.0 == t)
@@ -508,6 +522,13 @@ impl App {
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+        }
+        // Prices are asked for only while their island is on a screen. Coming back early does not ask again.
+        let here = |s: &Overlay| s.side == Side::Here && s.surface(Slot::Bar(Island::Rates)).is_some();
+        if self.visible && !self.game && self.screens.iter().any(here) {
+            self.at(Tick::Rates, self.rates_due);
+        } else {
+            self.cancel(Tick::Rates);
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -672,6 +693,11 @@ impl App {
                     self.after(Tick::Github, 60 * 60_000);
                 }
             }
+            Tick::Rates => {
+                jobs::rates(&self.link);
+                self.rates_due = Instant::now() + RATES;
+                self.at(Tick::Rates, self.rates_due);
+            }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.shows(Island::Ai) { 60_000 } else { 600_000 });
@@ -776,6 +802,7 @@ impl App {
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
                 }
+                self.rates_again(Duration::from_secs(8));
                 let _ = self.to.net.send(net::Cmd::Refresh);
                 self.power();
                 self.refresh_power();
@@ -1111,6 +1138,13 @@ impl App {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
+            Msg::Rates(Some(r)) => {
+                st.rates = Some(r);
+                self.dirty |= topic::RATES;
+            }
+            // Old prices will do for a while; without any, perhaps there is no network yet.
+            Msg::Rates(None) if st.rates.is_none() => self.rates_again(Duration::from_secs(60)),
+            Msg::Rates(None) => {}
             Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.

@@ -189,9 +189,18 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
+        Island::Rates => "Kurlar",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+    }
+}
+
+/// Said under the name of an island that goes online.
+fn island_sub(i: Island) -> &'static str {
+    match i {
+        Island::Rates => "15 dakikada bir finans.truncgil.com'a sorar",
+        _ => "",
     }
 }
 
@@ -271,7 +280,7 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                l.switch(island_name(i), island_sub(i), on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
             if let Some(other) = cfg.bar.other.as_ref().filter(|_| cfg.bar.all_screens) {
                 l.section(tr("Islands on other screens"));
@@ -302,7 +311,11 @@ fn rows(l: &mut List, p: Page) {
                             );
                         }))
                     };
-                    l.choose(island_name(i), "", &[(tr("Off").to_string(), at == 0, to(0)), ("←".to_string(), at == 1, to(1)), ("↔".to_string(), at == 2, to(2)), ("→".to_string(), at == 3, to(3))]);
+                    l.choose(
+                        island_name(i),
+                        island_sub(i),
+                        &[(tr("Off").to_string(), at == 0, to(0)), ("←".to_string(), at == 1, to(1)), ("↔".to_string(), at == 2, to(2)), ("→".to_string(), at == 3, to(3))],
+                    );
                 }
             }
             if cfg.bar.shows(Island::Disk) {
@@ -503,6 +516,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note("Kurlar adasını çubuğa eklerseniz dolar, euro ve çeyrek altın fiyatları finans.truncgil.com adresinden alınır. Ada kapalıyken istek yapılmaz.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

@@ -5,6 +5,7 @@ use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
+use smooth_core::rates::{lira, percent as change};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
@@ -32,6 +33,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
+            Island::Rates => (320.0, PAD * 2.0 + 30.0 + 3.0 * 54.0 + 20.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
@@ -132,6 +134,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
+        Island::Rates => rates(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
@@ -354,6 +357,37 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     if p.spare > 0 {
         ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
     }
+}
+
+fn rates(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    title(ui, &mut a, "Kurlar", "Satış, TL");
+    let Some(r) = &st.rates else {
+        ui.empty(a, g::GLOBE, "Henüz fiyat yok", "Bağlantı kurulunca burada görünür");
+        return;
+    };
+    for (sign, name, p) in prices(r) {
+        let row = a.cut_top(54.0).inset(0.0, 3.0);
+        ui.card(row);
+        let mut q = row.inset(14.0, 0.0);
+        let at = q.cut_left(18.0);
+        if sign.is_empty() {
+            coin(ui, at);
+        } else {
+            ui.center(sign, at, 15.0, 600, c.dim);
+        }
+        q.cut_left(10.0);
+        let (way, col) = arrow(&c, p);
+        ui.right(way, q.cut_right(16.0), 10.0, 400, col);
+        let mut price = q.cut_right(110.0);
+        if !way.is_empty() {
+            ui.right(&format!("bugün {}", change(p.today)), rect(price.x, price.y + 26.0, price.w, 16.0), 11.5, 400, c.faint);
+            price = rect(price.x, price.y + 6.0, price.w, 20.0);
+        }
+        ui.right(&lira(p.sells), price, 15.0, 600, c.text);
+        ui.text(name, q, 13.0, 400, c.text);
+    }
+    ui.text(&format!("finans.truncgil.com, {}", r.time()), a.cut_bottom(16.0), 11.5, 400, c.faint);
 }
 
 fn github(ui: &mut Ui, mut a: Rect) {
