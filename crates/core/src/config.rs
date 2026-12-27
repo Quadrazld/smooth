@@ -352,7 +352,19 @@ pub struct LyricsCfg {
 }
 impl LyricsCfg {
     pub fn wants(&self, source: &str) -> bool {
-        self.on && self.apps.contains(&crate::song::player(source))
+        self.on && self.chosen(source)
+    }
+    /// Names from before all browsers had one between them still count.
+    pub fn chosen(&self, source: &str) -> bool {
+        let p = crate::song::player(source);
+        self.apps.iter().any(|a| crate::song::player(a) == p)
+    }
+    pub fn choose(&mut self, source: &str, on: bool) {
+        let p = crate::song::player(source);
+        self.apps.retain(|a| crate::song::player(a) != p);
+        if on {
+            self.apps.push(p);
+        }
     }
 }
 
@@ -667,7 +679,12 @@ mod tests {
         // Aeri only, unless others are chosen as well.
         assert!(c.lyrics.wants("ytm-rs.exe") && !c.lyrics.wants("Brave") && !c.lyrics.wants(""));
         c.lyrics.apps.push("brave".into());
-        assert!(c.lyrics.wants("Brave"));
+        assert!(c.lyrics.wants("Brave") && c.lyrics.wants("MSEdge") && !c.lyrics.wants("Spotify.exe"));
+        c.lyrics.choose("browser", false);
+        assert!(!c.lyrics.wants("Brave") && c.lyrics.wants("ytm-rs.exe"));
+        c.lyrics.choose("Spotify.exe", true);
+        c.lyrics.choose("spotify", true);
+        assert_eq!(c.lyrics.apps, ["aeri", "spotify"]);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         assert_eq!(Config::parse("[lyrics]\non = \"maybe\"\npill = false\n").lyrics, LyricsCfg { pill: false, ..Default::default() });
     }

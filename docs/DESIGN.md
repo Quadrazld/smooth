@@ -239,6 +239,8 @@ It is off from the start, because somebody else learns what is playing. Nothing 
 can be seen: in the home panel, or in the pill. The clock is not polled either. The position Windows told is carried on, and there is one timer, for the moment the next line begins;
 paused or out of sight there is none.
 
+All browsers count as one player, and Windows does not say whether a video is a song. So outside Aeri only what lasts up to fifteen minutes is asked about.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its

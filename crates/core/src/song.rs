@@ -279,9 +279,45 @@ pub fn player(source: &str) -> String {
     if s == "ytm-rs" || s == "aeri" || s.ends_with(".aeri") {
         return AERI.into();
     }
+    // From the Store it is `SpotifyAB.SpotifyMusic_…!Spotify`.
+    if s.starts_with("spotify") {
+        return SPOTIFY.into();
+    }
+    // `Chrome.UserData.Profile1`, `Brave._crx_…`, `OperaSoftware.OperaGXWebBrowser.…`
+    if s.split(|c: char| !c.is_alphanumeric()).next().is_some_and(|w| BROWSERS.contains(&w)) {
+        return BROWSER.into();
+    }
     s.into()
 }
 pub const AERI: &str = "aeri";
+pub const SPOTIFY: &str = "spotify";
+/// Whichever browser it is: people change them, and the song is the same.
+pub const BROWSER: &str = "browser";
+/// How the ids of browsers begin. Firefox and Zen are known to Windows by a number.
+const BROWSERS: &[&str] = &[
+    "brave",
+    "chrome",
+    "chromium",
+    "msedge",
+    "microsoftedge",
+    "firefox",
+    "308046b0af4a39cb",
+    "zen",
+    "f0dc299d809b9700",
+    "opera",
+    "operasoftware",
+    "vivaldi",
+    "thebrowsercompany",
+    "librewolf",
+    "waterfox",
+];
+
+/// Nothing longer is asked about: that is a film, a stream or a podcast.
+const LONGEST: f64 = 15.0 * 60.0;
+/// Could it be a song? Aeri plays nothing else; the others have to say how long it is.
+pub fn likely(source: &str, seconds: f64) -> bool {
+    player(source) == AERI || (1.0..=LONGEST).contains(&seconds)
+}
 
 #[cfg(test)]
 mod tests {
@@ -375,9 +411,16 @@ mod tests {
         for s in ["ytm-rs.exe", "YTM-RS.EXE", r"C:\Users\x\Programs\ytm-rs\ytm-rs.exe", "Aeri", "aeri.exe", "app.aeri"] {
             assert_eq!(player(s), AERI, "{s}");
         }
-        assert_eq!(
-            [player("Brave"), player("Spotify.exe"), player("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), player("")],
-            ["brave", "spotify", "spotifyab.spotifymusic_zpdnekdrzrea0!spotify", ""]
-        );
+        assert_eq!([player("foobar2000.exe"), player("Spotify.exe"), player("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), player("")], ["foobar2000", SPOTIFY, SPOTIFY, ""]);
+        for s in ["Brave", "Chrome.UserData.Profile1", "Brave._crx_abc", "MSEdge", "308046B0AF4A39CB", "firefox.exe", "OperaSoftware.OperaGXWebBrowser.1734787025", "Vivaldi.X1", BROWSER] {
+            assert_eq!(player(s), BROWSER, "{s}");
+        }
+        assert_eq!(player("Zenith"), "zenith");
+    }
+    #[test]
+    fn films_and_streams_are_no_songs() {
+        assert!(likely("Brave", 233.0) && likely("Spotify.exe", 900.0));
+        assert!(!likely("Brave", 0.0) && !likely("Brave", 3600.0) && !likely("Spotify.exe", 3600.0) && !likely("Brave", f64::NAN) && !likely("Brave", f64::INFINITY));
+        assert!(likely("ytm-rs.exe", 0.0) && likely("ytm-rs.exe", 1400.0));
     }
 }

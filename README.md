@@ -160,7 +160,7 @@ else talks to the network only once you switch it on:
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Exchange rates and gold | nothing about you or your computer, to [Truncgil](https://finans.truncgil.com), while the *Kurlar* island is on the bar |
-| Song lyrics | artist, title and length of the song that is playing, to [LRCLIB](https://lrclib.net) and, if it does not have them, to [Unison](https://unison.betterlyrics.org); only for the players you choose |
+| Song lyrics | artist, title and length of the song that is playing, to [LRCLIB](https://lrclib.net) and, if it does not have them, to [Unison](https://unison.betterlyrics.org); only for the players you choose. In a browser that is every video of up to 15 minutes |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
 

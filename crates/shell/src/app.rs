@@ -409,7 +409,7 @@ impl App {
     }
     /// Another song may be playing, or its words may be wanted now.
     fn song_changed(&mut self) {
-        let t = self.st.track.as_ref().filter(|t| self.st.cfg.lyrics.wants(&t.app));
+        let t = self.st.track.as_ref().filter(|t| self.st.cfg.lyrics.wants(&t.app) && smooth_core::song::likely(&t.app, t.duration));
         let song = t.map(|t| smooth_core::song::guesses(&t.title, &t.artist, t.duration)).unwrap_or_default();
         if song != self.st.words.song {
             self.st.words = Words { song, ..Default::default() };

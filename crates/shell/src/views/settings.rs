@@ -204,13 +204,13 @@ fn island_sub(i: Island) -> &'static str {
     }
 }
 
-/// The players whose songs can have words: Aeri, those chosen before, and whatever offers something to play now.
+/// The players whose songs can have words: the usual ones, those chosen before, and whatever offers something to play now.
 fn players(st: &State) -> Vec<(String, String)> {
-    use smooth_core::song::{player, AERI};
-    let mut all = vec![(AERI.to_string(), "Aeri".to_string())];
+    use smooth_core::song::{player, AERI, BROWSER, SPOTIFY};
+    let mut all = [(AERI, "Aeri"), (SPOTIFY, "Spotify"), (BROWSER, "Tarayıcı")].map(|(k, n)| (k.to_string(), n.to_string())).to_vec();
     let now = st.players.iter().map(|p| p.app.as_str()).chain(st.track.as_ref().map(|t| t.app.as_str()));
     let named = now.map(|a| (player(a), st.app_name(a)));
-    for (key, name) in named.chain(st.cfg.lyrics.apps.iter().map(|k| (k.clone(), smooth_core::i18n::capital(k)))) {
+    for (key, name) in named.chain(st.cfg.lyrics.apps.iter().map(|k| (player(k), smooth_core::i18n::capital(k)))) {
         if !key.is_empty() && !all.iter().any(|x| x.0 == key) {
             all.push((key, name));
         }
@@ -365,8 +365,9 @@ fn rows(l: &mut List, p: Page) {
             if cfg.lyrics.on {
                 l.toggle("Söylenen satır çubukta da görünsün", "Şarkı çalarken, ortadaki adada", cfg.lyrics.pill, |c| c.lyrics.pill ^= true);
                 for (key, name) in players(st) {
-                    let on = cfg.lyrics.apps.contains(&key);
-                    l.switch(&name, "Bu uygulamada çalanlar için", on, Act::Set(Rc::new(move |c| if on { c.lyrics.apps.retain(|x| *x != key) } else { c.lyrics.apps.push(key.clone()) })));
+                    let on = cfg.lyrics.chosen(&key);
+                    let about = if key == smooth_core::song::BROWSER { "Brave, Chrome, Edge, Firefox, Opera… 15 dakikadan kısa her video sorulur" } else { "Bu uygulamada çalanlar için" };
+                    l.switch(&name, about, on, Act::Set(Rc::new(move |c| c.lyrics.choose(&key, !on))));
                 }
                 l.note("Başka bir uygulama, içinde bir şey çalarken bu listeye gelir. Sözler bu bilgisayarda saklanır, aynı şarkı bir daha sorulmaz.");
             }
@@ -541,7 +542,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.note("Kurlar adasını çubuğa eklerseniz dolar, euro ve çeyrek altın fiyatları finans.truncgil.com adresinden alınır. Ada kapalıyken istek yapılmaz.");
-            l.note("Şarkı sözlerini açarsanız çalan şarkının adı, sanatçısı ve süresi lrclib.net adresine, orada yoksa unison.betterlyrics.org adresine sorulur. Yalnızca seçtiğiniz uygulamalar için. Kapalıyken istek yapılmaz.");
+            l.note("Şarkı sözlerini açarsanız çalan şarkının adı, sanatçısı ve süresi lrclib.net adresine, orada yoksa unison.betterlyrics.org adresine sorulur. Yalnızca seçtiğiniz uygulamalar için; tarayıcı seçiliyse 15 dakikaya kadar her video sorulur. Kapalıyken istek yapılmaz.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
