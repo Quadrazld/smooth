@@ -10,6 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::battery::{Held, Warned};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
@@ -72,6 +73,7 @@ pub enum Tick {
     Calendars,
     Github,
     Rates,
+    Batteries,
     /// Look for the words of the song.
     Lyrics,
     /// The next line of them begins.
@@ -105,6 +107,8 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How long prices are good for. The source works them out about every ten minutes.
 const RATES: Duration = Duration::from_secs(15 * 60);
+/// How often devices are asked for their battery.
+const BATTERIES: Duration = Duration::from_secs(60);
 /// A song is asked about once it has played for so long: whoever skips through a list wants none of them, and
 /// players tell the length a moment after the title.
 const SETTLED: Duration = Duration::from_millis(800);
@@ -187,6 +191,10 @@ pub struct App {
     agents_at: Option<(u64, std::time::SystemTime)>,
     /// When the prices are to be asked for again, if somebody can see them then.
     rates_due: Instant,
+    /// The same for the batteries of devices.
+    batteries_due: Instant,
+    held: Held,
+    warned: Warned,
     /// When the words of the song are to be looked for, if somebody can see them then.
     words_due: Instant,
     // The pointer and the keyboard.
@@ -315,6 +323,9 @@ impl App {
             used_up: HashMap::new(),
             agents_at: None,
             rates_due: Instant::now(),
+            batteries_due: Instant::now(),
+            held: Held::default(),
+            warned: Warned::default(),
             words_due: Instant::now(),
             hover: None,
             pointer: None,
@@ -581,6 +592,16 @@ impl App {
         } else {
             self.cancel(Tick::Rates);
         }
+        // So are devices for their battery. With nothing to show the island is not there, although it is wanted.
+        let wanted = |s: &Overlay| {
+            let mine = self.st.cfg.bar.order_for(s.ctx.monitor == self.st.main).contains(&Island::Battery);
+            s.side == Side::Here && mine && (self.st.gauges.is_empty() || s.surface(Slot::Bar(Island::Battery)).is_some())
+        };
+        if self.visible && !self.game && self.screens.iter().any(wanted) {
+            self.at(Tick::Batteries, self.batteries_due);
+        } else {
+            self.cancel(Tick::Batteries);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -748,6 +769,11 @@ impl App {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
                     self.after(Tick::Github, 60 * 60_000);
                 }
+            }
+            Tick::Batteries => {
+                jobs::batteries(&self.link);
+                self.batteries_due = Instant::now() + BATTERIES;
+                self.at(Tick::Batteries, self.batteries_due);
             }
             Tick::Rates => {
                 jobs::rates(&self.link);
@@ -1241,6 +1267,14 @@ impl App {
             // Old prices will do for a while; without any, perhaps there is no network yet.
             Msg::Rates(None) if st.rates.is_none() => self.rates_again(Duration::from_secs(60)),
             Msg::Rates(None) => {}
+            Msg::Batteries(all) => {
+                let now = self.held.take(all, util::now());
+                if st.gauges != now {
+                    st.gauges = now;
+                    self.dirty |= topic::BATTERIES;
+                }
+                self.warn_batteries();
+            }
             Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
@@ -2015,6 +2049,18 @@ impl App {
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
+    }
+    /// Say once which devices are about to run out. While nobody wants to be disturbed it waits.
+    fn warn_batteries(&mut self) {
+        if !self.st.cfg.alerts.battery || self.quiet() {
+            return;
+        }
+        let low: Vec<_> = self.warned.look(&self.st.gauges).into_iter().map(|g| (g.warning(), g.said())).collect();
+        match &low[..] {
+            [] => {}
+            [(title, body)] => self.say(title, body),
+            all => self.say("Pili azalanlar", &all.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(", ")),
+        }
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {

@@ -1,0 +1,181 @@
+//! Asking a USB device something and hearing its answer. Only devices named by the caller are opened, and only for one question.
+use smooth_core::battery::*;
+use std::time::{Duration, Instant};
+use windows::core::*;
+use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+use windows::Win32::Devices::HumanInterfaceDevice::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::System::IO::*;
+
+/// A piece of a device that is there now, by its path.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    path: String,
+}
+/// The pieces of one product. `part` is what the path says of the interface, such as `mi_03`; nothing is opened to find out.
+pub fn find(vendor: u16, product: u16, part: &str) -> Vec<Place> {
+    let start = format!("vid_{vendor:04x}&pid_{product:04x}");
+    all().into_iter().filter(|p| ours(p, &start, part)).map(|path| Place { path }).collect()
+}
+fn ours(path: &str, start: &str, part: &str) -> bool {
+    // `\\?\hid#vid_1038&pid_227e&mi_03#8&33709e2c&0&0000#{…}`
+    let p = path.to_lowercase();
+    p.split('#').nth(1).and_then(|p| p.strip_prefix(start)).is_some_and(|rest| if part.is_empty() { rest.is_empty() } else { rest.strip_prefix('&').is_some_and(|r| r == part) })
+}
+fn all() -> Vec<String> {
+    unsafe {
+        let mut n = 0;
+        if CM_Get_Device_Interface_List_SizeW(&mut n, &GUID_DEVINTERFACE_HID, None, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || n == 0 {
+            return vec![];
+        }
+        let mut b = vec![0u16; n as usize];
+        if CM_Get_Device_Interface_ListW(&GUID_DEVINTERFACE_HID, None, &mut b, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
+            return vec![];
+        }
+        b.split(|c| *c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+    }
+}
+
+struct Owned(HANDLE);
+impl Drop for Owned {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Open for the length of a conversation.
+pub struct Talk {
+    device: Owned,
+    event: Owned,
+    /// Longest report in and out, with its number.
+    pub input: usize,
+    pub output: usize,
+    /// Page and number of its use.
+    pub usage: (u16, u16),
+}
+impl Talk {
+    pub fn open(p: &Place) -> Result<Talk> {
+        unsafe {
+            let path = HSTRING::from(&p.path);
+            // Others, such as the maker's own program, keep it open as well.
+            let device = Owned(CreateFileW(&path, (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None)?);
+            let event = Owned(CreateEventW(None, true, false, None)?);
+            let mut data = PHIDP_PREPARSED_DATA::default();
+            if !HidD_GetPreparsedData(device.0, &mut data) {
+                return Err(Error::from_thread());
+            }
+            let mut c = HIDP_CAPS::default();
+            let ok = HidP_GetCaps(data, &mut c) == HIDP_STATUS_SUCCESS;
+            HidD_FreePreparsedData(data);
+            if !ok {
+                return Err(E_FAIL.into());
+            }
+            Ok(Talk { device, event, input: c.InputReportByteLength as usize, output: c.OutputReportByteLength as usize, usage: (c.UsagePage, c.Usage) })
+        }
+    }
+    /// Finish an operation that was started, or call it off.
+    unsafe fn wait(&self, o: &OVERLAPPED, until: Instant) -> Option<usize> {
+        unsafe {
+            let ms = until.saturating_duration_since(Instant::now()).as_millis() as u32;
+            if WaitForSingleObject(self.event.0, ms) != WAIT_OBJECT_0 {
+                let _ = CancelIoEx(self.device.0, Some(o));
+            }
+            // Whatever happened, the buffer is ours again only when this returns.
+            let mut n = 0;
+            GetOverlappedResult(self.device.0, o, &mut n, true).ok()?;
+            Some(n as usize)
+        }
+    }
+    fn begun(r: Result<()>) -> bool {
+        r.is_ok() || r.is_err_and(|e| e.code() == ERROR_IO_PENDING.to_hresult())
+    }
+    /// Send a report, filled up with zeros, and wait for the one that answers it. Reports carry their number in front, also if it is 0.
+    /// What others have asked is answered here too, so `mine` has to look closely.
+    pub fn ask(&self, report: &[u8], mine: impl Fn(&[u8]) -> bool, patience: Duration) -> Option<Vec<u8>> {
+        if report.len() > self.output || self.input == 0 {
+            return None;
+        }
+        let until = Instant::now() + patience;
+        let mut out = report.to_vec();
+        out.resize(self.output, 0);
+        // Windows keeps what arrives between two reads, from the moment of opening.
+        unsafe {
+            let mut o = OVERLAPPED { hEvent: self.event.0, ..Default::default() };
+            let _ = ResetEvent(self.event.0);
+            if !Self::begun(WriteFile(self.device.0, Some(&out), None, Some(&mut o))) || self.wait(&o, until)? != out.len() {
+                return None;
+            }
+        }
+        while Instant::now() < until {
+            let mut b = vec![0u8; self.input];
+            let n = unsafe {
+                let mut o = OVERLAPPED { hEvent: self.event.0, ..Default::default() };
+                let _ = ResetEvent(self.event.0);
+                if !Self::begun(ReadFile(self.device.0, Some(&mut b), None, Some(&mut o))) {
+                    return None;
+                }
+                self.wait(&o, until)?
+            };
+            b.truncate(n);
+            if mine(&b) {
+                return Some(b);
+            }
+        }
+        None
+    }
+}
+
+/// The batteries of the devices that have their own receiver and whose language is known. Each is asked once, nothing is ever set.
+pub fn batteries() -> Vec<Reading> {
+    // A mouse that has to wake up first takes about 0.7 s.
+    const SOON: Duration = Duration::from_millis(1000);
+    let mut out = vec![];
+    if let Some(p) = find(STEELSERIES, NOVA_7_GEN_2, "mi_03").first() {
+        let heard = match Talk::open(p).ok().filter(|t| t.usage == (0xffc0, 1)).map(|t| t.ask(&NOVA_ASK, nova_answers, SOON)) {
+            Some(Some(r)) => nova(&r).map_or(Heard::Nothing, Heard::Power),
+            Some(None) => Heard::Silence,
+            None => Heard::Nothing,
+        };
+        out.push(Reading { id: "nova-7-gen-2".into(), name: "Arctis Nova 7 Gen 2".into(), kind: Kind::Headset, heard });
+    }
+    if let Some(p) = find(LOGITECH, G_PRO_RECEIVER, "mi_02&col02").first() {
+        let heard = Talk::open(p).ok().filter(|t| t.usage == (0xff00, 2)).map_or(Heard::Nothing, |t| {
+            for f in Feature::ALL {
+                let ask = f.find();
+                // The receiver drops a question that comes while another program asks, so there is a second try.
+                // Silence after that means it is asleep: it would not answer the other questions either.
+                let once = || t.ask(&ask, |r| hidpp_answers(&ask, r), SOON);
+                let Some(r) = once().or_else(once) else { return Heard::Silence };
+                if let Some(at) = hidpp_place(&ask, &r) {
+                    let ask = f.ask(at);
+                    return match t.ask(&ask, |r| hidpp_answers(&ask, r), SOON) {
+                        Some(r) => f.read(&r).map_or(Heard::Nothing, Heard::Power),
+                        None => Heard::Silence,
+                    };
+                }
+            }
+            Heard::Nothing
+        });
+        out.push(Reading { id: "g-pro-wireless".into(), name: "G PRO Wireless".into(), kind: Kind::Mouse, heard });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_named_piece_is_ours() {
+        let head = r"\\?\HID#VID_1038&PID_227E&MI_03#8&33709e2c&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        assert!(ours(head, "vid_1038&pid_227e", "mi_03"));
+        assert!(!ours(head, "vid_1038&pid_227e", "mi_0") && !ours(head, "vid_1038&pid_227e", "") && !ours(head, "vid_1038&pid_227", "mi_03"));
+        let mouse = r"\\?\hid#vid_046d&pid_c539&mi_02&col02#8&235dfeeb&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        assert!(ours(mouse, "vid_046d&pid_c539", "mi_02&col02") && !ours(mouse, "vid_046d&pid_c539", "mi_02"));
+        assert!(!ours("", "vid_046d&pid_c539", ""));
+    }
+}

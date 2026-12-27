@@ -205,6 +205,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "rates" => What::Island(Island::Rates),
+        "battery" => What::Island(Island::Battery),
         "player-app" | "player-browser" | "pill-player" => {
             let (exe, id) = if name == "player-browser" { (r"C:\Edge\msedge.exe", "MSEdge") } else { (r"C:\Program Files\Notes\notes.exe", "Notes") };
             if let Some(a) = st.apps.iter_mut().find(|a| a.id == id) {
@@ -640,7 +641,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery, ..Default::default() };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
@@ -715,6 +716,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
+    let gauge = |name: &str, kind, percent, exact, charging| {
+        let power = smooth_core::battery::Power { percent, exact, charging };
+        smooth_core::battery::Gauge { id: name.into(), name: name.into(), kind, power }
+    };
+    use smooth_core::battery::Kind as Device;
+    st.gauges = vec![gauge("Headphones", Device::Headset, 64, true, true), gauge("Mouse", Device::Mouse, 89, false, false), gauge("Phone", Device::Phone, 12, true, false)];
     let price = |sells, today| smooth_core::rates::Price { sells, today };
     st.rates = Some(smooth_core::rates::Rates { dollar: price(51.62, 0.08), euro: price(55.3, -0.2), quarter: price(9957.0, -0.4), stamp: "2026-05-14 16:26:01".into() });
     for d in 0..7 {

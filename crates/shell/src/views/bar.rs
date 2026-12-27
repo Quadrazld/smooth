@@ -4,6 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
+use smooth_core::battery::{Gauge, Kind as Device};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
@@ -154,7 +155,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Status | Island::Apps | Island::Tray | Island::Battery => None,
     }
 }
 
@@ -292,6 +293,51 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+/// The devices whose battery is known, each with five bars. Without any, the island has no width and is not there.
+fn batteries(f: &mut Flow, st: &State) {
+    if st.gauges.is_empty() {
+        return;
+    }
+    f.gap(5.0);
+    for d in &st.gauges {
+        let bolt = if d.power.charging { 12.0 } else { 0.0 };
+        f.add(56.0 + bolt, |ui, r| {
+            let s = ui.spot(r.inset(0.0, 4.0), &d.said(), 16.0, Act::None);
+            s.alt = Act::Open(What::Menu(Menu::Bar));
+            s.tip = Some(d.said());
+            let mut q = r.inset(7.0, 0.0);
+            ui.p.icon(device_glyph(d.kind), q.cut_left(16.0), 15.0, ui.c.text);
+            q.cut_left(3.0);
+            five_bars(ui, q.cut_left(23.0), d);
+            if d.power.charging {
+                ui.p.icon(g::BOLT, q, 11.0, ui.c.good);
+            }
+        });
+    }
+    f.gap(5.0);
+}
+fn device_glyph(k: Device) -> char {
+    match k {
+        Device::Headset => g::HEADPHONES,
+        Device::Mouse => g::MOUSE,
+        Device::Keyboard => g::KEYBOARD,
+        Device::Gamepad => g::GAMEPAD,
+        Device::Phone => g::PHONE,
+        Device::Other => g::BLUETOOTH,
+    }
+}
+fn five_bars(ui: &mut Ui, r: Rect, d: &Gauge) {
+    let c = ui.c;
+    let r = r.center(23.0, 12.0);
+    let case = rect(r.x, r.y, 21.0, 12.0);
+    ui.p.stroke(case, 3.0, 1.0, c.dim);
+    ui.p.fill(rect(case.right() + 0.5, r.cy() - 2.0, 1.5, 4.0), 0.7, c.dim);
+    let full = d.power.bars();
+    for n in 0..full {
+        ui.p.fill(rect(case.x + 2.5 + n as f32 * 3.3, r.y + 2.5, 2.4, 7.0), 0.8, if full == 1 { c.bad } else { c.text });
+    }
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -299,6 +345,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Battery => return batteries(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);

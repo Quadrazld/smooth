@@ -1,5 +1,6 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use smooth_core::agents::Agent;
+use smooth_core::battery::{Heard, Power, Reading};
 use smooth_core::color::Color;
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
@@ -59,6 +60,7 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Rates(Option<Rates>),
+    Batteries(Vec<Reading>),
     /// The song that was asked about, under the names it was asked by; `None` if nobody could be reached.
     Lyrics(Vec<Song>, Option<Kept>),
     Limits(Vec<Plan>, Found),
@@ -419,6 +421,19 @@ pub fn keep_late(s: &Song, late: i32) -> std::io::Result<()> {
     }
     let old: Kept = smooth_core::store::load(&path);
     smooth_core::store::save(&path, &Kept { late, ..old })
+}
+
+/// Ask the devices around this computer how much is left in them.
+pub fn batteries(link: &Link) {
+    let link = link.clone();
+    thread("batteries", move || {
+        let own = os::hid::batteries();
+        let paired = os::net::paired().into_iter().filter_map(|d| {
+            let power = Power { percent: d.battery?, exact: true, charging: false };
+            Some(Reading { id: d.id, name: d.name.trim().into(), kind: d.kind, heard: Heard::Power(power) })
+        });
+        link.send(Msg::Batteries(own.into_iter().chain(paired).collect()))
+    });
 }
 
 /// Where the status line command leaves what Claude Code told it.

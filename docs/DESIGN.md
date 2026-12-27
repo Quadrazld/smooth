@@ -251,6 +251,21 @@ volume mixer: by the name the player gives Windows, by its window, by its shortc
 such as WebView2, there is no slider; the wrong program must not go quiet. Browsers have one volume for all their pages, and the row says so.
 The wheel over the player and the pill turns the computer, with Ctrl the program. The mixer is read only while the panel is open, or for a moment after Ctrl and the wheel.
 
+## Batteries of devices
+
+A wrong level is worse than none, so `core/battery.rs` turns away whatever it does not fully understand, and what has no known battery is not shown.
+
+Windows keeps Bluetooth levels at parts of a device. An iPhone has two: the battery service of its low-energy side, and what the hands-free profile
+heard last, which stays there long after and only knows steps. Parts belong to a device by the Bluetooth address in their id, never by name, and
+the two sides of a phone by the container Windows puts them in. The battery service counts first, a phone's hands-free level never does, and two answers that differ are none.
+
+Receivers are asked over HID, by `platform/hid.rs`. Only the products named there are opened, each for a moment, and only questions are sent: `00 b0` to the Arctis Nova 7 Gen 2,
+and over HID++ to the G PRO Wireless where its battery feature is, then what it says. That mouse has only 0x1001, the voltage; the percentage is worked out with the curve
+from Linux, so the bubble shows its bars instead. The maker's program hears the same answers, so each question carries a number of its own: an answer does not say what was asked, and taken for that of another it would lead astray. Only the first function of a feature is used, which only tells.
+A mouse that rests stays silent; its last level counts for a quarter of an hour.
+
+Once a minute is enough, and only while the island is on a screen that is on. The word about a low battery comes from the same look, so there is none without the island.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its

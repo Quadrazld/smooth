@@ -109,6 +109,7 @@ pub enum Island {
     Ai,
     Github,
     Rates,
+    Battery,
     ScreenTime,
     Wallpaper,
     Tray,
@@ -127,6 +128,7 @@ impl Island {
         Island::Ai,
         Island::Github,
         Island::Rates,
+        Island::Battery,
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
@@ -322,6 +324,8 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
+    /// A device whose battery runs low, while its island is on the bar.
+    pub battery: bool,
     pub muted: Vec<String>,
 }
 
@@ -463,7 +467,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, battery: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -669,6 +673,13 @@ mod tests {
         assert!(!Config::default().bar.shows(Island::Rates));
         let c = Config::parse("[bar]\norder = [\"rates\", \"pill\"]");
         assert!(c.bar.shows(Island::Rates));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn devices_are_only_asked_when_wanted() {
+        assert!(!Config::default().bar.shows(Island::Battery) && Config::default().alerts.battery);
+        let c = Config::parse("[bar]\norder = [\"pill\"]\nall_screens = true\nother = [\"battery\"]\n[alerts]\nbattery = false");
+        assert!(c.bar.shows(Island::Battery) && !c.alerts.battery);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]

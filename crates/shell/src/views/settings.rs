@@ -190,16 +190,18 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::Rates => "Kurlar",
+        Island::Battery => "Pil",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
 
-/// Said under the name of an island that goes online.
+/// Said under the name of an island that goes online or asks something else for more than this computer knows.
 fn island_sub(i: Island) -> &'static str {
     match i {
         Island::Rates => "15 dakikada bir finans.truncgil.com'a sorar",
+        Island::Battery => "Kulaklık, fare ve telefon. Pili bilinen cihazlar görünür",
         _ => "",
     }
 }
@@ -395,6 +397,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
+            l.toggle("Düşük pil", "Pil adası çubuktayken, cihaz başına bir kez", cfg.alerts.battery, |c| c.alerts.battery ^= true);
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),

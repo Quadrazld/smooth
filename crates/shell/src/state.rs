@@ -444,6 +444,8 @@ pub struct State {
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub rates: Option<smooth_core::rates::Rates>,
+    /// The devices whose battery is known.
+    pub gauges: Vec<smooth_core::battery::Gauge>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
@@ -532,6 +534,7 @@ impl State {
             found: Default::default(),
             github: vec![],
             rates: None,
+            gauges: vec![],
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],

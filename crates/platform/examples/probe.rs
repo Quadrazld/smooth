@@ -69,6 +69,15 @@ fn main() {
                 let _ = tx.send(net::Cmd::Devices);
                 wait(4000);
             }
+            "batteries" => {
+                for d in net::paired() {
+                    println!("{d:?}");
+                }
+                println!("bluetooth {:?}", t.elapsed());
+                for r in hid::batteries() {
+                    println!("{r:?}");
+                }
+            }
             "power" => {
                 println!("{:?} {:?}", power::battery(), power::mode());
                 println!("{:?}", power::plans());
