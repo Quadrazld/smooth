@@ -79,6 +79,35 @@ fn network_answers() {
 }
 
 #[test]
+fn words_of_songs() {
+    let look = |l: &lyrics::Lyrics| {
+        for s in [-1.0, 0.0, 12.0, 1e12, f64::NAN] {
+            assert!(l.line_at(s).is_none_or(|i| i < l.lines.len()) && l.next_in(s).is_none_or(|n| n >= 0.0));
+        }
+    };
+    let s = song::Song { title: "Radio".into(), artist: "Bershy".into(), seconds: 202 };
+    feed(&["[ar:Tarkan]\n[offset:+500]\n[00:26.03] Bak\n[00:29.05][01:02.5] <00:29.05> Kırıldı <00:30.00> kolum\n[1:03:12]\n"], |t| {
+        assert!(lyrics::lrc(t).is_sorted_by_key(|l| l.at));
+    });
+    feed(
+        &[
+            r#"<tt><body dur="3:53.7"><div><p begin="0:09.777" end="0:12.151"><span begin="0:09.7">Rock &amp;</span> <span ttm:role="x-translation">x</span></p><p begin="12.5s">So<br/></p></div></body></tt>"#,
+        ],
+        |t| {
+            assert!(lyrics::ttml(t).is_sorted_by_key(|l| l.at));
+        },
+    );
+    let one = r#"{"trackName":"Radio","artistName":"Bershy","duration":201.0,"instrumental":false,"plainLyrics":"a\nb","syncedLyrics":"[00:09.77] a\n[00:13.30] b"}"#;
+    feed(&[one, &format!("[{one},{one}]")], |t| lyrics::read_lrclib(t, &s).iter().for_each(look));
+    feed(&[r#"{"success":true,"data":{"videoId":"x_1","song":"Radio","artist":"Bershy","lyrics":"[00:01.00]a","format":"lrc","submitter":{"displayName":"o"}}}"#], |t| {
+        lyrics::read_unison(t, &s).iter().for_each(look)
+    });
+    feed(&["Duman ft. X - Senden (Official [Live] Video) | HD【MV】", "Song feat. A & B (Remastered 2011)", "RickAstleyVEVO"], |t| {
+        let _ = (song::title(t), song::artist(t), song::guesses(t, t, 1.0), song::player(t), song::first(t).len());
+    });
+}
+
+#[test]
 fn releases() {
     feed(
         &[

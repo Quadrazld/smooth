@@ -5,12 +5,18 @@ use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
+use smooth_core::lyrics;
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+/// The words of a song, and what is said when there are none.
+const WORDS: f32 = 164.0;
+const NO_WORDS: f32 = 34.0;
+/// So many lines without times are shown at once.
+pub const PAGE: usize = 5;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -38,11 +44,33 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
+/// How high the words are; 0 if nobody wants them.
+fn words_height(st: &State) -> f32 {
+    match &st.words.search {
+        _ if st.words.song.is_empty() => 0.0,
+        Search::Found(l) if !l.wordless() => WORDS,
+        _ => NO_WORDS,
+    }
+}
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let list = if tab(st).is_some() { LIST - list_height(st, ctx) } else { 0.0 };
+    (W, (height(st) - list).min(ctx.h - 24.0))
+}
+/// Where the screen is too low for everything, the list makes room for the words.
+fn list_height(st: &State, ctx: Ctx) -> f32 {
+    if words_height(st) == 0.0 {
+        return LIST;
+    }
+    (LIST - (height(st) - (ctx.h - 24.0)).max(0.0)).max(94.0)
+}
+fn height(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
         y += 116.0 + 10.0;
+        if words_height(st) > 0.0 {
+            y += words_height(st) + 10.0;
+        }
     }
     if h.timer {
         y += 52.0 + 10.0;
@@ -53,7 +81,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
-    (W, y.min(ctx.h - 24.0))
+    y
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -81,6 +109,11 @@ pub fn draw(ui: &mut Ui) {
     if h.media && st.track.is_some() {
         media(ui, a.cut_top(116.0));
         a.cut_top(10.0);
+        let h = words_height(st);
+        if h > 0.0 {
+            words(ui, a.cut_top(h));
+            a.cut_top(10.0);
+        }
     }
     if h.timer {
         timer(ui, a.cut_top(52.0));
@@ -100,7 +133,7 @@ pub fn draw(ui: &mut Ui) {
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
+        let mut list = a.cut_top(list_height(st, ui.ctx));
         a.cut_top(10.0);
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
@@ -196,6 +229,72 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+/// The words of the song: with times the line that is sung in the middle, without them a page to turn.
+fn words(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    ui.p.fill(r, 18.0, music_color(st).alpha(0.07));
+    let l = match &st.words.search {
+        Search::Found(l) if !l.wordless() => l,
+        s => {
+            let say = match s {
+                Search::Waiting | Search::Asking => "Sözler aranıyor…",
+                Search::Nothing => "Bu şarkının sözleri bulunamadı",
+                Search::Found(_) => "Bu parçada söz yok",
+            };
+            return ui.center(say, r.inset(14.0, 0.0), 12.5, 400, c.faint);
+        }
+    };
+    let mut a = r.inset(16.0, 9.0);
+    let mut foot = a.cut_bottom(26.0);
+    let (value, up, down) = if l.timed {
+        (lyrics::delay(st.words.late), ("Sözler yarım saniye daha geç gelsin", 1), ("Sözler yarım saniye daha erken gelsin", -1))
+    } else {
+        (format!("{}/{}", st.words.page + 1, l.pages(PAGE)), ("Önceki sayfa", -1), ("Sonraki sayfa", 1))
+    };
+    let mut keys = foot.cut_right(114.0);
+    for (r, glyph, (label, by)) in [(keys.cut_right(26.0), g::UP, up), (keys.cut_left(26.0), g::DOWN, down)] {
+        ui.p.icon(glyph, r, 12.0, c.dim);
+        let s = ui.spot(r, label, 13.0, Act::Lyrics(by));
+        s.tip = Some(label.into());
+        s.detail = value.clone();
+    }
+    ui.center(&value, keys, 11.5, 400, if st.words.late != 0 && l.timed { c.text } else { c.faint });
+    foot.cut_right(8.0);
+    let from = if l.by.is_empty() { l.source.clone() } else { format!("{} · {}", l.source, l.by) };
+    let from = if l.timed { from } else { format!("Senkron değil · {from}") };
+    let w = (ui.p.measure(&from, 11.5, 400) + 1.0).min(foot.w);
+    let foot = foot.cut_left(w);
+    ui.text(&from, foot, 11.5, 400, c.faint);
+    if !l.link.is_empty() {
+        ui.spot(foot.inset(-6.0, 2.0), &format!("Sözlerin kaynağı: {from}"), 9.0, Act::Url(l.link.clone()));
+    }
+
+    const ROW: f32 = 21.0;
+    if !l.timed {
+        for x in l.lines.iter().skip(st.words.page * PAGE).take(PAGE) {
+            ui.text(&x.text, a.cut_top(ROW + 2.0), 13.0, 400, c.dim);
+        }
+        return;
+    }
+    let now = l.line_at(st.sung());
+    let text = |i: usize| l.lines.get(i).map_or("", |l| if l.text.is_empty() { "♪" } else { l.text.as_str() });
+    let before = a.cut_top(ROW);
+    if let Some(i) = now.and_then(|n| n.checked_sub(1)) {
+        ui.text(text(i), before, 12.5, 400, c.faint);
+    }
+    // Before the first line there is only music.
+    let line = now.map_or("♪", text);
+    // Two rows at most: a long line is set smaller, and ends in dots if that is not enough.
+    let size = if ui.p.height(line, 17.0, 600, a.w) <= 48.0 { 17.0 } else { 14.0 };
+    let h = ui.p.height(line, size, 600, a.w).min(48.0).ceil();
+    ui.p.text(line, a.cut_top(h + 4.0), smooth_compose::TextStyle { size, weight: 600, align: Align::Left, color: c.text, wrap: true });
+    let mut next = now.map_or(0, |n| n + 1);
+    while a.h >= ROW && next < l.lines.len() {
+        ui.text(text(next), a.cut_top(ROW), 12.5, 400, c.faint);
+        next += 1;
+    }
 }
 
 pub(super) fn transport_keys(

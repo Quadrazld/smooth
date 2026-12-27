@@ -204,6 +204,20 @@ fn island_sub(i: Island) -> &'static str {
     }
 }
 
+/// The players whose songs can have words: Aeri, those chosen before, and whatever offers something to play now.
+fn players(st: &State) -> Vec<(String, String)> {
+    use smooth_core::song::{player, AERI};
+    let mut all = vec![(AERI.to_string(), "Aeri".to_string())];
+    let now = st.players.iter().map(|p| p.app.as_str()).chain(st.track.as_ref().map(|t| t.app.as_str()));
+    let named = now.map(|a| (player(a), st.app_name(a)));
+    for (key, name) in named.chain(st.cfg.lyrics.apps.iter().map(|k| (k.clone(), smooth_core::i18n::capital(k)))) {
+        if !key.is_empty() && !all.iter().any(|x| x.0 == key) {
+            all.push((key, name));
+        }
+    }
+    all
+}
+
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -346,6 +360,16 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+            l.section("Şarkı sözleri");
+            l.toggle("Çalan şarkının sözlerini göster", "Şarkının adını, sanatçısını ve süresini LRCLIB'e sorar; onda yoksa Unison'a", cfg.lyrics.on, |c| c.lyrics.on ^= true);
+            if cfg.lyrics.on {
+                l.toggle("Söylenen satır çubukta da görünsün", "Şarkı çalarken, ortadaki adada", cfg.lyrics.pill, |c| c.lyrics.pill ^= true);
+                for (key, name) in players(st) {
+                    let on = cfg.lyrics.apps.contains(&key);
+                    l.switch(&name, "Bu uygulamada çalanlar için", on, Act::Set(Rc::new(move |c| if on { c.lyrics.apps.retain(|x| *x != key) } else { c.lyrics.apps.push(key.clone()) })));
+                }
+                l.note("Başka bir uygulama, içinde bir şey çalarken bu listeye gelir. Sözler bu bilgisayarda saklanır, aynı şarkı bir daha sorulmaz.");
+            }
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
@@ -517,6 +541,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.note("Kurlar adasını çubuğa eklerseniz dolar, euro ve çeyrek altın fiyatları finans.truncgil.com adresinden alınır. Ada kapalıyken istek yapılmaz.");
+            l.note("Şarkı sözlerini açarsanız çalan şarkının adı, sanatçısı ve süresi lrclib.net adresine, orada yoksa unison.betterlyrics.org adresine sorulur. Yalnızca seçtiğiniz uygulamalar için. Kapalıyken istek yapılmaz.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

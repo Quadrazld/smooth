@@ -205,6 +205,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "rates" => What::Island(Island::Rates),
+        "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-settings" => {
+            sing(st, name);
+            match name {
+                "lyrics-pill" => What::Island(Island::Pill),
+                "lyrics-settings" => What::Settings(Page::Home),
+                _ => What::Home,
+            }
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
@@ -242,6 +250,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// Words for the song that is playing, made up like the song.
+fn sing(st: &mut State, how: &str) {
+    use smooth_core::lyrics::{lrc, Lyrics};
+    const WORDS: &str = "[01:10.00]Şehrin ışıkları sönüyor\n[01:16.00]\n[01:20.50]Kuzeyden bir ışık geliyor, sessizce dolaşıyor evlerin üstünde, kimse uyanmadan\n[01:27.00]Ve biz hâlâ uyumadık\n[01:31.00]Sabaha kadar\n[01:36.00]Şarkı söyleriz";
+    st.cfg.lyrics.on = true;
+    st.code = None;
+    st.words.song = vec![smooth_core::song::Song { title: "Northern Lights".into(), artist: "The Quiet Hours".into(), seconds: 214 }];
+    let mut l = Lyrics::synced(lrc(WORDS), "LRCLIB").unwrap_or_default();
+    match how {
+        "lyrics-none" => return st.words.search = Search::Nothing,
+        "lyrics-plain" => {
+            l = Lyrics::plain(&[1, 2, 3, 4, 5, 6, 7].map(|n| format!("Zamanı olmayan satır {n}")).join("\n"), "Unison").unwrap_or_default();
+            (l.by, l.link) = ("omnyx".into(), "https://unison.betterlyrics.org".into());
+        }
+        "lyrics-start" => st.words.late = 150,
+        "lyrics" => st.words.late = -5,
+        _ => {}
+    }
+    st.words.search = Search::Found(l);
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.

@@ -16,6 +16,8 @@ use std::cmp::Ordering;
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// The room for a line of a song in the pill.
+const LINE_W: f32 = 264.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -647,8 +649,16 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let words = st.pill_words();
+            // With words it keeps one width, or it would twitch with every line.
+            let shown = if words.is_some() { LINE_W } else { w.clamp(60.0, 210.0) };
+            let sung = words.and_then(|l| Some(l.lines[l.line_at(st.sung())?].text.as_str())).filter(|l| !l.is_empty());
             f.add(shown, |ui, r| {
+                if let Some(line) = sung {
+                    let whose = if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) };
+                    ui.text(line, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                    return ui.text(&whose, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                }
                 let full = ui.p.measure(&t.title, 13.0, 600);
                 let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);

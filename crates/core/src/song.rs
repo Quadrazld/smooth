@@ -1,0 +1,383 @@
+//! Which song is playing, from what a player says about it. Players repeat what stands on YouTube, and that
+//! is a title with half an advertisement around it.
+use crate::search::fold;
+
+/// What to look a song up by.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Song {
+    pub title: String,
+    pub artist: String,
+    /// Whole seconds; 0 if the player does not say.
+    pub seconds: u32,
+}
+
+/// Two lengths of the same recording differ by this much at most.
+pub const NEAR: u32 = 2;
+
+/// Words about the video rather than the song.
+const EXTRAS: &[&str] = &[
+    "official",
+    "offical",
+    "officiel",
+    "oficial",
+    "offizielles",
+    "resmi",
+    "music",
+    "müzik",
+    "video",
+    "videosu",
+    "videoclip",
+    "vidéo",
+    "clip",
+    "clipe",
+    "klip",
+    "klibi",
+    "audio",
+    "ses",
+    "lyric",
+    "lyrics",
+    "letra",
+    "sözleri",
+    "sözlü",
+    "şarkı",
+    "visualizer",
+    "visualiser",
+    "visual",
+    "mv",
+    "m/v",
+    "hd",
+    "hq",
+    "4k",
+    "8k",
+    "uhd",
+    "1080p",
+    "720p",
+    "remaster",
+    "remastered",
+    "explicit",
+    "clean",
+    "version",
+    "yeni",
+    "new",
+    "with",
+    "full",
+    "full-length",
+    "original",
+];
+/// Of these one is enough to know that the words around it are extras as well.
+const SURE: &[&str] = &[
+    "official",
+    "offical",
+    "officiel",
+    "oficial",
+    "offizielles",
+    "resmi",
+    "lyric",
+    "lyrics",
+    "sözleri",
+    "letra",
+    "visualizer",
+    "visualiser",
+    "remaster",
+    "remastered",
+    "mv",
+    "m/v",
+    "videoclip",
+    "klip",
+    "klibi",
+    "hd",
+    "hq",
+    "4k",
+    "8k",
+    "uhd",
+    "1080p",
+    "720p",
+];
+const GUESTS: &[&str] = &["feat", "feat.", "ft", "ft.", "featuring"];
+
+fn is(list: &[&str], word: &str) -> bool {
+    let w = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    list.contains(&w.as_str())
+}
+fn number(word: &str) -> bool {
+    let w = word.trim_matches(|c: char| !c.is_alphanumeric());
+    !w.is_empty() && w.chars().all(|c| c.is_ascii_digit())
+}
+fn guest(word: &str) -> bool {
+    GUESTS.contains(&word.to_lowercase().as_str())
+}
+/// Nothing in it is about the song.
+fn all_extras(s: &str) -> bool {
+    let mut words = s.split_whitespace().peekable();
+    words.peek().is_some() && s.split_whitespace().any(|w| is(EXTRAS, w)) && words.all(|w| is(EXTRAS, w) || number(w) || w.chars().all(|c| !c.is_alphanumeric()))
+}
+fn tidy(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(|c: char| c.is_whitespace() || "-–—|·•,:".contains(c)).to_string()
+}
+
+/// What is left of the inside of a pair of brackets.
+fn inside(s: &str) -> Option<String> {
+    if all_extras(s) || s.split_whitespace().next().is_none_or(guest) {
+        return None;
+    }
+    if !s.split_whitespace().any(|w| is(SURE, w)) {
+        return Some(s.to_string());
+    }
+    // “Official Live Video” still says that it is another recording.
+    let rest: Vec<_> = s.split_whitespace().filter(|w| !is(EXTRAS, w) && !number(w)).collect();
+    (!rest.is_empty()).then(|| rest.join(" "))
+}
+fn brackets(s: &str) -> String {
+    const PAIRS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('【', '】'), ('{', '}')];
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some((at, open)) = rest.char_indices().find(|(_, c)| PAIRS.iter().any(|p| p.0 == *c)) {
+        out.push_str(&rest[..at]);
+        let shut = PAIRS.iter().find(|p| p.0 == open).map_or(')', |p| p.1);
+        let from = at + open.len_utf8();
+        // The one that belongs to it; one that was never closed goes to the end.
+        let mut depth = 1;
+        let end = rest[from..].char_indices().find(|(_, c)| {
+            depth += if *c == open { 1 } else { 0 } - if *c == shut { 1 } else { 0 };
+            depth == 0
+        });
+        let end = end.map_or(rest.len(), |(i, _)| from + i);
+        if let Some(kept) = inside(&rest[from..end]) {
+            out.push(open);
+            out.push_str(&kept);
+            out.push(shut);
+        }
+        rest = rest.get(end + shut.len_utf8()..).unwrap_or("");
+    }
+    out + rest
+}
+/// Everything from “feat.” on.
+fn guests(s: &str) -> String {
+    s.split_whitespace().enumerate().take_while(|(i, w)| *i == 0 || !guest(w)).map(|w| w.1).collect::<Vec<_>>().join(" ")
+}
+/// `Song Official Video HD` → `Song`.
+fn tail(s: &str) -> &str {
+    let mut left = s;
+    while let Some((head, word)) = left.trim_end().rsplit_once(char::is_whitespace) {
+        if !is(EXTRAS, word) && !number(word) {
+            break;
+        }
+        left = head;
+    }
+    if s[left.len()..].split_whitespace().any(|w| is(SURE, w)) {
+        left
+    } else {
+        s
+    }
+}
+
+/// `Artist - Title`, however the line between them was typed.
+fn halves(s: &str) -> Option<(&str, &str)> {
+    let (at, line) = [" - ", " – ", " — "].iter().filter_map(|l| Some((s.find(l)?, l))).min()?;
+    Some((s[..at].trim(), s[at + line.len()..].trim())).filter(|(a, b)| !a.is_empty() && !b.is_empty())
+}
+
+/// The title without what is not part of it.
+pub fn title(raw: &str) -> String {
+    let s = brackets(raw);
+    let parts: Vec<&str> = s.split('|').collect();
+    let mut kept: Vec<&str> = parts.iter().copied().enumerate().filter(|(i, p)| *i == 0 || !all_extras(p) && !p.trim().is_empty()).map(|p| p.1).collect();
+    // `Song - Official Video`
+    let last = kept.pop().unwrap_or("");
+    let last = [" - ", " – ", " — "].iter().find_map(|l| last.rsplit_once(l).filter(|(_, b)| all_extras(b))).map_or(last, |(a, _)| a);
+    kept.push(last);
+    let s = tidy(&kept.join("|"));
+    let whole = tidy(tail(&s));
+    // Guests belong to the half they stand in.
+    let s = match halves(&whole) {
+        Some((a, b)) => format!("{} - {}", tidy(&guests(a)), tidy(&guests(b))),
+        None => tidy(&guests(&whole)),
+    };
+    // A song may well be called “Video”.
+    if s.is_empty() {
+        tidy(raw)
+    } else {
+        s
+    }
+}
+
+/// The artist behind the name of a channel: `X - Topic`, `XVEVO`.
+pub fn artist(raw: &str) -> String {
+    let s = raw.trim();
+    let s = [" - Topic", " – Topic", " - topic"].iter().find_map(|t| s.strip_suffix(t)).unwrap_or(s);
+    let s = match s.strip_suffix("VEVO").map(str::trim_end).filter(|s| !s.is_empty()) {
+        // `RickAstleyVEVO`: channels have no spaces in their names.
+        Some(s) => {
+            let mut out = String::new();
+            let mut before = ' ';
+            for c in s.chars() {
+                if c.is_uppercase() && before.is_lowercase() {
+                    out.push(' ');
+                }
+                out.push(c);
+                before = c;
+            }
+            out
+        }
+        None => s.to_string(),
+    };
+    let s = tidy(&guests(&brackets(&s)));
+    if s.is_empty() {
+        raw.trim().to_string()
+    } else {
+        s
+    }
+}
+/// The first of several artists.
+pub fn first(artist: &str) -> &str {
+    let at = [", ", " & ", "; ", " x ", " X ", " / ", " • "].iter().filter_map(|s| artist.find(s)).min().unwrap_or(artist.len());
+    artist[..at].trim()
+}
+
+fn letters(s: &str) -> String {
+    // Of the Turkish letters only this one has no counterpart in `fold`.
+    s.chars().filter(|c| c.is_alphanumeric()).map(fold).map(|c| if c == 'ı' { 'i' } else { c }).collect()
+}
+/// Do both name the same artist, or one of the same?
+pub fn same_artist(a: &str, b: &str) -> bool {
+    let (a, b) = (letters(a), letters(b));
+    !a.is_empty() && !b.is_empty() && (a.contains(&b) || b.contains(&a))
+}
+/// Is it the same title, extras aside?
+pub fn same_title(a: &str, b: &str) -> bool {
+    let (a, b) = (letters(&title(a)), letters(&title(b)));
+    !a.is_empty() && a == b
+}
+
+/// What the song could be, the likeliest first. Empty if there is nothing to go by.
+pub fn guesses(raw_title: &str, raw_artist: &str, seconds: f64) -> Vec<Song> {
+    let (t, a) = (title(raw_title), artist(raw_artist));
+    let seconds = if seconds.is_finite() && seconds > 0.0 { seconds.round() as u32 } else { 0 };
+    let song = |title: &str, artist: &str| Song { title: title.into(), artist: artist.into(), seconds };
+    let mut v = vec![];
+    match halves(&t) {
+        Some((left, right)) if same_artist(left, &a) => v.push(song(right, &a)),
+        // The channel may be a label: then the title says who sings.
+        Some((left, right)) => {
+            if !a.is_empty() {
+                v.push(song(&t, &a));
+            }
+            v.push(song(right, left));
+        }
+        None if !a.is_empty() => v.push(song(&t, &a)),
+        None => {}
+    }
+    v.retain(|s| !s.title.is_empty());
+    v
+}
+
+/// A player under a short name of its own, whatever Windows calls it: `C:\…\ytm-rs.exe` and `Aeri` are both `aeri`.
+pub fn player(source: &str) -> String {
+    let s = source.rsplit(['\\', '/']).next().unwrap_or(source).to_lowercase();
+    let s = s.strip_suffix(".exe").unwrap_or(&s);
+    // What Aeri was called before, and what its program still is.
+    if s == "ytm-rs" || s == "aeri" || s.ends_with(".aeri") {
+        return AERI.into();
+    }
+    s.into()
+}
+pub const AERI: &str = "aeri";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_lose_what_is_not_part_of_them() {
+        for (raw, clean) in [
+            ("Kuzu Kuzu", "Kuzu Kuzu"),
+            ("Never Gonna Give You Up (Official Video)", "Never Gonna Give You Up"),
+            ("Never Gonna Give You Up (Official Music Video) [4K Remaster]", "Never Gonna Give You Up"),
+            ("Blinding Lights [Lyrics]", "Blinding Lights"),
+            ("Blinding Lights (Official Audio) HD", "Blinding Lights"),
+            ("Gülümse (Official Video) [HD]", "Gülümse"),
+            ("Geri Dönüş Olsa (Resmi Klip)", "Geri Dönüş Olsa"),
+            ("Bir Derdim Var (Şarkı Sözleri)", "Bir Derdim Var"),
+            ("Song Official Video", "Song"),
+            ("Song Lyrics", "Song"),
+            ("Song - Official Video", "Song"),
+            ("Song | Official Music Video", "Song"),
+            ("Bohemian Rhapsody (Remastered 2011)", "Bohemian Rhapsody"),
+            ("Bohemian Rhapsody - 2011 Remaster", "Bohemian Rhapsody"),
+            ("Stay (feat. Mikky Ekko)", "Stay"),
+            ("Stay ft. Mikky Ekko", "Stay"),
+            ("Stay feat. Mikky Ekko (Official Video)", "Stay"),
+            ("Eminem ft. Rihanna - Love The Way You Lie", "Eminem - Love The Way You Lie"),
+            ("【MV】アイドル", "アイドル"),
+            ("Song (Official Video", "Song"),
+            ("  Song   (Audio)  ", "Song"),
+        ] {
+            assert_eq!(title(raw), clean, "{raw}");
+        }
+    }
+    #[test]
+    fn what_makes_it_another_recording_stays() {
+        for (raw, clean) in [
+            ("Creep (Acoustic)", "Creep (Acoustic)"),
+            ("Creep (Live at Reading) [Official Video]", "Creep (Live at Reading)"),
+            ("Creep (Official Live Video)", "Creep (Live)"),
+            ("Love Story (Taylor’s Version)", "Love Story (Taylor’s Version)"),
+            ("(I Can't Get No) Satisfaction", "(I Can't Get No) Satisfaction"),
+            ("Song (Part (Two) Three)", "Song (Part (Two) Three)"),
+            ("1999", "1999"),
+            ("Summer of 69", "Summer of 69"),
+            ("Video Games", "Video Games"),
+            ("My Video", "My Video"),
+            ("Video Killed the Radio Star", "Video Killed the Radio Star"),
+        ] {
+            assert_eq!(title(raw), clean, "{raw}");
+        }
+        // Nothing may be left with no name at all.
+        assert_eq!([title("Lyrics"), title("(Official Video)"), title("ft. Me"), title("")], ["Lyrics", "(Official Video)", "ft. Me", ""]);
+    }
+    #[test]
+    fn channels_become_artists() {
+        for (raw, clean) in [
+            ("Tarkan - Topic", "Tarkan"),
+            ("Tarkan", "Tarkan"),
+            ("RickAstleyVEVO", "Rick Astley"),
+            ("ABBAVEVO", "ABBA"),
+            ("VEVO", "VEVO"),
+            ("maNga ft. Göksel", "maNga"),
+            ("Topic", "Topic"),
+            ("Topic & A7S", "Topic & A7S"),
+            ("", ""),
+        ] {
+            assert_eq!(artist(raw), clean, "{raw}");
+        }
+        assert_eq!([first("ROSÉ & Bruno Mars"), first("Sezen Aksu, Tarkan"), first("maNga"), first("")], ["ROSÉ", "Sezen Aksu", "maNga", ""]);
+    }
+    #[test]
+    fn a_title_can_name_the_artist() {
+        let song = |t: &str, a: &str, seconds| Song { title: t.into(), artist: a.into(), seconds };
+        assert_eq!(guesses("Radio", "Bershy", 202.0), [song("Radio", "Bershy", 202)]);
+        assert_eq!(guesses("Tarkan - Kuzu Kuzu (Official Video)", "Tarkan - Topic", 232.6), [song("Kuzu Kuzu", "Tarkan", 233)]);
+        assert_eq!(guesses("TARKAN – Kuzu Kuzu", "TarkanVEVO", 233.0), [song("Kuzu Kuzu", "Tarkan", 233)]);
+        // Put up by a label.
+        assert_eq!(guesses("Duman - Senden Daha Güzel", "netd müzik", 250.0), [song("Duman - Senden Daha Güzel", "netd müzik", 250), song("Senden Daha Güzel", "Duman", 250)]);
+        assert_eq!(guesses("Duman - Senden Daha Güzel", "", f64::NAN), [song("Senden Daha Güzel", "Duman", 0)]);
+        assert!(guesses("Just a video", "", 10.0).is_empty() && guesses("", "Tarkan", 10.0).is_empty());
+    }
+    #[test]
+    fn names_are_compared_by_their_letters() {
+        assert!(same_artist("The Weeknd", "weeknd") && same_artist("ROSÉ & Bruno Mars", "Rosé") && same_artist("Şebnem Ferah", "Sebnem Ferah"));
+        assert!(!same_artist("Queen", "Duman") && !same_artist("", "Duman") && !same_artist("!!!", "Duman"));
+        assert!(same_title("APT.", "Apt") && same_title("Song (Official Video)", "song") && same_title("Işıklar", "ISIKLAR"));
+        assert!(!same_title("Creep (Acoustic)", "Creep") && !same_title("", ""));
+    }
+    #[test]
+    fn players_have_one_name() {
+        for s in ["ytm-rs.exe", "YTM-RS.EXE", r"C:\Users\x\Programs\ytm-rs\ytm-rs.exe", "Aeri", "aeri.exe", "app.aeri"] {
+            assert_eq!(player(s), AERI, "{s}");
+        }
+        assert_eq!(
+            [player("Brave"), player("Spotify.exe"), player("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), player("")],
+            ["brave", "spotify", "spotifyab.spotifymusic_zpdnekdrzrea0!spotify", ""]
+        );
+    }
+}

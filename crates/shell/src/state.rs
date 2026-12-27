@@ -7,7 +7,9 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::lyrics::Lyrics;
 use smooth_core::release::{Release, Version};
+use smooth_core::song::Song;
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -174,6 +176,8 @@ pub enum Act {
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
+    /// Let the words come so many steps later, or turn so many pages if they have no times.
+    Lyrics(i32),
     Timer(i64),
     Focus,
     TimerPause,
@@ -251,6 +255,34 @@ pub struct Hit {
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
     pub score: i32,
+}
+
+/// How far the search for the words of a song has come.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Search {
+    #[default]
+    Waiting,
+    Asking,
+    Nothing,
+    Found(Lyrics),
+}
+/// The words of the song that is playing.
+#[derive(Clone, Debug, Default)]
+pub struct Words {
+    /// What it may be called; empty while nobody wants the words.
+    pub song: Vec<Song>,
+    pub search: Search,
+    /// Tenths of a second by which the words come later.
+    pub late: i32,
+    pub page: usize,
+}
+impl Words {
+    pub fn timed(&self) -> Option<&Lyrics> {
+        match &self.search {
+            Search::Found(l) if l.timed => Some(l),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -373,6 +405,7 @@ pub struct State {
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    pub words: Words,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
@@ -464,6 +497,7 @@ impl State {
             track: None,
             players: vec![],
             cover: None,
+            words: Words::default(),
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
@@ -657,6 +691,14 @@ impl State {
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// Where the song is for its words, in seconds.
+    pub fn sung(&self) -> f64 {
+        self.track.as_ref().map_or(0.0, |t| t.now()) - self.words.late as f64 / 10.0
+    }
+    /// The words for the pill: those with times, if it is to show them.
+    pub fn pill_words(&self) -> Option<&Lyrics> {
+        self.words.timed().filter(|_| self.cfg.lyrics.pill)
     }
     pub fn unread(&self) -> usize {
         self.notes.len()

@@ -7,6 +7,7 @@ use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::lyrics;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
@@ -148,6 +149,19 @@ impl App {
                     }
                 }
                 let _ = self.to.media.send(c);
+            }
+            Act::Lyrics(n) => {
+                let w = &mut self.st.words;
+                match (&w.search, w.song.first()) {
+                    (Search::Found(l), Some(song)) if l.timed => {
+                        w.late = (w.late + n * lyrics::STEP).clamp(-lyrics::LATEST, lyrics::LATEST);
+                        self.unsaved.late = Some((song.clone(), w.late));
+                        self.after(Tick::Save, 400);
+                    }
+                    (Search::Found(l), _) => w.page = w.page.saturating_add_signed(n as isize).min(l.pages(crate::views::home::PAGE) - 1),
+                    _ => {}
+                }
+                self.dirty |= topic::LYRICS | topic::PILL;
             }
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),

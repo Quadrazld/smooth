@@ -70,6 +70,10 @@ pub enum Tick {
     Calendars,
     Github,
     Rates,
+    /// Look for the words of the song.
+    Lyrics,
+    /// The next line of them begins.
+    Line,
     Limits,
     Agents,
     /// Is there a new version?
@@ -99,6 +103,9 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How long prices are good for. The source works them out about every ten minutes.
 const RATES: Duration = Duration::from_secs(15 * 60);
+/// A song is asked about once it has played for so long: whoever skips through a list wants none of them, and
+/// players tell the length a moment after the title.
+const SETTLED: Duration = Duration::from_millis(800);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
@@ -110,6 +117,8 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    /// By how much the words of a song are late.
+    pub late: Option<(smooth_core::song::Song, i32)>,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -176,6 +185,8 @@ pub struct App {
     agents_at: Option<(u64, std::time::SystemTime)>,
     /// When the prices are to be asked for again, if somebody can see them then.
     rates_due: Instant,
+    /// When the words of the song are to be looked for, if somebody can see them then.
+    words_due: Instant,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -298,6 +309,7 @@ impl App {
             used_up: HashMap::new(),
             agents_at: None,
             rates_due: Instant::now(),
+            words_due: Instant::now(),
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -393,6 +405,35 @@ impl App {
         if self.waiting(Tick::Rates) {
             self.cancel(Tick::Rates);
             self.at(Tick::Rates, self.rates_due);
+        }
+    }
+    /// Another song may be playing, or its words may be wanted now.
+    fn song_changed(&mut self) {
+        let t = self.st.track.as_ref().filter(|t| self.st.cfg.lyrics.wants(&t.app));
+        let song = t.map(|t| smooth_core::song::guesses(&t.title, &t.artist, t.duration)).unwrap_or_default();
+        if song != self.st.words.song {
+            self.st.words = Words { song, ..Default::default() };
+            self.words_due = Instant::now() + SETTLED;
+            self.cancel(Tick::Lyrics);
+            self.dirty |= topic::LYRICS | topic::PILL;
+        }
+    }
+    /// The words are only looked for, and only move on, where somebody can read them.
+    fn follow_words(&mut self, home: bool, playing: bool) {
+        let pill = || {
+            let there = |s: &Overlay| matches!(s.side, Side::Here | Side::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some();
+            self.st.cfg.lyrics.pill && playing && self.visible && !self.game && self.st.pill() == Pill::Media && self.screens.iter().any(there)
+        };
+        let read = !self.st.words.song.is_empty() && (home && self.st.cfg.home.media || pill());
+        if read && self.st.words.search == Search::Waiting {
+            self.at(Tick::Lyrics, self.words_due);
+        } else {
+            self.cancel(Tick::Lyrics);
+        }
+        self.cancel(Tick::Line);
+        if let Some(s) = self.st.words.timed().filter(|_| read && playing).and_then(|l| l.next_in(self.st.sung())) {
+            // A little late, or the clock could still be in front of it.
+            self.after(Tick::Line, (s * 1000.0) as u64 + 10);
         }
     }
     pub fn waiting(&self, t: Tick) -> bool {
@@ -540,6 +581,7 @@ impl App {
         } else if home && playing {
             self.after(Tick::Second, 1000);
         }
+        self.follow_words(home, playing);
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
@@ -698,6 +740,12 @@ impl App {
                 self.rates_due = Instant::now() + RATES;
                 self.at(Tick::Rates, self.rates_due);
             }
+            Tick::Lyrics => {
+                self.st.words.search = Search::Asking;
+                self.dirty |= topic::LYRICS;
+                jobs::lyrics(&self.link, self.st.words.song.clone());
+            }
+            Tick::Line => self.dirty |= topic::LYRICS | if self.st.cfg.lyrics.pill { topic::PILL } else { 0 },
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.shows(Island::Ai) { 60_000 } else { 600_000 });
@@ -960,8 +1008,33 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                // The clock alone was put right: only the words notice.
+                self.dirty |= if st.track != t {
+                    topic::MEDIA
+                } else if st.words.song.is_empty() {
+                    0
+                } else {
+                    topic::LYRICS | topic::PILL
+                };
                 st.track = t;
-                self.dirty |= topic::MEDIA;
+                self.song_changed();
+            }
+            Msg::Lyrics(song, kept) => {
+                if st.words.song != song {
+                    return;
+                }
+                match kept {
+                    Some(k) => {
+                        st.words.late = k.late;
+                        st.words.search = k.lyrics.map_or(Search::Nothing, Search::Found);
+                    }
+                    // Perhaps there is no network yet.
+                    None => {
+                        st.words.search = Search::Waiting;
+                        self.words_due = Instant::now() + Duration::from_secs(60);
+                    }
+                }
+                self.dirty |= topic::LYRICS | topic::PILL;
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -2182,6 +2255,9 @@ impl App {
             self.st.towns.clear();
             self.later(Tick::Weather, 0);
         }
+        if was.lyrics != now.lyrics {
+            self.song_changed();
+        }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
@@ -2237,6 +2313,9 @@ impl App {
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+        }
+        if let Some((song, late)) = &u.late {
+            ok &= jobs::keep_late(song, *late).is_ok();
         }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.

@@ -150,6 +150,7 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub feeds: Feeds,
+    pub lyrics: LyricsCfg,
     pub ai: Ai,
 }
 
@@ -339,6 +340,22 @@ pub struct Feeds {
     pub clipboard: bool,
 }
 
+/// The words of the song that is playing. Whoever has them is told what is playing, so nothing is asked unless this is on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LyricsCfg {
+    pub on: bool,
+    /// The pill shows the line that is being sung.
+    pub pill: bool,
+    /// Only for these players, by the names of `song::player`.
+    pub apps: Vec<String>,
+}
+impl LyricsCfg {
+    pub fn wants(&self, source: &str) -> bool {
+        self.on && self.apps.contains(&crate::song::player(source))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ai {
@@ -448,6 +465,11 @@ impl Default for Feeds {
     }
 }
 
+impl Default for LyricsCfg {
+    fn default() -> Self {
+        Self { on: false, pill: true, apps: vec![crate::song::AERI.into()] }
+    }
+}
 impl Default for Ai {
     fn default() -> Self {
         Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
@@ -492,6 +514,7 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
+            lyrics: section(&t, "lyrics"),
             ai: section(&t, "ai"),
         };
         c.repair();
@@ -635,6 +658,18 @@ mod tests {
         let c = Config::parse("[bar]\norder = [\"rates\", \"pill\"]");
         assert!(c.bar.shows(Island::Rates));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn nobody_hears_what_is_playing_until_asked_to() {
+        let mut c = Config::default();
+        assert!(!c.lyrics.wants("ytm-rs.exe"));
+        c.lyrics.on = true;
+        // Aeri only, unless others are chosen as well.
+        assert!(c.lyrics.wants("ytm-rs.exe") && !c.lyrics.wants("Brave") && !c.lyrics.wants(""));
+        c.lyrics.apps.push("brave".into());
+        assert!(c.lyrics.wants("Brave"));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert_eq!(Config::parse("[lyrics]\non = \"maybe\"\npill = false\n").lyrics, LyricsCfg { pill: false, ..Default::default() });
     }
     #[test]
     fn languages_round_trip() {

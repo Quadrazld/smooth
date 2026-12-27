@@ -5,8 +5,10 @@ use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
+use smooth_core::lyrics::{self, Kept};
 use smooth_core::rates::{self, Rates};
 use smooth_core::removal::Remove;
+use smooth_core::song::Song;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
@@ -57,6 +59,8 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Rates(Option<Rates>),
+    /// The song that was asked about, under the names it was asked by; `None` if nobody could be reached.
+    Lyrics(Vec<Song>, Option<Kept>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
@@ -374,6 +378,47 @@ pub fn github(link: &Link, user: &str) {
 pub fn rates(link: &Link) {
     let link = link.clone();
     thread("rates", move || link.send(Msg::Rates(os::web::get(rates::SOURCE).ok().and_then(|j| rates::read(&j)))));
+}
+
+fn lyrics_file(s: &Song) -> PathBuf {
+    data_dir().join("lyrics").join(lyrics::file_name(s))
+}
+/// The words of a song, from the disk if it was asked for before.
+pub fn lyrics(link: &Link, guesses: Vec<Song>) {
+    let link = link.clone();
+    thread("lyrics", move || {
+        let kept = guesses.first().and_then(|s| words(s, &guesses));
+        link.send(Msg::Lyrics(guesses, kept));
+    });
+}
+fn words(s: &Song, guesses: &[Song]) -> Option<Kept> {
+    let path = lyrics_file(s);
+    let old: Kept = smooth_core::store::load(&path);
+    let now = os::util::now();
+    if !old.stale(now) {
+        return Some(old);
+    }
+    let ask = |url: &str| match os::web::get(url) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if os::web::missing(&e) => Ok(None),
+        Err(e) => Err(e),
+    };
+    let (found, everybody) = lyrics::find(guesses, ask).ok()?;
+    let new = Kept { title: s.title.clone(), artist: s.artist.clone(), seconds: s.seconds, at: now, late: old.late, lyrics: found };
+    // What somebody else may still know is asked for again next time.
+    if everybody {
+        let _ = smooth_core::store::save(&path, &new);
+    }
+    Some(new)
+}
+/// Remember by how much the words of a song are late.
+pub fn keep_late(s: &Song, late: i32) -> std::io::Result<()> {
+    let path = lyrics_file(s);
+    if !path.exists() {
+        return Ok(());
+    }
+    let old: Kept = smooth_core::store::load(&path);
+    smooth_core::store::save(&path, &Kept { late, ..old })
 }
 
 /// Where the status line command leaves what Claude Code told it.

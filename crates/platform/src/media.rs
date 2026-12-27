@@ -39,8 +39,9 @@ impl Track {
         }
     }
 }
-impl PartialEq for Track {
-    fn eq(&self, o: &Self) -> bool {
+impl Track {
+    /// Nothing is different, and the clocks are no more than `by` seconds apart.
+    pub fn same(&self, o: &Self, by: f64) -> bool {
         let same_cover = match (&self.cover, &o.cover) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
@@ -48,9 +49,17 @@ impl PartialEq for Track {
         same_cover
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
-            && (self.now() - o.now()).abs() < 1.5
+            && (self.now() - o.now()).abs() < by
     }
 }
+/// The same as far as a progress bar goes.
+impl PartialEq for Track {
+    fn eq(&self, o: &Self) -> bool {
+        self.same(o, 1.5)
+    }
+}
+/// The words of a song need the clock more precisely than the bar does.
+const DRIFT: f64 = 0.2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cmd {
@@ -309,7 +318,11 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 song = Default::default();
             }
             let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
-            if now != last {
+            let still = match (&now, &last) {
+                (Some(a), Some(b)) => a.same(b, DRIFT),
+                (a, b) => a.is_none() && b.is_none(),
+            };
+            if !still {
                 last = now.clone();
                 post(now);
             }
