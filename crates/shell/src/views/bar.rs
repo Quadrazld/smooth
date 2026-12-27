@@ -782,9 +782,19 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+            // The player alone, with its picture; or everything.
+            let one = st.volume_of.as_ref().and_then(|e| st.sound.sessions.iter().find(|s| s.exe == *e));
+            let v = match one {
+                Some(s) if s.muted => 0.0,
+                Some(s) => s.volume,
+                None if st.sound.muted => 0.0,
+                None => st.sound.volume,
+            };
             f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
+            match one {
+                Some(s) => f.add(22.0, |ui, r| ui.picture(&IconRef::App(s.exe.clone()), r.center(22.0, 22.0))),
+                None => f.icon(volume_glyph(st), 16.0, c.text),
+            }
             f.gap(12.0);
             f.add(130.0, |ui, r| {
                 let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);

@@ -51,6 +51,8 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
+/// So much of a turn of the wheel is one hundredth of the volume: a notch, 120, is five.
+const WHEEL_STEP: i32 = 24;
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -72,7 +74,7 @@ impl App {
             Ev::Release(h, b, x, y) => self.release(h, b, x, y),
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
-            Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
+            Ev::Wheel(h, d, x, y, ctrl) => self.wheel(h, d, x, y, ctrl),
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
@@ -531,7 +533,7 @@ impl App {
             }
             Slide::App(exe) => {
                 for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
-                    x.volume = v;
+                    (x.volume, x.muted) = (v, false);
                 }
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
                 self.dirty |= topic::SOUND;
@@ -605,25 +607,27 @@ impl App {
         }
     }
 
-    fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
+    fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32, ctrl: bool) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
-        if bar {
+        let Some((what, r)) = self.screens[n].surface(slot).map(|s| (s.what.clone(), s.rect)) else { return };
+        let player = what == What::Home && crate::views::home::card(&self.st).is_some_and(|c| c.contains(x - r.x, y - r.y));
+        if player || matches!(what, What::Island(Island::Pill | Island::Status)) {
             // Fine wheels send many small steps.
             self.turned += delta;
-            let steps = self.turned / 60;
+            let steps = self.turned / WHEEL_STEP;
             if steps != 0 {
-                self.turned -= steps * 60;
-                self.volume(steps);
+                self.turned -= steps * WHEEL_STEP;
+                if ctrl && what != What::Island(Island::Status) {
+                    self.player_volume(steps);
+                } else {
+                    self.volume(steps);
+                }
             }
             return;
         }
-        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
-            let what = s.what.clone();
-            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
-        });
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH));
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
@@ -637,7 +641,33 @@ impl App {
         }
         self.volume_shown();
     }
+    /// The same for the program that plays. Without certainty which one that is nothing happens.
+    pub fn player_volume(&mut self, steps: i32) {
+        if self.st.track.is_none() {
+            return;
+        }
+        let home = self.panel() == Some(&What::Home);
+        if !home {
+            // Nobody has looked at the mixer until now.
+            let _ = self.to.audio.send(audio::Cmd::Watch(true));
+            self.later(Tick::Mixer, 2500);
+        }
+        let Some((exe, now)) = self.st.player_session().map(|s| (s.exe.clone(), if s.muted { 0.0 } else { s.volume })) else {
+            if self.st.sound.sessions.is_empty() {
+                self.player_steps += steps;
+                self.later(Tick::Mixer, 2500);
+            }
+            return;
+        };
+        self.slide_to(&Slide::App(exe.clone()), (now + steps as f32 / 100.0).clamp(0.0, 1.0));
+        self.player_turned = Some((exe.clone(), Instant::now()));
+        if !home {
+            self.volume_shown();
+            self.st.volume_of = Some(exe);
+        }
+    }
     pub fn volume_shown(&mut self) {
+        self.st.volume_of = None;
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
     }

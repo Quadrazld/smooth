@@ -205,6 +205,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "rates" => What::Island(Island::Rates),
+        "player-app" | "player-browser" | "pill-player" => {
+            let (exe, id) = if name == "player-browser" { (r"C:\Edge\msedge.exe", "MSEdge") } else { (r"C:\Program Files\Notes\notes.exe", "Notes") };
+            if let Some(a) = st.apps.iter_mut().find(|a| a.id == id) {
+                a.target = exe.into();
+            }
+            if let Some(t) = &mut st.track {
+                t.app = id.into();
+            }
+            st.sound.sessions.push(os::audio::Session { exe: exe.into(), volume: 0.7, muted: false, playing: true });
+            if name == "pill-player" {
+                (st.volume_until, st.volume_of) = (Some(Instant::now() + Duration::from_secs(60)), Some(exe.into()));
+                What::Island(Island::Pill)
+            } else {
+                What::Home
+            }
+        }
         "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-settings" => {
             sing(st, name);
             match name {

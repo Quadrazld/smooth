@@ -44,6 +44,15 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
+/// How high the player is: it has a row more if the volume of its program can be set.
+fn media_height(st: &State) -> f32 {
+    116.0 + if st.player_session().is_some() { 38.0 } else { 0.0 }
+}
+/// Where the player is in the panel.
+pub fn card(st: &State) -> Option<Rect> {
+    (st.cfg.home.media && st.track.is_some()).then(|| rect(PAD, PAD + 50.0 + 12.0, W - 2.0 * PAD, media_height(st)))
+}
+
 /// How high the words are; 0 if nobody wants them.
 fn words_height(st: &State) -> f32 {
     match &st.words.search {
@@ -56,9 +65,9 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let list = if tab(st).is_some() { LIST - list_height(st, ctx) } else { 0.0 };
     (W, (height(st) - list).min(ctx.h - 24.0))
 }
-/// Where the screen is too low for everything, the list makes room for the words.
+/// Where the screen is too low for everything, the list makes room for the words and the volume.
 fn list_height(st: &State, ctx: Ctx) -> f32 {
-    if words_height(st) == 0.0 {
+    if words_height(st) == 0.0 && (!st.cfg.home.media || media_height(st) == 116.0) {
         return LIST;
     }
     (LIST - (height(st) - (ctx.h - 24.0)).max(0.0)).max(94.0)
@@ -67,7 +76,7 @@ fn height(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
+        y += media_height(st) + 10.0;
         if words_height(st) > 0.0 {
             y += words_height(st) + 10.0;
         }
@@ -107,7 +116,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+        media(ui, a.cut_top(media_height(st)));
         a.cut_top(10.0);
         let h = words_height(st);
         if h > 0.0 {
@@ -181,6 +190,10 @@ fn media(ui: &mut Ui, r: Rect) {
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
+    if let Some(s) = st.player_session() {
+        loudness(ui, a.cut_bottom(30.0), s);
+        a.cut_bottom(8.0);
+    }
     let cover = a.cut_left(92.0);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
@@ -229,6 +242,31 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+/// How loud the program that plays is. Its picture and name say that this is not the volume of everything.
+fn loudness(ui: &mut Ui, mut r: Rect, s: &smooth_platform::audio::Session) {
+    let c = ui.c;
+    let name = ui.st.program_name(&s.exe);
+    let i = r.cut_left(28.0).center(24.0, 24.0);
+    ui.picture(&IconRef::App(s.exe.clone()), i);
+    ui.spot(i.inset(-2.0, -2.0), &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
+    r.cut_left(8.0);
+    const ALL: &str = "Tüm tarayıcıyı kısar";
+    let browser = smooth_core::song::browser(&s.exe);
+    let wide = ui.p.measure(&name, 12.5, 600).max(if browser { ui.p.measure(ALL, 11.0, 400) } else { 0.0 }).ceil() + 1.0;
+    let label = r.cut_left(wide.min(130.0));
+    if browser {
+        ui.text(&name, rect(label.x, label.y - 1.0, label.w, 17.0), 12.5, 600, c.text);
+        ui.text(ALL, rect(label.x, label.y + 15.0, label.w, 15.0), 11.0, 400, c.dim);
+    } else {
+        ui.text(&name, label, 12.5, 600, c.text);
+    }
+    r.cut_left(12.0);
+    let said = if s.muted { "Sessiz".to_string() } else { super::bar::percent(s.volume) };
+    ui.right(&said, r.cut_right(44.0), 11.5, 400, c.dim);
+    r.cut_right(6.0);
+    super::quick::session_slider(ui, r.center(r.w, 20.0), &format!("{name} ses düzeyi"), s);
 }
 
 /// The words of the song: with times the line that is sung in the middle, without them a page to turn.

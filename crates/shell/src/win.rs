@@ -31,6 +31,9 @@ pub enum Ime {
     End,
 }
 
+/// Ctrl among the keys and buttons that come with the wheel.
+const CTRL_HELD: usize = 8;
+
 /// What happened, in the order it happened. The first number is the window, points are desktop pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
@@ -40,7 +43,8 @@ pub enum Ev {
     Release(isize, Button, i32, i32),
     /// The mouse was taken away in the middle of a drag.
     Lost,
-    Wheel(isize, i32, i32, i32),
+    /// Window, how far, where, and whether Ctrl is held.
+    Wheel(isize, i32, i32, i32, bool),
     Key(u16),
     Char(char),
     Ime(Ime),
@@ -177,7 +181,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_CAPTURECHANGED => push(Ev::Lost),
             WM_MOUSEWHEEL => {
-                push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
+                push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y, w.0 & CTRL_HELD != 0));
             }
             WM_SETCURSOR => {
                 if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {

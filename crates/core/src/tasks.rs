@@ -119,6 +119,43 @@ pub fn media_owner<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a
     by_exe.all(|id| id == first).then_some(first)
 }
 
+/// Programs that others run in: their sound may be anybody's.
+const HOSTS: &[&str] = &["msedgewebview2.exe", "java.exe", "javaw.exe", "electron.exe", "python.exe", "pythonw.exe", "applicationframehost.exe"];
+
+/// Which program in the volume mixer is the player? `sessions` are the programs there, `apps` as in `match_app`. `None` if
+/// it is not certain: nobody wants to turn down something else.
+pub fn media_session<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a str, &'a str)> + Clone, apps: &[(&str, &str)], sessions: &[&'a str]) -> Option<&'a str> {
+    if source.is_empty() {
+        return None;
+    }
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let name = |exe: &'a str| exe.rsplit('\\').next().unwrap_or(exe);
+    let find = |mine: &dyn Fn(&str) -> bool| sessions.iter().copied().filter(|s| !s.is_empty() && mine(s)).collect::<Vec<_>>();
+    let mut found = find(&|s| same(s, source));
+    if found.is_empty() && source.to_lowercase().ends_with(".exe") {
+        found = sessions.iter().copied().filter(|s| same(name(s), source)).collect();
+    }
+    if found.is_empty() {
+        if let Some(task) = media_owner(source, windows.clone()) {
+            found = find(&|s| windows.clone().any(|w| w.0 == task && same(w.2, s)));
+        }
+    }
+    if found.is_empty() {
+        // It may have no window at the moment.
+        let app = match_app(source, source, apps)?;
+        let its = |i: usize| i == app || !apps[i].1.is_empty() && same(apps[i].1, apps[app].1);
+        found = find(&|s| match_app("", s, apps).is_some_and(its));
+    }
+    let [exe] = found[..] else { return None };
+    if HOSTS.iter().any(|h| same(h, name(exe))) {
+        return None;
+    }
+    // Windows keeps one volume for a program. With a browser that is known and said; otherwise it could be somebody else's.
+    let mut tasks = windows.filter(|w| same(w.2, exe)).map(|w| w.0);
+    let first = tasks.next();
+    (crate::song::browser(exe) || tasks.all(|t| Some(t) == first)).then_some(exe)
+}
+
 /// Something pinned to the Windows taskbar.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shortcut {
@@ -277,6 +314,40 @@ mod tests {
         assert_eq!(media_owner(work.2, windows.into_iter()), None);
         assert_eq!(media_owner("BROWSER.exe", [work, work].into_iter()), Some("work.lnk"));
         assert_eq!(media_owner("", [("task", "", "")].into_iter()), None);
+    }
+
+    #[test]
+    fn the_player_in_the_mixer() {
+        let (aeri, brave, spotify) = (r"C:\P\ytm-rs\ytm-rs.exe", r"C:\P\Brave\brave.exe", r"C:\R\Spotify\Spotify.exe");
+        let windows = [(aeri, "", aeri), ("Brave", "Brave", brave), ("Brave.Work", "Brave.Work", brave), ("308046B0AF4A39CB", "308046B0AF4A39CB", r"C:\P\Firefox\firefox.exe")];
+        let apps = [("Brave", brave), (spotify, spotify), ("Discord.Discord", r"C:\L\Discord\Update.exe")];
+        let discord = r"C:\L\Discord\app-1.0\Discord.exe";
+        let all = ["", aeri, brave, spotify, r"C:\P\Firefox\firefox.exe", discord];
+        let look = |source: &str| media_session(source, windows.into_iter(), &apps, &all);
+        assert_eq!(look("ytm-rs.exe"), Some(aeri));
+        // Each profile has its own name, but all of them are one program.
+        assert_eq!([look("Brave"), look("brave.WORK")], [Some(brave); 2]);
+        assert_eq!(look("308046B0AF4A39CB"), Some(all[4]));
+        // In the background, without a window.
+        assert_eq!([look(spotify), look("Spotify.exe"), look("Discord.Discord")], [Some(spotify), Some(spotify), Some(discord)]);
+        assert_eq!([look(""), look("Unknown"), look("vlc.exe"), look("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify")], [None; 4]);
+        // It makes no sound.
+        assert_eq!(media_session("ytm-rs.exe", windows.into_iter(), &apps, &["", brave]), None);
+    }
+    #[test]
+    fn a_volume_that_could_be_somebody_elses_is_left_alone() {
+        let none = || std::iter::empty::<(&str, &str, &str)>();
+        // Two programs of one name.
+        assert_eq!(media_session("player.exe", none(), &[], &[r"C:\A\player.exe", r"C:\B\player.exe"]), None);
+        assert_eq!(media_session(r"C:\a\Player.exe", none(), &[], &[r"C:\A\player.exe", r"C:\B\player.exe"]), Some(r"C:\A\player.exe"));
+        // Two apps that run in one program.
+        let host = r"C:\X\runner.exe";
+        assert_eq!(media_session("One", [("One", "One", host), ("Two", "Two", host)].into_iter(), &[], &[host]), None);
+        assert_eq!(media_session("One", [("One", "One", host), ("One", "One", host)].into_iter(), &[], &[host]), Some(host));
+        assert_eq!(media_session("App", [("App", "App", r"C:\J\javaw.exe")].into_iter(), &[], &[r"C:\J\javaw.exe"]), None);
+        // One app with two sounds.
+        let two = [("App", "App", r"C:\X\a.exe"), ("App", "App", r"C:\X\b.exe")];
+        assert_eq!(media_session("App", two.into_iter(), &[], &[r"C:\X\a.exe", r"C:\X\b.exe"]), None);
     }
 
     #[test]

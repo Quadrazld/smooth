@@ -429,6 +429,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// Whose volume the pill shows; `None` for that of the computer.
+    pub volume_of: Option<String>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -517,6 +519,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            volume_of: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -691,6 +694,20 @@ impl State {
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// What the current player has in the volume mixer, if that is certain. Known only while somebody looks at the mixer.
+    pub fn player_session(&self) -> Option<&os::audio::Session> {
+        let source = &self.track.as_ref().filter(|_| !self.sound.sessions.is_empty())?.app;
+        let windows = self.wins.iter().filter_map(|w| Some((self.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+        let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        let all: Vec<&str> = self.sound.sessions.iter().map(|s| s.exe.as_str()).collect();
+        let exe = smooth_core::tasks::media_session(source, windows, &apps, &all)?;
+        self.sound.sessions.iter().find(|s| s.exe == exe)
+    }
+    /// The name of a program, as the app it belongs to.
+    pub fn program_name(&self, exe: &str) -> String {
+        let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        smooth_core::tasks::match_app("", exe, &apps).map_or_else(|| self.app_name(exe), |i| self.apps[i].name.clone())
     }
     /// Where the song is for its words, in seconds.
     pub fn sung(&self) -> f64 {

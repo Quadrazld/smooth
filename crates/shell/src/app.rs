@@ -41,6 +41,8 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    /// Nobody turns the volume of the player any more.
+    Mixer,
     Windows,
     /// Is anything covering a screen?
     Look,
@@ -197,6 +199,10 @@ pub struct App {
     pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    /// Steps for the volume of the player that wait for the mixer to be read.
+    pub player_steps: i32,
+    /// The last program whose volume was turned: what Windows says of it is late for a moment.
+    pub player_turned: Option<(String, Instant)>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -316,6 +322,8 @@ impl App {
             switch_cursor: None,
             key_used: false,
             turned: 0,
+            player_steps: 0,
+            player_turned: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
@@ -640,6 +648,10 @@ impl App {
                     },
                 };
                 let _ = self.to.stats.send(ask);
+            }
+            Tick::Mixer => {
+                self.player_steps = 0;
+                let _ = self.to.audio.send(audio::Cmd::Watch(self.sees_mixer()));
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -1047,7 +1059,12 @@ impl App {
                     s.levels(&v, Duration::from_millis(60));
                 }
             }
-            Msg::Sound(s) => {
+            Msg::Sound(mut s) => {
+                if let Some((exe, _)) = self.player_turned.as_ref().filter(|t| t.1.elapsed() < Duration::from_millis(400)) {
+                    if let Some(own) = st.sound.sessions.iter().find(|x| x.exe == *exe) {
+                        s.sessions.iter_mut().filter(|x| x.exe == *exe).for_each(|x| (x.volume, x.muted) = (own.volume, own.muted));
+                    }
+                }
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
@@ -1057,6 +1074,10 @@ impl App {
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
+                }
+                if self.player_steps != 0 && !self.st.sound.sessions.is_empty() {
+                    let steps = std::mem::take(&mut self.player_steps);
+                    self.player_volume(steps);
                 }
             }
             Msg::Net(n) => {
@@ -1796,12 +1817,24 @@ impl App {
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
+        if self.sees_mixer() {
+            let _ = self.to.audio.send(audio::Cmd::Watch(true));
+        }
         self.dirty |= topic::VIEW;
+    }
+    /// Does the panel show how loud programs are?
+    fn sees_mixer(&self) -> bool {
+        match self.panel() {
+            Some(What::Home) => self.st.cfg.home.media,
+            Some(What::Quick(Quick::Sound)) => true,
+            Some(What::Quick(Quick::Main)) => self.st.mixer,
+            _ => false,
+        }
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
+        let watch = matches!(w, What::Quick(Quick::Sound)) || *w == What::Home && self.st.cfg.home.media;
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {

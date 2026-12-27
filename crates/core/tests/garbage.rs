@@ -106,6 +106,7 @@ fn words_of_songs() {
     });
     feed(&["Duman ft. X - Senden (Official [Live] Video) | HD【MV】", "Song feat. A & B (Remastered 2011)", "RickAstleyVEVO"], |t| {
         let _ = (song::title(t), song::artist(t), song::guesses(t, t, 1.0), song::player(t), song::first(t).len());
+        let _ = smooth_core::tasks::media_session(t, [(t, t, t)].into_iter(), &[(t, t)], &[t, "", t]);
     });
 }
 

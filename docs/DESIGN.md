@@ -244,6 +244,13 @@ comes in a second part, at a moment guessed from the letters, as nobody says whe
 
 All browsers count as one player, and Windows does not say whether a video is a song. So outside Aeri only what lasts up to fifteen minutes is asked about.
 
+## The volume of the player
+
+The player in the home panel has the volume of the program that plays, not of the computer. `media_session` in `core/tasks.rs` finds that program among those in the
+volume mixer: by the name the player gives Windows, by its window, by its shortcut. If two would do, if two apps run in one program, or if it is a host
+such as WebView2, there is no slider; the wrong program must not go quiet. Browsers have one volume for all their pages, and the row says so.
+The wheel over the player and the pill turns the computer, with Ctrl the program. The mixer is read only while the panel is open, or for a moment after Ctrl and the wheel.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its

@@ -293,6 +293,10 @@ pub const AERI: &str = "aeri";
 pub const SPOTIFY: &str = "spotify";
 /// Whichever browser it is: people change them, and the song is the same.
 pub const BROWSER: &str = "browser";
+/// Is this program a browser?
+pub fn browser(exe: &str) -> bool {
+    player(exe) == BROWSER
+}
 /// How the ids of browsers begin. Firefox and Zen are known to Windows by a number.
 const BROWSERS: &[&str] = &[
     "brave",
@@ -308,6 +312,7 @@ const BROWSERS: &[&str] = &[
     "operasoftware",
     "vivaldi",
     "thebrowsercompany",
+    "arc",
     "librewolf",
     "waterfox",
 ];
@@ -416,6 +421,7 @@ mod tests {
             assert_eq!(player(s), BROWSER, "{s}");
         }
         assert_eq!(player("Zenith"), "zenith");
+        assert!(browser(r"C:\P\Brave\brave.exe") && browser(r"C:\P\Opera GX\opera.exe") && !browser(r"C:\Brave\ytm-rs.exe") && !browser(""));
     }
     #[test]
     fn films_and_streams_are_no_songs() {
