@@ -9,6 +9,7 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::lyrics;
 use smooth_core::rates::{lira, percent as change, Price, Rates};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -601,6 +602,15 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+/// What the pill shows of the line that is sung, one row or two, and how long that stays if the line goes on after it.
+pub fn sung(st: &State, sh: &Shared) -> Option<(Vec<String>, Option<f64>)> {
+    let l = st.pill_words()?;
+    let all = lyrics::rows(&l.lines[l.line_at(st.sung())?].text, LINE_W - 2.0, |s| sh.measure(s, 13.0, 600, None).0);
+    let parts: Vec<usize> = all.chunks(2).map(|p| p.iter().map(|r| r.chars().count()).sum()).collect();
+    let (part, left) = l.part_at(st.sung(), &parts);
+    Some((all.chunks(2).nth(part)?.to_vec(), left))
+}
+
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
@@ -652,9 +662,14 @@ fn pill(f: &mut Flow, st: &State) {
             let words = st.pill_words();
             // With words it keeps one width, or it would twitch with every line.
             let shown = if words.is_some() { LINE_W } else { w.clamp(60.0, 210.0) };
-            let sung = words.and_then(|l| Some(l.lines[l.line_at(st.sung())?].text.as_str())).filter(|l| !l.is_empty());
+            let sung = sung(st, f.sh).map(|s| s.0);
             f.add(shown, |ui, r| {
-                if let Some(line) = sung {
+                // A long line takes the place of the name as well; the pill itself never moves.
+                if let Some([one, two]) = sung.as_deref() {
+                    ui.text(one, rect(r.x, 5.0, r.w, 18.0), 13.0, 600, c.text);
+                    return ui.text(two, rect(r.x, 22.0, r.w, 18.0), 13.0, 600, c.text);
+                }
+                if let Some(line) = sung.as_ref().and_then(|s| s.first()) {
                     let whose = if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) };
                     ui.text(line, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
                     return ui.text(&whose, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);

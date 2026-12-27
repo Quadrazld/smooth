@@ -239,6 +239,9 @@ It is off from the start, because somebody else learns what is playing. Nothing 
 can be seen: in the home panel, or in the pill. The clock is not polled either. The position Windows told is carried on, and there is one timer, for the moment the next line begins;
 paused or out of sight there is none.
 
+With words the pill keeps one width. A line too long for one row takes two, the second in place of the name of the song; what does not fit there either
+comes in a second part, at a moment guessed from the letters, as nobody says when single words are sung.
+
 All browsers count as one player, and Windows does not say whether a video is a song. So outside Aeri only what lasts up to fifteen minutes is asked about.
 
 ## Uninstalling

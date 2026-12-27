@@ -83,11 +83,13 @@ fn words_of_songs() {
     let look = |l: &lyrics::Lyrics| {
         for s in [-1.0, 0.0, 12.0, 1e12, f64::NAN] {
             assert!(l.line_at(s).is_none_or(|i| i < l.lines.len()) && l.next_in(s).is_none_or(|n| n >= 0.0));
+            assert!(l.part_at(s, &[3, 0, 9]).0 < 3);
         }
     };
     let s = song::Song { title: "Radio".into(), artist: "Bershy".into(), seconds: 202 };
     feed(&["[ar:Tarkan]\n[offset:+500]\n[00:26.03] Bak\n[00:29.05][01:02.5] <00:29.05> Kırıldı <00:30.00> kolum\n[1:03:12]\n"], |t| {
         assert!(lyrics::lrc(t).is_sorted_by_key(|l| l.at));
+        let _ = lyrics::rows(t, 9.0, |s| s.len() as f32);
     });
     feed(
         &[

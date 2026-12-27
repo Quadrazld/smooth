@@ -206,10 +206,76 @@ impl Lyrics {
         let next = self.line_at(seconds).map_or(0, |i| i + 1);
         self.lines.get(next).filter(|_| self.timed).map(|l| (l.at as f64 / 1000.0 - seconds).max(0.0))
     }
+    /// Which part of the line it is, if it is shown in parts of so many letters, and how long until the next
+    /// part. Nobody says when that is: each gets time by its length.
+    pub fn part_at(&self, seconds: f64, parts: &[usize]) -> (usize, Option<f64>) {
+        let Some(i) = self.line_at(seconds).filter(|_| parts.len() > 1) else { return (0, None) };
+        let (at, letters) = (self.lines[i].at as f64 / 1000.0, parts.iter().sum::<usize>().max(1) as f64);
+        // Before a break the line is over long before the next one begins.
+        let sung = letters * SLOWEST;
+        let whole = self.lines.get(i + 1).map_or(sung, |n| (n.at as f64 / 1000.0 - at).min(sung));
+        let mut before = 0;
+        for (k, n) in parts[..parts.len() - 1].iter().enumerate() {
+            before += n;
+            let left = at + whole * before as f64 / letters - seconds;
+            if left > 0.0 {
+                return (k, Some(left));
+            }
+        }
+        (parts.len() - 1, None)
+    }
     /// Without times: how many pages of `n` lines.
     pub fn pages(&self, n: usize) -> usize {
         self.lines.len().div_ceil(n.max(1)).max(1)
     }
+}
+
+/// Seconds for a letter, where there is time enough.
+const SLOWEST: f64 = 0.15;
+
+/// Breaks a line into rows no wider than `most`, all of about the same width: one word alone in the last looks forgotten.
+pub fn rows(text: &str, most: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut best = broken(text, most, &width);
+    if best.len() > 1 {
+        for k in 1..12 {
+            let v = broken(text, most * (1.0 - k as f32 * 0.04), &width);
+            if v.len() != best.len() {
+                break;
+            }
+            best = v;
+        }
+    }
+    best
+}
+fn broken(text: &str, most: f32, width: &impl Fn(&str) -> f32) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut row = String::new();
+    for word in text.split_whitespace() {
+        let longer = if row.is_empty() { word.to_string() } else { format!("{row} {word}") };
+        if width(&longer) <= most {
+            row = longer;
+            continue;
+        }
+        if !row.is_empty() {
+            out.push(std::mem::take(&mut row));
+        }
+        if width(word) <= most {
+            row = word.into();
+            continue;
+        }
+        // Some languages have no spaces.
+        for c in word.chars() {
+            row.push(c);
+            if row.chars().nth(1).is_some() && width(&row) > most {
+                row.pop();
+                out.push(std::mem::replace(&mut row, c.into()));
+            }
+        }
+    }
+    if !row.is_empty() {
+        out.push(row);
+    }
+    out
 }
 
 // Who is asked.
@@ -420,6 +486,29 @@ mod tests {
         assert_eq!((show(&p.lines), p.line_at(50.0), p.next_in(0.0)), (vec![(0, "a"), (0, "b c")], None, None));
         assert_eq!((p.pages(1), p.pages(5), p.pages(0)), (2, 1, 2));
         assert!(Lyrics::synced(lrc("[00:01.00]\n[00:02.00]♪"), "x").is_none() && Lyrics::plain(" \n", "x").is_none());
+    }
+
+    #[test]
+    fn long_lines_are_broken_into_even_rows() {
+        let w = |s: &str| s.chars().count() as f32;
+        assert_eq!(rows("Bak", 10.0, w), ["Bak"]);
+        assert_eq!(rows("on harfli.", 10.0, w), ["on harfli."]);
+        assert!(rows("", 10.0, w).is_empty());
+        // Not “aaa bbb ccc ddd” and “eee”.
+        assert_eq!(rows("aaa bbb ccc ddd eee", 15.0, w), ["aaa bbb ccc", "ddd eee"]);
+        assert_eq!(rows("アイドルアイドル", 3.0, w).concat(), "アイドルアイドル");
+        assert!(rows("アイドルアイドル", 3.0, w).iter().all(|r| w(r) <= 3.0));
+        assert_eq!(rows("ab", 0.0, w), ["a", "b"]);
+    }
+    #[test]
+    fn parts_of_a_line_share_its_time() {
+        let l = Lyrics::synced(lrc("[00:10.00]a\n[00:14.00]b\n[01:00.00]c"), "x").unwrap();
+        assert_eq!([l.part_at(10.0, &[30, 10]), l.part_at(12.0, &[30, 10]), l.part_at(13.5, &[30, 10])], [(0, Some(3.0)), (0, Some(1.0)), (1, None)]);
+        // A break follows: 40 letters take 6 seconds, not 46.
+        assert_eq!([l.part_at(14.0, &[20, 20]), l.part_at(17.5, &[20, 20])], [(0, Some(3.0)), (1, None)]);
+        // The last line has no next one.
+        assert_eq!([l.part_at(60.0, &[20, 20]), l.part_at(99.0, &[20, 20])], [(0, Some(3.0)), (1, None)]);
+        assert_eq!([l.part_at(12.0, &[40]), l.part_at(12.0, &[]), l.part_at(0.0, &[1, 1])], [(0, None); 3]);
     }
 
     const TTML: &str = r#"<tt><head><text for="L1">No</text><p begin="0:01.000">No</p></head><body dur="3:53.721">

@@ -205,10 +205,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "rates" => What::Island(Island::Rates),
-        "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-settings" => {
+        "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-settings" => {
             sing(st, name);
             match name {
-                "lyrics-pill" => What::Island(Island::Pill),
+                "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" => What::Island(Island::Pill),
                 "lyrics-settings" => What::Settings(Page::Home),
                 _ => What::Home,
             }
@@ -268,6 +268,8 @@ fn sing(st: &mut State, how: &str) {
         }
         "lyrics-start" => st.words.late = 150,
         "lyrics" => st.words.late = -5,
+        "lyrics-pill-short" => st.words.late = -90,
+        "lyrics-pill-long" => l.lines[2].text += ", ve hiç kimse sabaha kadar bu ışığın nereden geldiğini sormuyor",
         _ => {}
     }
     st.words.search = Search::Found(l);

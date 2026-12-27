@@ -432,6 +432,8 @@ impl App {
         }
         self.cancel(Tick::Line);
         if let Some(s) = self.st.words.timed().filter(|_| read && playing).and_then(|l| l.next_in(self.st.sung())) {
+            // Unless the pill has more of this one to show.
+            let s = crate::views::bar::sung(&self.st, &self.gfx.shared).and_then(|p| p.1).map_or(s, |p| p.min(s));
             // A little late, or the clock could still be in front of it.
             self.after(Tick::Line, (s * 1000.0) as u64 + 10);
         }
