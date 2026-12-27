@@ -27,6 +27,23 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// Islands at the two edges of the screen: `left` from the margin on, `right` up to the margin, with the middle left free.
+pub fn pinned<K: Copy>(left: &[Item<K>], right: &[Item<K>], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let mut out = Vec::with_capacity(left.len() + right.len());
+    let mut x = margin;
+    for i in left {
+        out.push(Placed { kind: i.kind, x: x.round(), w: i.w });
+        x += i.w + gap;
+    }
+    let total = right.iter().map(|i| i.w).sum::<f32>() + gap * right.len().saturating_sub(1) as f32;
+    let mut x = width - margin - total;
+    for i in right {
+        out.push(Placed { kind: i.kind, x: x.round(), w: i.w });
+        x += i.w + gap;
+    }
+    out
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -125,6 +142,14 @@ mod tests {
     }
     fn it(k: char, w: f32) -> Item<char> {
         Item { kind: k, w }
+    }
+    #[test]
+    fn islands_pinned_to_the_edges_leave_the_middle_free() {
+        let out = pinned(&[it('a', 100.0), it('b', 50.0)], &[it('c', 60.0), it('d', 40.0)], 1000.0, 8.0, 8.0);
+        let at = |k| out.iter().find(|p| p.kind == k).map(|p| (p.x, p.w)).unwrap();
+        assert_eq!((at('a'), at('b')), ((8.0, 100.0), (116.0, 50.0)));
+        assert_eq!((at('c'), at('d')), ((884.0, 60.0), (952.0, 40.0)));
+        assert!(pinned::<char>(&[], &[], 1000.0, 8.0, 8.0).is_empty());
     }
     fn even(p: &[Placed<char>]) -> bool {
         p.windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3)

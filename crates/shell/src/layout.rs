@@ -3,8 +3,8 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::config::{Edge, Island, Pin};
+use smooth_core::layout::{fit_apps, grow, pinned, row, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -16,7 +16,7 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let order = &st.cfg.bar.order;
+    let order = st.cfg.bar.order_for(ctx.monitor == st.main);
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -40,12 +40,21 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
     let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
-    let mut placed = row(&items, ctx.w, GAP);
+    // On another screen, islands can sit at its edges, leaving the middle free; the rest stay in a row in the middle.
+    let (main, width) = (ctx.monitor == st.main, ctx.w);
+    let lay = |items: &[Item<Island>]| {
+        let on = |p: Option<Pin>| -> Vec<Item<Island>> { items.iter().filter(|i| st.cfg.bar.pin_for(main, i.kind) == p).copied().collect() };
+        let mut out = row(&on(None), width, GAP);
+        out.extend(pinned(&on(Some(Pin::Left)), &on(Some(Pin::Right)), width, GAP, MARGIN));
+        out.sort_by(|a, b| a.x.total_cmp(&b.x));
+        out
+    };
+    let mut placed = lay(&items);
     let corner = corner.filter(|c| {
         let room = placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x);
         if !room {
             items.push(Item { kind: c.kind, w: c.w });
-            placed = row(&items, ctx.w, GAP);
+            placed = lay(&items);
         }
         room
     });

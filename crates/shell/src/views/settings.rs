@@ -247,6 +247,13 @@ fn rows(l: &mut List, p: Page) {
                     tr("On the bar of each screen"),
                     picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
                 );
+                // Switching on starts from what the main screen has, without the tray icons that belong to it.
+                l.toggle(tr("Own islands on other screens"), "", cfg.bar.other.is_some(), |c| {
+                    c.bar.other = match c.bar.other {
+                        Some(_) => None,
+                        None => Some(c.bar.order.iter().copied().filter(|i| *i != Island::Tray).collect()),
+                    }
+                });
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
             l.pick(
@@ -266,7 +273,39 @@ fn rows(l: &mut List, p: Page) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
-            if cfg.bar.order.contains(&Island::Disk) {
+            if let Some(other) = cfg.bar.other.as_ref().filter(|_| cfg.bar.all_screens) {
+                l.section(tr("Islands on other screens"));
+                // Off, at the left edge, in the middle, at the right edge.
+                for i in Island::ALL.iter().copied().filter(|i| *i != Island::Tray) {
+                    let at = match (other.contains(&i), cfg.bar.pin_for(false, i)) {
+                        (false, _) => 0,
+                        (true, Some(Pin::Left)) => 1,
+                        (true, None) => 2,
+                        (true, Some(Pin::Right)) => 3,
+                    };
+                    let to = |n: u8| {
+                        Act::Set(Rc::new(move |c: &mut Config| {
+                            if let Some(o) = c.bar.other.as_mut() {
+                                if n == 0 {
+                                    o.retain(|x| *x != i);
+                                } else if !o.contains(&i) {
+                                    o.push(i);
+                                }
+                            }
+                            c.bar.set_pin(
+                                i,
+                                match n {
+                                    1 => Some(Pin::Left),
+                                    3 => Some(Pin::Right),
+                                    _ => None,
+                                },
+                            );
+                        }))
+                    };
+                    l.choose(island_name(i), "", &[(tr("Off").to_string(), at == 0, to(0)), ("←".to_string(), at == 1, to(1)), ("↔".to_string(), at == 2, to(2)), ("→".to_string(), at == 3, to(3))]);
+                }
+            }
+            if cfg.bar.shows(Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
             l.section(tr("Apps"));

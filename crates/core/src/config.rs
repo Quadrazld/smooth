@@ -89,6 +89,13 @@ impl Engine {
     }
 }
 
+/// An edge of the screen that an island of another screen's bar can be pinned to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pin {
+    Left,
+    Right,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Island {
@@ -185,6 +192,12 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// The islands of the bars on the screens other than the main one. `None`: the same as `order`. Unlike
+    /// `order` nothing is forced into it, so another screen may show only the clock, or nothing at all.
+    pub other: Option<Vec<Island>>,
+    /// Of those on `other`: the ones that sit at the left edge of the screen, and at the right one. The rest stay in the middle.
+    pub other_left: Vec<Island>,
+    pub other_right: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -209,6 +222,46 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// The islands of the bar of a screen: the main one, or one of the others.
+    pub fn order_for(&self, main: bool) -> &[Island] {
+        match &self.other {
+            Some(other) if !main && self.all_screens => other,
+            _ => &self.order,
+        }
+    }
+    /// The same list, to change it.
+    pub fn order_for_mut(&mut self, main: bool) -> &mut Vec<Island> {
+        match &mut self.other {
+            Some(other) if !main && self.all_screens => other,
+            _ => &mut self.order,
+        }
+    }
+    /// Where an island of the bar of another screen sits: at an edge, or `None` in the middle. The main screen has no edges.
+    pub fn pin_for(&self, main: bool, i: Island) -> Option<Pin> {
+        if main || !self.all_screens || self.other.is_none() {
+            return None;
+        }
+        if self.other_left.contains(&i) {
+            Some(Pin::Left)
+        } else if self.other_right.contains(&i) {
+            Some(Pin::Right)
+        } else {
+            None
+        }
+    }
+    pub fn set_pin(&mut self, i: Island, pin: Option<Pin>) {
+        self.other_left.retain(|x| *x != i);
+        self.other_right.retain(|x| *x != i);
+        match pin {
+            Some(Pin::Left) => self.other_left.push(i),
+            Some(Pin::Right) => self.other_right.push(i),
+            None => {}
+        }
+    }
+    /// Is the island on the bar of any screen? What it shows then has to be kept up to date.
+    pub fn shows(&self, i: Island) -> bool {
+        self.order.contains(&i) || self.all_screens && self.other.as_ref().is_some_and(|o| o.contains(&i))
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -341,6 +394,9 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            other: None,
+            other_left: vec![],
+            other_right: vec![],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -455,6 +511,10 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        if let Some(other) = &mut self.bar.other {
+            let mut seen = std::collections::HashSet::new();
+            other.retain(|i| seen.insert(*i));
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -519,6 +579,52 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn another_screen_can_have_islands_of_its_own() {
+        let mut c = Config::parse("");
+        assert_eq!(c.bar.other, None);
+        // Nothing set: every screen follows the main one.
+        assert_eq!((c.bar.order_for(true), c.bar.order_for(false)), (&c.bar.order[..], &c.bar.order[..]));
+        c.bar.other = Some(vec![Island::Status]);
+        assert_eq!(c.bar.order_for(false), [Island::Status]);
+        assert_eq!(c.bar.order_for(true), &c.bar.order[..]);
+        // Nothing is forced into the list of the other screens, not even the pill and the apps.
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert_eq!(Config::parse("[bar]\nother = [\"status\", \"status\"]").bar.other, Some(vec![Island::Status]));
+        assert_eq!(Config::parse("[bar]\nother = []").bar.other, Some(vec![]));
+        // With one bar only, the list for the others means nothing.
+        c.bar.all_screens = false;
+        assert_eq!(c.bar.order_for(false), &c.bar.order[..]);
+    }
+    #[test]
+    fn islands_of_another_screen_can_sit_at_its_edges() {
+        let mut c = Config::parse("[bar]\nother = [\"status\", \"cpu\", \"memory\"]\nother_left = [\"status\"]\nother_right = [\"memory\"]");
+        assert_eq!(c.bar.pin_for(false, Island::Status), Some(Pin::Left));
+        assert_eq!(c.bar.pin_for(false, Island::Memory), Some(Pin::Right));
+        assert_eq!(c.bar.pin_for(false, Island::Cpu), None);
+        // The main screen keeps its row in the middle, and so does every screen without lists of its own.
+        assert_eq!(c.bar.pin_for(true, Island::Status), None);
+        c.bar.set_pin(Island::Status, Some(Pin::Right));
+        assert_eq!((c.bar.other_left.len(), c.bar.other_right.len()), (0, 2));
+        c.bar.set_pin(Island::Memory, None);
+        assert_eq!(c.bar.other_right, [Island::Status]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.other = None;
+        assert_eq!(c.bar.pin_for(false, Island::Status), None);
+    }
+    #[test]
+    fn what_is_on_any_bar_counts_as_shown() {
+        let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]\nother = [\"cpu\"]");
+        assert!(c.bar.shows(Island::Cpu) && c.bar.shows(Island::Pill) && !c.bar.shows(Island::Disk));
+        c.bar.order_for_mut(false).push(Island::Disk);
+        assert_eq!((c.bar.other.as_deref(), c.bar.order.len()), (Some(&[Island::Cpu, Island::Disk][..]), 3));
+        c.bar.order_for_mut(true).push(Island::Network);
+        assert_eq!(c.bar.order.last(), Some(&Island::Network));
+        c.bar.all_screens = false;
+        assert!(!c.bar.shows(Island::Cpu), "a screen that has no bar shows nothing");
+        c.bar.order_for_mut(false).push(Island::Github);
+        assert_eq!(c.bar.order.last(), Some(&Island::Github), "with one bar, there is one list");
     }
     #[test]
     fn languages_round_trip() {
