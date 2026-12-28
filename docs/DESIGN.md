@@ -263,7 +263,11 @@ Receivers are asked over HID, by `platform/hid.rs`. Only the products named ther
 and over HID++ to the G PRO Wireless where its battery feature is, then what it says. That mouse has only 0x1001, the voltage; the percentage is worked out with the curve
 from Linux, so the bubble says “about”; the maker's program may use another curve and differ by a little. The maker's program hears the same answers, so each question carries a number of its own: an answer does not say what was asked, and taken for that of another it would lead astray. Only the first function of a feature is used, which only tells.
 A question wakes a mouse that sleeps. So when it is its turn nothing is sent: Smooth listens for its next move, which Windows reports by device, asks then, and stops listening.
-Its last level counts for a quarter of an hour.
+Its last level counts for a quarter of an hour. On its cable it is another device, `C088`, and the receiver hears nothing of it, so it is asked there. The current raises the voltage:
+88 % became 100 at once. So while it charges there is no percentage, and the bars stay where they were before, until it says that it is full.
+
+If Logitech G HUB runs, it is asked first, by `core/ghub.rs` and `platform/ghub.rs`, over the web socket at port 9010 of this computer that its own window uses. It knows the percentage, also while the mouse charges, and nothing is sent to the mouse.
+Nobody promises that this stays as it is, so whatever is odd there counts as no answer, and the mouse is asked as above.
 
 Every five minutes is enough, and only while the island is on a screen that is on. Its menu can ask sooner, ten seconds after the last time at the earliest, and says what it found. The word about a low battery comes from the same look, so there is none without the island.
 

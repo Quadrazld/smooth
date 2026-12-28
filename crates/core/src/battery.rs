@@ -23,6 +23,10 @@ impl Power {
     pub fn bars(&self) -> u8 {
         self.percent.div_ceil(20).clamp(1, 5)
     }
+    /// The current that charges a battery raises its voltage, so what is worked out from that is too much.
+    fn rough(&self) -> bool {
+        self.charging && !self.exact
+    }
     pub fn low(&self) -> bool {
         self.bars() == 1 && !self.charging
     }
@@ -40,6 +44,9 @@ impl Gauge {
     /// `Arctis Nova 7: %64, şarj oluyor`
     pub fn said(&self) -> String {
         let p = self.power;
+        if p.rough() {
+            return format!("{}: şarj oluyor", self.name);
+        }
         format!("{}: {}%{}{}", self.name, if p.exact { "" } else { "yaklaşık " }, p.percent, if p.charging { ", şarj oluyor" } else { "" })
     }
     pub fn warning(&self) -> String {
@@ -82,10 +89,14 @@ impl Held {
         let mut out = vec![];
         let mut next = vec![];
         for r in all {
+            let before = self.0.iter().find(|h| h.0 == r.id);
             let (power, at) = match r.heard {
+                // Better what it was before it was charged.
+                Heard::Power(p) if p.rough() => (Power { percent: before.map_or(p.percent, |h| h.1.percent), ..p }, now),
                 Heard::Power(p) => (p, now),
-                Heard::Silence => match self.0.iter().find(|h| h.0 == r.id && (0..REST).contains(&(now - h.2))) {
-                    Some(h) => (h.1, h.2),
+                Heard::Silence => match before.filter(|h| (0..REST).contains(&(now - h.2))) {
+                    // Whether it is still charged, nobody knows.
+                    Some(h) => (Power { charging: false, ..h.1 }, h.2),
                     None => continue,
                 },
                 Heard::Nothing => continue,
@@ -140,8 +151,14 @@ pub fn nova(r: &[u8]) -> Option<Power> {
 pub const LOGITECH: u16 = 0x046d;
 /// The receiver of the G PRO Wireless.
 pub const G_PRO_RECEIVER: u16 = 0xc539;
+/// The same mouse on its cable, which is then another device. The receiver hears nothing of it meanwhile.
+pub const G_PRO_CABLE: u16 = 0xc088;
+/// And the number it has over the air, by which G HUB knows it then.
+pub const G_PRO_AIR: u16 = 0x4079;
 /// The mouse is the first and only device of its receiver.
-const FIRST: u8 = 1;
+pub const FIRST: u8 = 1;
+/// What is asked over its own cable is no device of a receiver.
+pub const ITSELF: u8 = 0xff;
 
 /// Where the state of a battery is. There is a third, 0x1004, which the G PRO Wireless does not have and which would need another function than the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,13 +183,13 @@ impl Feature {
         }
     }
     /// Asks where the feature is.
-    pub fn find(self) -> [u8; 7] {
+    pub fn find(self, device: u8) -> [u8; 7] {
         let [a, b] = self.page().to_be_bytes();
-        [0x11, FIRST, 0, self.mark(), a, b, 0]
+        [0x11, device, 0, self.mark(), a, b, 0]
     }
     /// Asks for the state of the battery. This is the first function of both, and no other is ever used: those next to it make lights blink.
-    pub fn ask(self, at: u8) -> [u8; 7] {
-        [0x11, FIRST, at, self.mark(), 0, 0, 0]
+    pub fn ask(self, device: u8, at: u8) -> [u8; 7] {
+        [0x11, device, at, self.mark(), 0, 0, 0]
     }
     pub fn read(self, answer: &[u8]) -> Option<Power> {
         let p = answer.get(4..8).filter(|_| answer.first() == Some(&0x11) && answer.get(2) != Some(&0xff))?;
@@ -188,7 +205,8 @@ impl Feature {
                 match (p[2] & 0x80 != 0, p[2] & 7) {
                     (false, _) => Some(Power { percent, exact: false, charging: false }),
                     (true, 0) => Some(Power { percent, exact: false, charging: true }),
-                    (true, 1) => Some(Power { percent: 100, exact: false, charging: true }),
+                    // It says itself that it is full.
+                    (true, 1) => Some(Power { percent: 100, exact: true, charging: true }),
                     _ => None,
                 }
             }
@@ -307,6 +325,8 @@ mod tests {
         // From an Arctis Nova 7 Gen 2 that is on and not charging.
         let real = long(&[0x00, 0xb0, 0x03, 0x40, 0x03, 0x64, 0x27, 0x00, 0x00, 0x01, 0x01], 65);
         assert_eq!(nova(&real), power(64, true, false));
+        // The same one on its cable.
+        assert_eq!(nova(&long(&[0x00, 0xb0, 0x03, 0x3f, 0x01, 0x64, 0x26, 0x00, 0x00, 0x01, 0x01], 65)), power(63, true, true));
         let with = |level, state| nova(&long(&[0x00, 0xb0, 0x03, level, state], 65));
         assert_eq!([with(0x40, 1), with(0x40, 0), with(101, 3), with(64, 9)], [power(64, true, true), None, None, None]);
         assert_eq!([nova(&[]), nova(&[0, 0xb0, 3, 64]), nova(&[0, 0x45, 3, 64, 3])], [None; 3]);
@@ -314,30 +334,35 @@ mod tests {
     #[test]
     fn a_mouse_says_its_voltage() {
         // From a G PRO Wireless behind its receiver, which has neither 0x1000 nor 0x1004.
-        assert_eq!(Feature::Level.find(), [0x11, 1, 0, 0x0b, 0x10, 0, 0]);
-        assert_eq!(hidpp_place(&Feature::Level.find(), &long(&[0x11, 0x01, 0x00, 0x0b], 20)), None);
-        assert_eq!(hidpp_place(&Feature::Voltage.find(), &long(&[0x11, 0x01, 0x00, 0x0a, 0x06, 0x00, 0x02], 20)), Some(6));
-        let ask = Feature::Voltage.ask(6);
+        assert_eq!(Feature::Level.find(FIRST), [0x11, 1, 0, 0x0b, 0x10, 0, 0]);
+        assert_eq!(hidpp_place(&Feature::Level.find(FIRST), &long(&[0x11, 0x01, 0x00, 0x0b], 20)), None);
+        assert_eq!(hidpp_place(&Feature::Voltage.find(FIRST), &long(&[0x11, 0x01, 0x00, 0x0a, 0x06, 0x00, 0x02], 20)), Some(6));
+        let ask = Feature::Voltage.ask(FIRST, 6);
         assert_eq!(ask, [0x11, 1, 6, 0x0a, 0, 0, 0]);
         let real = long(&[0x11, 0x01, 0x06, 0x0a, 0x0f, 0xdb], 20);
         assert!(hidpp_answers(&ask, &real));
         assert_eq!(Feature::Voltage.read(&real), power(89, false, false));
         let with = |v: u16, s| Feature::Voltage.read(&long(&[0x11, 1, 6, 0x0a, (v >> 8) as u8, v as u8, s], 20));
-        assert_eq!([with(4059, 0x80), with(4059, 0x81), with(4059, 0x82)], [power(89, false, true), power(100, false, true), None]);
+        assert_eq!([with(4059, 0x80), with(4059, 0x81), with(4059, 0x82)], [power(89, false, true), power(100, true, true), None]);
+        // The same mouse on its cable, a moment after it had 88 %.
+        let ask = Feature::Voltage.ask(ITSELF, 6);
+        let real = long(&[0x11, 0xff, 0x06, 0x0a, 0x10, 0x70, 0x80], 20);
+        assert!(hidpp_answers(&ask, &real) && !hidpp_answers(&Feature::Voltage.ask(FIRST, 6), &real));
+        assert_eq!(Feature::Voltage.read(&real), power(100, false, true));
         assert_eq!([with(4200, 0), with(3540, 0), with(3450, 0), with(0, 0), with(5000, 0)], [power(100, false, false), power(1, false, false), power(0, false, false), None, None]);
     }
     #[test]
     fn answers_to_others_are_not_ours() {
-        let ask = Feature::Voltage.ask(6);
+        let ask = Feature::Voltage.ask(FIRST, 6);
         for other in [&[0x11, 1, 6, 0x01, 0x0f, 0xdb, 0, 0][..], &[0x11, 2, 6, 0x0a, 0, 0, 0, 0], &[0x10, 1, 6, 0x0a, 0, 0, 0, 0], &[0x11, 1, 6, 0x0a], &[]] {
             assert!(!hidpp_answers(&ask, other), "{other:?}");
         }
         // Another copy of this program is told where the voltage is, while we look for the level.
-        assert_eq!(hidpp_place(&Feature::Level.find(), &[0x11, 1, 0, 0x0a, 6, 0, 2, 0]), None);
+        assert_eq!(hidpp_place(&Feature::Level.find(FIRST), &[0x11, 1, 0, 0x0a, 6, 0, 2, 0]), None);
         // Refused: that is an answer, but no number.
         let no = [0x11, 1, 0xff, 6, 0x0a, 5, 0, 0];
         assert!(hidpp_answers(&ask, &no));
-        assert_eq!((Feature::Voltage.read(&no), hidpp_place(&Feature::Level.find(), &[0x11, 1, 0xff, 0, 0x0b, 5, 0, 0])), (None, None));
+        assert_eq!((Feature::Voltage.read(&no), hidpp_place(&Feature::Level.find(FIRST), &[0x11, 1, 0xff, 0, 0x0b, 5, 0, 0])), (None, None));
     }
     #[test]
     fn a_level_in_hundredths() {
@@ -417,6 +442,20 @@ mod tests {
         assert!(h.take(r(Heard::Nothing), 2001).is_empty() && h.take(r(Heard::Silence), 2002).is_empty());
         h.take(r(Heard::Power(p)), 3000);
         assert!(h.take(vec![], 3001).is_empty() && h.take(r(Heard::Silence), 3002).is_empty());
+    }
+    #[test]
+    fn a_voltage_says_little_while_it_is_charged() {
+        let mut h = Held::default();
+        let r = |percent, exact, charging| vec![Reading { id: "m".into(), name: "G PRO".into(), kind: Kind::Mouse, heard: Heard::Power(Power { percent, exact, charging }) }];
+        h.take(r(38, false, false), 0);
+        let g = h.take(r(100, false, true), 300).remove(0);
+        assert_eq!((g.power.percent, g.said().as_str()), (38, "G PRO: şarj oluyor"));
+        assert_eq!(h.take(r(100, false, true), 600)[0].power.bars(), 2);
+        // Full, by its own word; and then taken off the cable, but still.
+        assert_eq!(h.take(r(100, true, true), 900)[0].said(), "G PRO: %100, şarj oluyor");
+        let still = vec![Reading { heard: Heard::Silence, ..r(0, true, true).remove(0) }];
+        assert_eq!(h.take(still, 1000)[0].said(), "G PRO: %100");
+        assert_eq!(Held::default().take(r(100, false, true), 0)[0].said(), "G PRO: şarj oluyor");
     }
     #[test]
     fn one_warning_until_it_is_charged() {

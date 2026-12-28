@@ -147,21 +147,32 @@ pub fn headset() -> Option<Reading> {
 }
 /// The battery of the mouse; `None` without its receiver. A question wakes it, so with `ask` off it is left in peace and counts as silent.
 pub fn mouse(ask: bool) -> Option<Reading> {
-    let all = find(LOGITECH, G_PRO_RECEIVER, "mi_02&col02");
-    let place = all.first()?;
-    let heard = if ask { ask_mouse(place) } else { Heard::Silence };
+    const PART: &str = "mi_02&col02";
+    let (cable, receiver) = (find(LOGITECH, G_PRO_CABLE, PART), find(LOGITECH, G_PRO_RECEIVER, PART));
+    let place = cable.first().or(receiver.first())?;
+    // The maker's program knows the percentage, also while it is charged, and the mouse can go on sleeping.
+    let heard = if let Some(p) = crate::ghub::battery(&[G_PRO_AIR, G_PRO_CABLE]) {
+        Heard::Power(p)
+    } else if !cable.is_empty() {
+        // On its cable it does not sleep.
+        ask_mouse(place, ITSELF)
+    } else if ask {
+        ask_mouse(place, FIRST)
+    } else {
+        Heard::Silence
+    };
     Some(Reading { id: "g-pro-wireless".into(), name: "G PRO Wireless".into(), kind: Kind::Mouse, heard })
 }
-fn ask_mouse(p: &Place) -> Heard {
+fn ask_mouse(p: &Place, device: u8) -> Heard {
     let Some(t) = Talk::open(p).ok().filter(|t| t.usage == (0xff00, 2)) else { return Heard::Nothing };
     for f in Feature::ALL {
-        let ask = f.find();
+        let ask = f.find(device);
         // The receiver drops a question that comes while another program asks, so there is a second try.
         // Silence after that means it is asleep: it would not answer the other questions either.
         let once = || t.ask(&ask, |r| hidpp_answers(&ask, r), SOON);
         let Some(r) = once().or_else(once) else { return Heard::Silence };
         if let Some(at) = hidpp_place(&ask, &r) {
-            let ask = f.ask(at);
+            let ask = f.ask(device, at);
             return match t.ask(&ask, |r| hidpp_answers(&ask, r), SOON) {
                 Some(r) => f.read(&r).map_or(Heard::Nothing, Heard::Power),
                 None => Heard::Silence,
