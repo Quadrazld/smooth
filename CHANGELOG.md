@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.101
+
+### Yeni
+
+- Uygulamaya sağ tıklayınca kendi menüsü de çıkar: Steam'de mağaza, kütüphane ve son oyunlar, tarayıcıda gizli pencere, Terminal'de profiller. Hepsi kendi logosuyla.
+- Menüde son açılan dosyalar, istersen. Ayarlar > Çubuk'tan açılır, kapalı gelir.
+- Menüye kendi satırlarını ekleyebilirsin (`config.toml` içinde `[[actions]]`).
+- Her monitörün kendi ada düzeni var. Ekran numaraları Windows'takiyle aynı.
+- Kapsüldeki resme tıklayınca çalan uygulama öne gelir.
+
+### Farklı
+
+- Ayarlar penceresi sürüklenebilir ve başka yere tıklayınca kapanmaz.
+- Resimler bellekte daha az yer tutar.
+
 ## 0.6.100
 
 [fursonek/smooth](https://github.com/fursonek/smooth) 0.6.0 üzerine kurulu kişisel bir sürüm. Yeni bölümlerin yazıları yalnızca Türkçedir.
