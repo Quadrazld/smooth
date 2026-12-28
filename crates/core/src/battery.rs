@@ -23,6 +23,13 @@ impl Power {
     pub fn bars(&self) -> u8 {
         self.percent.div_ceil(20).clamp(1, 5)
     }
+    pub fn state(&self) -> State {
+        match self.percent {
+            50.. => State::Good,
+            26.. => State::Fair,
+            _ => State::Poor,
+        }
+    }
     /// The current that charges a battery raises its voltage, so what is worked out from that is too much.
     fn rough(&self) -> bool {
         self.charging && !self.exact
@@ -30,6 +37,13 @@ impl Power {
     pub fn low(&self) -> bool {
         self.bars() == 1 && !self.charging
     }
+}
+/// How well off a battery is, for its colour. The word about a low one comes later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Good,
+    Fair,
+    Poor,
 }
 /// A device whose battery is known.
 #[derive(Clone, Debug, PartialEq)]
@@ -543,6 +557,8 @@ mod tests {
         let bars = |p| Power { percent: p, exact: true, charging: false }.bars();
         assert_eq!([bars(0), bars(1), bars(20), bars(21), bars(64), bars(80), bars(81), bars(100)], [1, 1, 1, 2, 4, 4, 5, 5]);
         assert_eq!(gauge("a", 64, true).said(), "Arctis Nova 7: %64, şarj oluyor");
+        let state = |p| Power { percent: p, exact: true, charging: false }.state();
+        assert_eq!([100, 50, 49, 26, 25, 0].map(state), [State::Good, State::Good, State::Fair, State::Fair, State::Poor, State::Poor]);
         let mouse = Gauge { power: Power { percent: 89, exact: false, charging: false }, kind: Kind::Mouse, ..gauge("m", 0, false) };
         assert_eq!((mouse.said().as_str(), mouse.warning().as_str()), ("Arctis Nova 7: yaklaşık %89", "Fare pili az"));
     }

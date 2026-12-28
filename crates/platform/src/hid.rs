@@ -156,8 +156,8 @@ fn of_product(path: &str, start: &str) -> bool {
 
 type Read<T> = fn(&[u8]) -> Option<T>;
 type Headset = (u16, &'static str, &'static str, Read<Power>, Read<bool>);
-/// Number, id and name of the headsets, and how to read their battery and their microphone. That a Nova 4 says something of the latter
-/// in its answer nobody has written, so of that only its button counts.
+/// Number, id and name of the headsets, and how to read their battery and their microphone. A Nova 4 says nothing of the latter:
+/// neither its answer nor its button did on a real one.
 const HEADSETS: [Headset; 2] = [(NOVA_7_GEN_2, "nova-7-gen-2", "Arctis Nova 7 Gen 2", nova, nova_muted), (NOVA_4, "nova-4", "Arctis Nova 4", nova_4, |_| None)];
 
 /// The batteries of the headsets whose receivers are there.

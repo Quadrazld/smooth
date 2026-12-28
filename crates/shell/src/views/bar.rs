@@ -4,7 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
-use smooth_core::battery::{Gauge, Kind as Device};
+use smooth_core::battery::{Gauge, Kind as Device, State as Charge};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
@@ -299,28 +299,29 @@ fn batteries(f: &mut Flow, st: &State) {
     if st.gauges.is_empty() {
         return;
     }
-    f.gap(5.0);
+    // Between a sign and its battery, and on either side of the two, so that what belongs together is closest.
+    const GAP: f32 = 5.0;
+    f.gap(7.0);
     for d in &st.gauges {
-        let bolt = if d.power.charging { 12.0 } else { 0.0 };
-        let off = if d.muted { 16.0 } else { 0.0 };
-        f.add(56.0 + bolt + off, |ui, r| {
+        let wide = device_width(d.kind);
+        let bolt = if d.power.charging { 11.0 } else { 0.0 };
+        f.add(GAP + wide + GAP + 11.0 + bolt + GAP, |ui, r| {
             let s = ui.spot(r.inset(0.0, 4.0), &d.said(), 16.0, Act::None);
             s.alt = Act::Open(What::Menu(Menu::Battery));
             s.tip = Some(d.said());
-            let mut q = r.inset(7.0, 0.0);
-            ui.p.icon(device_glyph(d.kind), q.cut_left(16.0), 15.0, ui.c.text);
-            // Not a line through the headset: that means that one hears nothing.
-            if d.muted {
-                ui.p.icon(g::MIC_OFF, q.cut_left(off), 13.0, ui.c.bad);
-            }
-            q.cut_left(3.0);
-            five_bars(ui, q.cut_left(23.0), d);
+            let mut q = r.inset(GAP, 0.0);
+            // In place of the headset, so that nothing moves. A line through that would mean that one hears nothing.
+            let (sign, size, col) = if d.muted { (g::MIC_OFF, 15.0, ui.c.bad) } else { (device_glyph(d.kind), 17.0, ui.c.text) };
+            ui.p.icon(sign, q.cut_left(wide), size, col);
+            q.cut_left(GAP);
+            five_bars(ui, q.cut_left(11.0), d);
             if d.power.charging {
+                q.cut_left(3.0);
                 ui.p.icon(g::BOLT, q, 11.0, ui.c.good);
             }
         });
     }
-    f.gap(5.0);
+    f.gap(7.0);
 }
 /// The voice channel at Discord, with a button each for the microphone and for all sound. Outside of one the island has no width and is not there.
 fn voice(f: &mut Flow, st: &State) {
@@ -434,6 +435,16 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
     }
     f.gap(4.0);
 }
+/// How wide the drawing in the sign is at the size of the island. All signs take the same room in the font, which would leave gaps of any width.
+fn device_width(k: Device) -> f32 {
+    match k {
+        Device::Headset => 15.0,
+        Device::Mouse => 12.0,
+        Device::Keyboard | Device::Gamepad => 17.0,
+        Device::Phone => 11.0,
+        Device::Other => 10.0,
+    }
+}
 fn device_glyph(k: Device) -> char {
     match k {
         Device::Headset => g::HEADPHONES,
@@ -444,15 +455,19 @@ fn device_glyph(k: Device) -> char {
         Device::Other => g::BLUETOOTH,
     }
 }
+/// Upright, as that takes half the room, and as high as the sign of the device next to it. All of it is in whole units, or the bars would blur.
 fn five_bars(ui: &mut Ui, r: Rect, d: &Gauge) {
     let c = ui.c;
-    let r = r.center(23.0, 12.0);
-    let case = rect(r.x, r.y, 21.0, 12.0);
-    ui.p.stroke(case, 3.0, 1.0, c.dim);
-    ui.p.fill(rect(case.right() + 0.5, r.cy() - 2.0, 1.5, 4.0), 0.7, c.dim);
-    let full = d.power.bars();
-    for n in 0..full {
-        ui.p.fill(rect(case.x + 2.5 + n as f32 * 3.3, r.y + 2.5, 2.4, 7.0), 0.8, if full == 1 { c.bad } else { c.text });
+    let case = rect(r.x, (r.cy() - 9.0).round(), 11.0, 18.0);
+    ui.p.stroke(case, 2.5, 1.0, c.dim);
+    ui.p.fill(rect(case.x + 3.0, case.y - 1.0, 5.0, 1.0), 0.5, c.dim);
+    let col = match d.power.state() {
+        Charge::Good => c.good,
+        Charge::Fair => c.warn,
+        Charge::Poor => c.bad,
+    };
+    for n in 0..d.power.bars() {
+        ui.p.fill(rect(case.x + 2.0, case.bottom() - 4.0 - n as f32 * 3.0, 7.0, 2.0), 0.5, col);
     }
 }
 

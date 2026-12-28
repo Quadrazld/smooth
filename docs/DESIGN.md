@@ -399,13 +399,15 @@ Its last level counts for a quarter of an hour. On its cable it is another devic
 
 The receiver of a headset also says by itself when the button of its microphone is pressed: `52 00 01`, and `52 00 00` when it is on again. Smooth opens that interface only to read, and only while the
 island can be seen; the thread sleeps until something comes, and nothing is sent. How it was before is in the same answer as the battery, which was measured on an Arctis Nova 7 Gen 2.
-The first patch that described this for Linux reads the same bytes. Nobody has written where a Nova 4 says it, so of that only the event counts, and it has not been heard here.
+The first patch that described this for Linux reads the same bytes. A Nova 4 does not say it: on a real one four presses of the button brought no report on any interface, and its answer to the question for the battery, asked every second, stayed the same. Listening to the microphone for silence would tell, but would keep it open all the time, so for that headset there is no sign.
 
 The Arctis Nova 4 is asked like the Nova 7 and answers in steps of a quarter, so the bubble says “about” there too. The Rival 3 Wireless Gen 2 has a question of its own, `aa 01`. Both are written after what others found out
 (Linux-Arctis-Manager, Arctis Sound Manager, rivalcfg) and have not been heard here. Those who describe the mouse do not agree on its answer: one that does not repeat the question counts only if a second one says the same.
 
 If Logitech G HUB runs, it is asked first, by `core/ghub.rs` and `platform/ghub.rs`, over the web socket at port 9010 of this computer that its own window uses. It knows the percentage, also while the mouse charges, and nothing is sent to the mouse.
 Nobody promises that this stays as it is, so whatever is odd there counts as no answer, and the mouse is asked as above.
+
+The bars are green from 50 % on, orange below, and red up to 25 %. The word about a low battery comes later, with the last bar.
 
 Every five minutes is enough, and only while the island is on a screen that is on. Its menu can ask sooner, ten seconds after the last time at the earliest, and says what it found. The word about a low battery comes from the same look, so there is none without the island.
 

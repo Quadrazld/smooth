@@ -215,6 +215,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.gauges[0].muted = true;
             What::Island(Island::Battery)
         }
+        "battery-kinds" => {
+            use smooth_core::battery::Kind;
+            for (g, k) in st.gauges.iter_mut().zip([Kind::Keyboard, Kind::Gamepad, Kind::Other]) {
+                g.kind = k;
+            }
+            What::Island(Island::Battery)
+        }
         "discord" | "discord-muted" | "discord-deaf" | "discord-usual" | "discord-two" | "discord-four" | "discord-crowd" | "discord-wide" | "discord-long" | "discord-call" | "discord-news"
         | "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => {
             talk(st, name);
@@ -949,7 +956,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         smooth_core::battery::Gauge { id: name.into(), name: name.into(), kind, power, muted: false }
     };
     use smooth_core::battery::Kind as Device;
-    st.gauges = vec![gauge("Headphones", Device::Headset, 64, true, true), gauge("Mouse", Device::Mouse, 89, false, false), gauge("Phone", Device::Phone, 12, true, false)];
+    st.gauges = vec![gauge("Headphones", Device::Headset, 64, true, true), gauge("Mouse", Device::Mouse, 38, false, false), gauge("Phone", Device::Phone, 12, true, false)];
     let price = |sells: f64, today| smooth_core::rates::Price { buys: Some(sells * 0.995), sells, today, ..Default::default() };
     st.rates = Some(smooth_core::rates::Rates { dollar: price(51.62, 0.08), euro: price(55.3, -0.2), gram: Some(price(6018.3, -0.4)), stamp: "2026-05-14 16:26:01".into() });
     for d in 0..7 {
