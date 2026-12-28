@@ -249,6 +249,9 @@ pub enum Act {
     Light(smooth_core::hue::Target, bool),
     /// Show the lights of a group, or not any more.
     LightGroup(String),
+    /// Show the colours to choose from for one of them, or not any more.
+    LightTints(smooth_core::hue::Target),
+    LightTint(smooth_core::hue::Target, smooth_core::tint::Tint),
     HuePair,
     HueForget,
     DiscordAsk,
@@ -306,8 +309,26 @@ pub struct Lamps {
     /// Known while the panel is open.
     pub home: Option<smooth_core::hue::Home>,
     pub trouble: Option<os::hue::Trouble>,
+    /// The one whose colours are to choose from.
+    pub tints: Option<smooth_core::hue::Target>,
+    /// Those of Govee, each a group without lights in it.
+    pub govee: Option<smooth_core::hue::Home>,
+    /// Another program is talking to them.
+    pub govee_taken: bool,
     /// The group whose lights are shown.
     pub open: Option<String>,
+}
+
+impl Lamps {
+    pub fn groups(&self) -> impl Iterator<Item = &smooth_core::hue::Group> {
+        self.home.iter().chain(&self.govee).flat_map(|h| &h.groups)
+    }
+    pub fn state(&self, t: &smooth_core::hue::Target) -> Option<(bool, Option<f32>)> {
+        if *t == smooth_core::hue::Target::Group(smooth_core::hue::ALL.into()) {
+            return smooth_core::hue::together(self.groups()).map(|(_, on, level)| (on, level));
+        }
+        self.home.iter().chain(&self.govee).find_map(|h| h.state(t))
+    }
 }
 
 /// The voice channel one is in at Discord.

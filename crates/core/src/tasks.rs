@@ -374,6 +374,18 @@ mod tests {
         assert_eq!(media_session("ytm-rs.exe", windows.into_iter(), &apps, &["", brave]), None);
     }
     #[test]
+    fn opera_gx_is_a_browser_like_the_others() {
+        // It names itself with a number of its own on each computer, and its program is called like that of Opera.
+        let (id, gx) = ("OperaSoftware.OperaGXWebBrowser.1734787025", r"C:\Users\a\AppData\Local\Programs\Opera GX\opera.exe");
+        let apps = [(id, gx), ("Spotify.lnk", r"C:\R\Spotify\Spotify.exe")];
+        for windows in [vec![(id, id, gx)], vec![(id, id, gx), ("OperaSoftware.OperaGXWebBrowser.2", "OperaSoftware.OperaGXWebBrowser.2", gx)], vec![]] {
+            assert_eq!(media_session(id, windows.into_iter(), &apps, &["", gx, apps[1].1]), Some(gx));
+        }
+        assert_eq!((media_app(id, &apps), media_owner(id, [(id, id, gx)].into_iter())), (Some(0), Some(id)));
+        let tabs = ["GX Corner", "Şarkı - YouTube", "Discord"].map(String::from);
+        assert_eq!(playing_tab(&tabs, "Şarkı"), Some(1));
+    }
+    #[test]
     fn a_volume_that_could_be_somebody_elses_is_left_alone() {
         let none = || std::iter::empty::<(&str, &str, &str)>();
         // Two programs of one name.

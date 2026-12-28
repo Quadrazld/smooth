@@ -234,6 +234,7 @@ pub struct Config {
     pub feeds: Feeds,
     pub lyrics: LyricsCfg,
     pub hue: HueCfg,
+    pub govee: GoveeCfg,
     pub discord: DiscordCfg,
     pub ai: Ai,
     /// Lines the user adds to the menus of apps.
@@ -522,6 +523,13 @@ pub struct HueCfg {
     pub address: String,
 }
 
+/// The lights of Govee. They have no key; whoever is in the network can switch them, so this only says whether we look for them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GoveeCfg {
+    pub on: bool,
+}
+
 /// The words of the song that is playing. Whoever has them is told what is playing, so nothing is asked unless this is on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -712,6 +720,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             lyrics: section(&t, "lyrics"),
             hue: section(&t, "hue"),
+            govee: section(&t, "govee"),
             discord: section(&t, "discord"),
             ai: section(&t, "ai"),
             actions: t.get("actions").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.clone().try_into().ok()).collect(),

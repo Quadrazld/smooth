@@ -135,18 +135,64 @@ impl Talk {
 // One that has to wake up first takes about 0.7 s.
 const SOON: Duration = Duration::from_millis(1000);
 
-/// The battery of the headset; `None` without its receiver.
-pub fn headset() -> Option<Reading> {
-    let all = find(STEELSERIES, NOVA_7_GEN_2, "mi_03");
-    let heard = match Talk::open(all.first()?).ok().filter(|t| t.usage == (0xffc0, 1)).map(|t| t.ask(&NOVA_ASK, nova_answers, SOON)) {
-        Some(Some(r)) => nova(&r).map_or(Heard::Nothing, Heard::Power),
-        Some(None) => Heard::Silence,
-        None => Heard::Nothing,
-    };
-    Some(Reading { id: "nova-7-gen-2".into(), name: "Arctis Nova 7 Gen 2".into(), kind: Kind::Headset, heard })
+/// The piece of a SteelSeries device that takes questions. It is on the third interface in all that are known here; which one that
+/// is may still differ, so its use decides, and nothing is sent to another.
+fn steelseries(product: u16) -> Option<Option<Talk>> {
+    let start = format!("vid_{STEELSERIES:04x}&pid_{product:04x}");
+    let mut all: Vec<String> = all().into_iter().filter(|p| of_product(p, &start)).collect();
+    all.sort_by_key(|p| !p.to_lowercase().contains("&mi_03"));
+    let there = !all.is_empty();
+    there.then(|| all.into_iter().filter_map(|path| Talk::open(&Place { path }).ok()).find(|t| t.usage == (0xffc0, 1)))
 }
-/// The battery of the mouse; `None` without its receiver. A question wakes it, so with `ask` off it is left in peace and counts as silent.
-pub fn mouse(ask: bool) -> Option<Reading> {
+fn of_product(path: &str, start: &str) -> bool {
+    path.to_lowercase().split('#').nth(1).and_then(|p| p.strip_prefix(start)).is_some_and(|rest| rest.is_empty() || rest.starts_with('&'))
+}
+
+/// The batteries of the headsets whose receivers are there.
+pub fn headsets() -> Vec<Reading> {
+    type Read = fn(&[u8]) -> Option<Power>;
+    let known: [(u16, &str, &str, Read); 2] = [(NOVA_7_GEN_2, "nova-7-gen-2", "Arctis Nova 7 Gen 2", nova), (NOVA_4, "nova-4", "Arctis Nova 4", nova_4)];
+    let one = |(product, id, name, read): (u16, &str, &str, Read)| {
+        let heard = match steelseries(product)?.map(|t| t.ask(&NOVA_ASK, nova_answers, SOON)) {
+            Some(Some(r)) => read(&r).map_or(Heard::Nothing, Heard::Power),
+            Some(None) => Heard::Silence,
+            None => Heard::Nothing,
+        };
+        Some(Reading { id: id.into(), name: name.into(), kind: Kind::Headset, heard })
+    };
+    known.into_iter().filter_map(one).collect()
+}
+/// The batteries of the mice whose receivers are there. A question wakes them, so with `ask` off they are left in peace and count as silent.
+pub fn mice(ask: bool) -> Vec<Reading> {
+    g_pro(ask).into_iter().chain(rival_3(ask)).collect()
+}
+fn rival_3(ask: bool) -> Option<Reading> {
+    let start = format!("vid_{STEELSERIES:04x}&pid_{RIVAL_3_GEN_2:04x}");
+    if !all().iter().any(|p| of_product(p, &start)) {
+        return None;
+    }
+    let heard = match ask.then(|| steelseries(RIVAL_3_GEN_2)).flatten() {
+        Some(Some(t)) => ask_rival(|| t.ask(&RIVAL_ASK, |r| rival(r).is_some(), SOON)),
+        Some(None) => Heard::Nothing,
+        None => Heard::Silence,
+    };
+    Some(Reading { id: "rival-3-gen-2".into(), name: "Rival 3 Wireless".into(), kind: Kind::Mouse, heard })
+}
+/// An answer that does not name its question counts only if a second one says the same.
+fn ask_rival(once: impl Fn() -> Option<Vec<u8>>) -> Heard {
+    let look = || once().and_then(|r| rival(&r));
+    match look() {
+        None => Heard::Silence,
+        Some((p, true)) => Heard::Power(p),
+        Some((p, false)) => match look() {
+            Some((again, _)) if again == p => Heard::Power(p),
+            Some(_) => Heard::Nothing,
+            None => Heard::Silence,
+        },
+    }
+}
+/// `None` without its receiver.
+fn g_pro(ask: bool) -> Option<Reading> {
     const PART: &str = "mi_02&col02";
     let (cable, receiver) = (find(LOGITECH, G_PRO_CABLE, PART), find(LOGITECH, G_PRO_RECEIVER, PART));
     let place = cable.first().or(receiver.first())?;
@@ -207,7 +253,8 @@ pub fn stirred(input: isize) -> bool {
     }
 }
 fn of_mouse(path: &str) -> bool {
-    path.to_lowercase().contains(&format!("vid_{LOGITECH:04x}&pid_{G_PRO_RECEIVER:04x}"))
+    let path = path.to_lowercase();
+    [(LOGITECH, G_PRO_RECEIVER), (STEELSERIES, RIVAL_3_GEN_2)].iter().any(|(v, p)| path.contains(&format!("vid_{v:04x}&pid_{p:04x}")))
 }
 
 #[cfg(test)]
@@ -226,7 +273,26 @@ mod tests {
     #[test]
     fn only_its_own_moves_wake_the_question() {
         assert!(of_mouse(r"\\?\HID#VID_046D&PID_C539&MI_01&Col01#8&1cda8a3&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}"));
+        assert!(of_mouse(r"\\?\HID#VID_1038&PID_1872&MI_00#8&1&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}"));
+        assert!(!of_mouse(r"\\?\HID#VID_1038&PID_1622&MI_00#8&1&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}"));
         // The one the maker's program makes up, and none.
         assert!(!of_mouse(r"\\?\HID#VID_046D&PID_C232#2&1#{378de44c-56ef-11d1-bc8c-00a0c91405dd}") && !of_mouse(""));
+    }
+    #[test]
+    fn every_piece_of_one_product_and_none_of_another() {
+        let is = |p: &str| of_product(p, "vid_1038&pid_12f2");
+        assert!(is(r"\\?\HID#VID_1038&PID_12F2&MI_03#8&1&0&0000#{x}") && is(r"\\?\hid#vid_1038&pid_12f2&mi_05&col02#8#{x}") && is(r"\\?\hid#vid_1038&pid_12f2#8#{x}"));
+        assert!(!is(r"\\?\HID#VID_1038&PID_12F20#8#{x}") && !is(r"\\?\HID#VID_1038&PID_1622&MI_00#8&pid_12f2#{x}") && !is(""));
+    }
+    #[test]
+    fn an_answer_that_does_not_name_its_question_is_checked() {
+        let ask = |all: &[&[u8]]| {
+            let left = std::cell::RefCell::new(all.iter().map(|r| r.to_vec()).collect::<std::collections::VecDeque<_>>());
+            ask_rival(|| left.borrow_mut().pop_front())
+        };
+        let full = |percent| Heard::Power(Power { percent, exact: true, charging: false });
+        assert_eq!(ask(&[&[0, 0xaa, 80, 0, 0]]), full(80));
+        assert_eq!(ask(&[&[0, 80, 0, 0], &[0, 80, 0, 0]]), full(80));
+        assert_eq!([ask(&[&[0, 80, 0, 0], &[0, 12, 0, 0]]), ask(&[&[0, 80, 0, 0]]), ask(&[])], [Heard::Nothing, Heard::Silence, Heard::Silence]);
     }
 }

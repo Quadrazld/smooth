@@ -244,6 +244,8 @@ pub struct App {
     /// The line to the bridge of the lights, and its number.
     hue: Option<os::hue::Line>,
     hue_number: u32,
+    govee: Option<os::govee::Line>,
+    govee_number: u32,
     /// What was changed here, and when: what the bridge says of that is late for a moment.
     hue_turned: Vec<(smooth_core::hue::Target, Instant)>,
     /// The line to Discord, and its number.
@@ -264,10 +266,10 @@ pub struct App {
     /// The line to Aeri, and the number of it, so that nothing late is heard from the one before.
     aeri: Option<os::aeri::Line>,
     aeri_number: u32,
-    /// The last try to reach it failed.
-    aeri_silent: bool,
-    /// And there will be no more.
+    /// It could not be reached, and nobody tries any more.
     aeri_gone: bool,
+    /// Its volume before it was told a lower one, so that its program can be at its full in the mixer once it has obeyed.
+    aeri_before: Option<(String, f32)>,
     /// Its card was on the screen at the last look.
     aeri_card: bool,
     /// When its volume was last changed here: what it says of it is late for a moment.
@@ -411,6 +413,8 @@ impl App {
             player_turned: None,
             hue: None,
             hue_number: 0,
+            govee: None,
+            govee_number: 0,
             hue_turned: vec![],
             discord: None,
             discord_number: 0,
@@ -424,7 +428,7 @@ impl App {
             discord_drawn: Instant::now(),
             aeri: None,
             aeri_number: 0,
-            aeri_silent: false,
+            aeri_before: None,
             aeri_gone: false,
             aeri_card: false,
             aeri_turned: None,
@@ -525,6 +529,7 @@ impl App {
     fn follow_hue(&mut self) {
         let open = self.visible && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights));
         if !open {
+            self.st.lamps.tints = None;
             // What was asked for last is still sent.
             if self.hue.take().is_some() || self.st.lamps.trouble.is_some() {
                 self.hue_turned.clear();
@@ -546,20 +551,50 @@ impl App {
         let (n, link) = (self.hue_number, std::sync::Mutex::new(self.link.clone()));
         self.hue = Some(os::hue::open(at, secret, std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Hue(n, h)))));
     }
+    /// The same for the lights of Govee, which are looked for each time.
+    fn follow_govee(&mut self) {
+        let open = self.visible && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights));
+        if !open || !self.st.cfg.govee.on {
+            if self.govee.take().is_some() {
+                (self.st.lamps.govee, self.st.lamps.govee_taken) = (None, false);
+            }
+        } else if self.govee.is_none() {
+            self.govee_number = self.govee_number.wrapping_add(1);
+            let (n, link) = (self.govee_number, std::sync::Mutex::new(self.link.clone()));
+            self.govee = Some(os::govee::open(std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Govee(n, h)))));
+        }
+    }
+    fn govee_said(&mut self, h: os::govee::Heard) {
+        match h {
+            os::govee::Heard::Home(mut new) => {
+                self.keep_turned(self.st.lamps.govee.clone(), &mut new);
+                if self.st.lamps.govee.as_ref() == Some(&new) {
+                    return;
+                }
+                self.st.lamps.govee = Some(new);
+            }
+            os::govee::Heard::Taken => self.st.lamps.govee_taken = true,
+        }
+        self.dirty |= topic::LAMPS;
+    }
+    /// What was changed a moment ago, or is being dragged, stays as it was asked for.
+    fn keep_turned(&mut self, old: Option<smooth_core::hue::Home>, new: &mut smooth_core::hue::Home) {
+        self.hue_turned.retain(|t| t.1.elapsed() < HUE_LATE);
+        let grabbed = match &self.grab {
+            crate::input::Grab::Slide(Slide::Light(t), ..) => Some(t.clone()),
+            _ => None,
+        };
+        if let Some(old) = old {
+            for t in self.hue_turned.iter().map(|t| &t.0).chain(&grabbed) {
+                new.keep(&old, t);
+            }
+        }
+    }
     fn hue_said(&mut self, h: os::hue::Heard) {
         use os::hue::{Heard, Trouble};
         match h {
             Heard::Home(mut new) => {
-                self.hue_turned.retain(|t| t.1.elapsed() < HUE_LATE);
-                let grabbed = match &self.grab {
-                    crate::input::Grab::Slide(Slide::Light(t), ..) => Some(t.clone()),
-                    _ => None,
-                };
-                if let Some(old) = &self.st.lamps.home {
-                    for t in self.hue_turned.iter().map(|t| &t.0).chain(&grabbed) {
-                        new.keep(old, t);
-                    }
-                }
+                self.keep_turned(self.st.lamps.home.clone(), &mut new);
                 if self.st.lamps.home.as_ref() != Some(&new) || self.st.lamps.trouble.is_some() {
                     (self.st.lamps.home, self.st.lamps.trouble) = (Some(new), None);
                     self.dirty |= topic::LAMPS;
@@ -576,9 +611,21 @@ impl App {
     }
     /// Change a light or a group; it shows at once.
     pub fn light(&mut self, t: smooth_core::hue::Target, c: smooth_core::hue::Change) {
-        let (Some(line), Some(home)) = (&self.hue, &mut self.st.lamps.home) else { return };
-        home.apply(&t, c);
-        line.say(t.clone(), c);
+        if let Some(all) = smooth_core::hue::spread(self.st.lamps.groups(), &t, c) {
+            return all.into_iter().for_each(|(t, c)| self.light(t, c));
+        }
+        let k = &mut self.st.lamps;
+        match (&self.hue, &mut k.home, &self.govee, &mut k.govee) {
+            (_, _, Some(line), Some(home)) if home.state(&t).is_some() => {
+                home.apply(&t, c);
+                line.say(t.clone(), c);
+            }
+            (Some(line), Some(home), ..) => {
+                home.apply(&t, c);
+                line.say(t.clone(), c);
+            }
+            _ => return,
+        }
         self.hue_turned.retain(|x| x.0 != t);
         self.hue_turned.push((t, Instant::now()));
         self.dirty |= topic::LAMPS;
@@ -777,14 +824,33 @@ impl App {
             let n = self.aeri_number;
             let link = std::sync::Mutex::new(self.link.clone());
             self.aeri = Some(os::aeri::open(std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Aeri(n, h)))));
-            self.aeri_silent = false;
         } else if !wanted && self.aeri.take().is_some() && self.st.aeri.take().is_some() {
             self.dirty |= topic::MEDIA | topic::SOUND;
         }
     }
     /// It does, or nobody knows better yet.
     pub fn aeri_answers(&self) -> bool {
-        self.aeri.is_some() && !self.aeri_silent
+        self.aeri.is_some() && !self.aeri_gone
+    }
+    fn mixer_full(&mut self, exe: String) {
+        self.slide_to(&Slide::App(exe.clone()), 1.0);
+        self.player_turned = Some((exe, Instant::now()));
+    }
+    /// Windows remembers a volume for the program from when Aeri could not be reached, and its own would only count within that.
+    /// Aeri gets quieter first, and the mixer goes up when it has said so: the other way round it would be loud for a moment.
+    pub fn one_volume(&mut self) {
+        let looking = self.panel() == Some(&What::Home) || self.waiting(Tick::Mixer);
+        if !looking || !self.aeri_answers() || self.aeri_before.is_some() || !matches!(self.grab, crate::input::Grab::None) {
+            return;
+        }
+        let Some(own) = self.st.aeri_volume() else { return };
+        let Some((exe, mixer)) = self.st.player_session().filter(|s| !s.muted).map(|s| (s.exe.clone(), s.volume)) else { return };
+        let Some(v) = smooth_core::aeri::alone(own, mixer) else { return };
+        if (v - own).abs() <= 0.004 {
+            return self.mixer_full(exe);
+        }
+        self.aeri_before = Some((exe, own));
+        self.slide_to(&Slide::Aeri, v);
     }
     pub fn tell_aeri(&self, what: String) {
         if let Some(a) = &self.aeri {
@@ -795,7 +861,14 @@ impl App {
         use os::aeri::Heard;
         let new = match h {
             Heard::State(mut s) => {
-                self.aeri_silent = false;
+                self.aeri_gone = false;
+                if let Some((exe, old)) = self.aeri_before.take() {
+                    if s.volume.is_some_and(|v| (v - old).abs() > 0.004) {
+                        self.mixer_full(exe);
+                    } else {
+                        self.aeri_before = Some((exe, old));
+                    }
+                }
                 let turning = matches!(&self.grab, crate::input::Grab::Slide(Slide::Aeri, ..)) || self.aeri_turned.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
                 if let Some(own) = self.st.aeri.as_ref().filter(|_| turning) {
                     s.volume = own.volume;
@@ -804,7 +877,9 @@ impl App {
             }
             // The line stays when it has given up, so that nobody tries again before the card is opened anew.
             Heard::Lost | Heard::GaveUp => {
-                (self.aeri_silent, self.aeri_gone) = (true, h == Heard::GaveUp);
+                self.aeri_gone = h == Heard::GaveUp;
+                // Nobody knows whether it obeyed. Rather too quiet than too loud.
+                self.aeri_before = None;
                 None
             }
         };
@@ -812,8 +887,9 @@ impl App {
             self.st.aeri = new;
             self.dirty |= topic::MEDIA | topic::SOUND | if self.st.volume_of.is_some() { topic::PILL } else { 0 };
         }
+        self.one_volume();
         // The wheel was turned before anything was known.
-        if self.player_steps != 0 && (self.aeri_silent || self.st.aeri_volume().is_some()) {
+        if self.player_steps != 0 && (self.aeri_gone || self.st.aeri_volume().is_some()) {
             let steps = std::mem::take(&mut self.player_steps);
             self.player_volume(steps);
         }
@@ -1008,6 +1084,7 @@ impl App {
         self.follow_words(home, playing);
         self.follow_aeri();
         self.follow_hue();
+        self.follow_govee();
         self.follow_discord();
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -1506,6 +1583,11 @@ impl App {
                     self.hue_said(h);
                 }
             }
+            Msg::Govee(n, h) => {
+                if self.govee.is_some() && n == self.govee_number {
+                    self.govee_said(h);
+                }
+            }
             Msg::Discord(n, h) => {
                 if self.discord.is_some() && n == self.discord_number {
                     self.discord_said(h);
@@ -1542,6 +1624,7 @@ impl App {
                         self.instead_of_bubble();
                     }
                 }
+                self.one_volume();
                 if self.player_steps != 0 && !self.st.sound.sessions.is_empty() {
                     let steps = std::mem::take(&mut self.player_steps);
                     self.player_volume(steps);

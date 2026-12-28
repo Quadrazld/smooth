@@ -611,7 +611,7 @@ impl App {
                 }
             }
             Slide::Light(t) => {
-                let Some((on, _)) = self.st.lamps.home.as_ref().and_then(|h| h.state(t)) else { return };
+                let Some((on, _)) = self.st.lamps.state(t) else { return };
                 self.light(t.clone(), crate::views::lights::level(on, v));
             }
             Slide::Brightness(m) => {
@@ -730,14 +730,16 @@ impl App {
         }
         self.follow_aeri();
         if self.aeri_answers() {
-            if let Some(now) = self.st.aeri_volume() {
+            if let Some(now) = self.st.aeri_volume().filter(|_| !self.st.sound.sessions.is_empty()) {
+                self.one_volume();
+                let now = self.st.aeri_volume().unwrap_or(now);
                 self.slide_to(&Slide::Aeri, now + steps as f32 / 100.0);
                 if !home {
                     self.volume_shown();
                     self.st.volume_of = Some(smooth_core::song::AERI.into());
                 }
             } else {
-                // It has not said how loud it is yet.
+                // It has not said how loud it is yet, or the mixer has not.
                 self.player_steps += steps;
                 self.later(Tick::Mixer, 2500);
             }

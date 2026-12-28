@@ -64,6 +64,7 @@ pub enum Msg {
     Rates(Option<Rates>),
     /// From the line to the bridge with that number.
     Hue(u32, os::hue::Heard),
+    Govee(u32, os::govee::Heard),
     Discord(u32, os::discord::Heard),
     /// We are known to the bridge now, or why not.
     Paired(Result<smooth_core::hue::Secret, os::hue::NoPair>),
@@ -442,7 +443,7 @@ pub fn keep_late(s: &Song, late: i32) -> std::io::Result<()> {
 pub fn batteries(link: &Link, wanted: bool) {
     let link = link.clone();
     thread("batteries", move || {
-        let own = os::hid::headset().into_iter().chain(os::hid::mouse(wanted));
+        let own = os::hid::headsets().into_iter().chain(os::hid::mice(wanted));
         let paired = os::net::paired().into_iter().filter_map(|d| {
             let power = Power { percent: d.battery?, exact: true, charging: false };
             Some(Reading { id: d.id, name: d.name.trim().into(), kind: d.kind, heard: Heard::Power(power) })
@@ -454,7 +455,7 @@ pub fn batteries(link: &Link, wanted: bool) {
 pub fn mouse(link: &Link) {
     let link = link.clone();
     thread("mouse", move || {
-        if let Some(r) = os::hid::mouse(true) {
+        for r in os::hid::mice(true) {
             link.send(Msg::Mouse(r));
         }
     });

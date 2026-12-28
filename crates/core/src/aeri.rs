@@ -42,6 +42,17 @@ pub fn step(v: f32) -> f32 {
         0.0
     }
 }
+/// Its volume and the one Windows keeps for it in the mixer go on top of each other: with the latter low, even all of its own is quiet.
+/// What its own has to be to sound the same alone, with the mixer at its full; `None` if that is there already.
+/// Its slider goes by the cube, as ears do.
+pub fn alone(own: f32, mixer: f32) -> Option<f32> {
+    if !(own.is_finite() && (0.0..0.97).contains(&mixer)) {
+        return None;
+    }
+    let v = step(own * mixer.cbrt());
+    // Quiet is not silent.
+    Some(if own > 0.0 && mixer > 0.0 { v.max(0.01) } else { v })
+}
 pub fn set_volume(v: f32) -> String {
     // As `f32` it would be written as 0.3499999940395355.
     json!({ "cmd": "set_volume", "value": (step(v) as f64 * 100.0).round() / 100.0 }).to_string()
@@ -63,6 +74,16 @@ mod tests {
         // Before anything plays.
         let none = Snapshot::read(r#"{"id":null,"title":"","artist":"","liked":false,"volume":1.0}"#).unwrap();
         assert!(!none.is("", "") && none.volume == Some(1.0));
+    }
+    #[test]
+    fn two_volumes_become_one_as_loud_as_both() {
+        assert_eq!([alone(0.4, 0.09), alone(1.0, 0.05), alone(0.02, 0.01)], [Some(0.18), Some(0.37), Some(0.01)]);
+        assert_eq!([alone(0.0, 0.5), alone(0.6, 0.0)], [Some(0.0), Some(0.0)]);
+        assert_eq!([alone(0.4, 1.0), alone(0.4, 0.98), alone(f32::NAN, 0.5), alone(0.4, f32::NAN), alone(0.4, -1.0)], [None; 5]);
+        for (own, mixer) in [(0.4f32, 0.09f32), (1.0, 0.05), (0.8, 0.5)] {
+            let (both, one) = (own.powi(3) * mixer, alone(own, mixer).unwrap().powi(3));
+            assert!((one / both - 1.0).abs() < 0.1, "{own} {mixer}");
+        }
     }
     #[test]
     fn what_is_missing_or_odd_is_unknown() {

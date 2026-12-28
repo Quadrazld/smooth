@@ -1,0 +1,222 @@
+//! Lights of Govee, as they tell of themselves in the network at home (their LAN API), and what they are asked to do.
+//! Each is a group of its own without lights in it, so that it can stand among the rooms of `hue`.
+use crate::hue::{percent, Change, Group, Home, Lan};
+use crate::tint::{Can, Tint};
+use serde_json::{json, Value};
+
+/// No answer is that long.
+pub const LONGEST: usize = 2048;
+/// Whoever says to be more than that is no home.
+const MOST: usize = 32;
+/// So many questions in a row without an answer, and it is gone.
+const PATIENCE: u8 = 3;
+
+fn order(cmd: &str, data: Value) -> String {
+    json!({ "msg": { "cmd": cmd, "data": data } }).to_string()
+}
+/// To all at once: who is there?
+pub fn scan() -> String {
+    order("scan", json!({ "account_topic": "reserve" }))
+}
+pub fn ask() -> String {
+    order("devStatus", json!({}))
+}
+/// A level alone may leave it dark, so it is lit first.
+pub fn orders(c: Change) -> Vec<String> {
+    let turn = |on: bool| order("turn", json!({ "value": u8::from(on) }));
+    let level = |v: f32| order("brightness", json!({ "value": percent(v) as u8 }));
+    match c {
+        Change::On(on) => vec![turn(on)],
+        Change::Level(v, false) => vec![level(v)],
+        Change::Level(v, true) => vec![turn(true), level(v)],
+        Change::Tint(t, false) => vec![order("colorwc", t.govee())],
+        Change::Tint(t, true) => vec![turn(true), order("colorwc", t.govee())],
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Said {
+    Here { id: String, model: String },
+    State { on: bool, level: Option<f32>, can: Can, tint: Option<Tint> },
+}
+/// Anybody in the network can send us something, so it is taken for nothing unless it is just as described.
+pub fn read(b: &[u8]) -> Option<Said> {
+    let v: Value = serde_json::from_slice(b.get(..b.len().min(LONGEST))?).ok()?;
+    let d = v.pointer("/msg/data")?;
+    let word = |k: &str, most: usize| {
+        let s = d.get(k)?.as_str()?;
+        let fine = (1..=most).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b':');
+        fine.then(|| s.to_string())
+    };
+    match v.pointer("/msg/cmd")?.as_str()? {
+        "scan" => Some(Said::Here { id: word("device", 40).filter(|i| i.contains(':'))?, model: word("sku", 16)? }),
+        "devStatus" => {
+            let on = match d.get("onOff")?.as_u64()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+            let level = d.get("brightness").and_then(Value::as_f64).filter(|b| (0.0..=100.0).contains(b));
+            let (can, tint) = Tint::of_govee(d);
+            Some(Said::State { on, level: level.map(|b| (b / 100.0) as f32), can, tint })
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct State {
+    on: bool,
+    level: Option<f32>,
+    can: Can,
+    tint: Option<Tint>,
+}
+struct Lamp {
+    id: String,
+    model: String,
+    at: Lan,
+    state: Option<State>,
+    missed: u8,
+}
+/// Those that have answered.
+#[derive(Default)]
+pub struct Lamps(Vec<Lamp>);
+impl Lamps {
+    /// Where to ask next, if there is something new to know. The address is the one it came from, not the one it names.
+    pub fn hear(&mut self, from: Lan, s: Said) -> Option<Lan> {
+        match s {
+            Said::Here { id, model } => {
+                // The address was somebody else's before.
+                self.0.retain(|l| l.at != from || l.id == id);
+                if let Some(l) = self.0.iter_mut().find(|l| l.id == id) {
+                    let moved = l.at != from;
+                    l.at = from;
+                    return moved.then_some(from);
+                }
+                (self.0.len() < MOST).then(|| self.0.push(Lamp { id, model, at: from, state: None, missed: 0 }))?;
+                Some(from)
+            }
+            Said::State { on, level, can, tint } => {
+                if let Some(l) = self.0.iter_mut().find(|l| l.at == from) {
+                    (l.state, l.missed) = (Some(State { on, level, can, tint }), 0);
+                }
+                None
+            }
+        }
+    }
+    /// All are about to be asked how they are.
+    pub fn look(&mut self) -> Vec<Lan> {
+        self.0.retain(|l| l.missed < PATIENCE);
+        self.0.iter_mut().for_each(|l| l.missed += 1);
+        self.0.iter().map(|l| l.at).collect()
+    }
+    pub fn at(&self, id: &str) -> Option<Lan> {
+        self.0.iter().find(|l| l.id == id).map(|l| l.at)
+    }
+    /// They do not know the names they have in Govee's app, only their model.
+    pub fn home(&self) -> Home {
+        let mut groups: Vec<Group> = self
+            .0
+            .iter()
+            .filter_map(|l| {
+                let State { on, level, can, tint } = l.state?;
+                let twin = self.0.iter().any(|x| x.model == l.model && x.id != l.id);
+                let end = l.id.char_indices().rev().nth(4).map_or("", |c| &l.id[c.0..]);
+                let name = if twin { format!("{} ({end})", l.model) } else { l.model.clone() };
+                Some(Group { id: l.id.clone(), name, zone: false, on, level, lights: vec![], can, tint })
+            })
+            .collect();
+        groups.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        Home { groups }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hue::Target;
+
+    fn at(n: u8) -> Lan {
+        Lan::read(&format!("192.168.1.{n}")).unwrap()
+    }
+    fn here(id: &str, model: &str) -> Said {
+        Said::Here { id: id.into(), model: model.into() }
+    }
+    fn state(on: bool, level: f32) -> Said {
+        Said::State { on, level: Some(level), can: Can::default(), tint: None }
+    }
+
+    #[test]
+    fn asks_in_their_words() {
+        let same = |a: &str, b: &str| assert_eq!(serde_json::from_str::<Value>(a).unwrap(), serde_json::from_str::<Value>(b).unwrap());
+        same(&scan(), r#"{"msg":{"cmd":"scan","data":{"account_topic":"reserve"}}}"#);
+        same(&ask(), r#"{"msg":{"cmd":"devStatus","data":{}}}"#);
+        let red = orders(Change::Tint(Tint::Color([255, 0, 0]), true));
+        same(&red[1], r#"{"msg":{"cmd":"colorwc","data":{"color":{"r":255,"g":0,"b":0},"colorTemInKelvin":0}}}"#);
+        let [off, dim, lit] = [Change::On(false), Change::Level(0.2, false), Change::Level(0.0, true)].map(orders);
+        same(&off[0], r#"{"msg":{"cmd":"turn","data":{"value":0}}}"#);
+        same(&dim[0], r#"{"msg":{"cmd":"brightness","data":{"value":20}}}"#);
+        same(&lit[0], r#"{"msg":{"cmd":"turn","data":{"value":1}}}"#);
+        same(&lit[1], r#"{"msg":{"cmd":"brightness","data":{"value":1}}}"#);
+        assert_eq!((off.len(), dim.len(), lit.len()), (1, 1, 2));
+    }
+    #[test]
+    fn reads_what_the_guide_shows() {
+        let scan = br#"{"msg":{"cmd":"scan","data":{"ip":"192.168.1.23","device":"1F:80:C5:32:32:36:72:4E","sku":"H6076","bleVersionHard":"3.01.01"}}}"#;
+        assert_eq!(read(scan), Some(here("1F:80:C5:32:32:36:72:4E", "H6076")));
+        let status = br#"{"msg":{"cmd":"devStatus","data":{"onOff":1,"brightness":100,"color":{"r":255,"g":0,"b":0},"colorTemInKelvin":7200}}}"#;
+        let can = Can { white: true, color: true };
+        assert_eq!(read(status), Some(Said::State { on: true, level: Some(1.0), can, tint: Some(Tint::White(7200)) }));
+    }
+    #[test]
+    fn odd_answers_are_nothing() {
+        for bad in [
+            "",
+            "null",
+            "{}",
+            "{\"msg\":[]}",
+            r#"{"msg":{"cmd":"scan","data":{"device":"","sku":"H1"}}}"#,
+            r#"{"msg":{"cmd":"scan","data":{"device":"a:b","sku":"H1\n<b>"}}}"#,
+            r#"{"msg":{"cmd":"scan","data":{"device":"abc","sku":"H1"}}}"#,
+            r#"{"msg":{"cmd":"devStatus","data":{"onOff":7}}}"#,
+            r#"{"msg":{"cmd":"devStatus","data":{"brightness":7}}}"#,
+            r#"{"msg":{"cmd":"scan","data":{"account_topic":"reserve"}}}"#,
+        ] {
+            assert_eq!(read(bad.as_bytes()), None, "{bad}");
+        }
+        assert_eq!(read(br#"{"msg":{"cmd":"devStatus","data":{"onOff":0,"brightness":900}}}"#), Some(Said::State { on: false, level: None, can: Can::default(), tint: None }));
+        assert_eq!(read(&vec![b'['; 100_000]), None);
+    }
+    #[test]
+    fn each_is_a_card_once_its_state_is_known() {
+        let mut l = Lamps::default();
+        assert_eq!(l.hear(at(2), here("AA:BB:CC", "H6159")), Some(at(2)));
+        assert_eq!(l.hear(at(2), here("AA:BB:CC", "H6159")), None, "known");
+        assert_eq!(l.home().groups, []);
+        l.hear(at(2), state(true, 0.4));
+        l.hear(at(9), state(true, 0.1));
+        let h = l.home();
+        assert_eq!((h.groups.len(), h.groups[0].name.as_str()), (1, "H6159"));
+        assert_eq!(h.state(&Target::Group("AA:BB:CC".into())), Some((true, Some(0.4))));
+        l.hear(at(3), here("AA:BB:DD", "H6159"));
+        l.hear(at(3), state(false, 1.0));
+        assert_eq!(l.home().groups.iter().map(|g| g.name.clone()).collect::<Vec<_>>(), ["H6159 (BB:CC)", "H6159 (BB:DD)"]);
+    }
+    #[test]
+    fn follows_one_that_moves_and_forgets_one_that_is_gone() {
+        let mut l = Lamps::default();
+        l.hear(at(2), here("AA:1", "H1"));
+        l.hear(at(2), state(true, 0.4));
+        assert_eq!((l.hear(at(5), here("AA:1", "H1")), l.at("AA:1")), (Some(at(5)), Some(at(5))));
+        l.hear(at(5), here("BB:2", "H2"));
+        assert_eq!((l.at("AA:1"), l.at("BB:2")), (None, Some(at(5))));
+        for _ in 0..PATIENCE {
+            assert_eq!(l.look(), [at(5)]);
+        }
+        assert_eq!(l.look(), []);
+        (0..=255).for_each(|n| {
+            l.hear(at(n), here(&format!("C:{n}"), "H3"));
+        });
+        assert_eq!(l.0.len(), MOST);
+    }
+}

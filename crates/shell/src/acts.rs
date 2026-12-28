@@ -354,6 +354,15 @@ impl App {
                 self.st.lamps.open = if self.st.lamps.open.as_ref() == Some(&id) { None } else { Some(id) };
                 self.dirty |= topic::LAMPS;
             }
+            Act::LightTints(t) => {
+                let k = &mut self.st.lamps;
+                k.tints = if k.tints.as_ref() == Some(&t) { None } else { Some(t) };
+                self.dirty |= topic::LAMPS;
+            }
+            Act::LightTint(t, tint) => {
+                let off = self.st.lamps.state(&t).is_some_and(|s| !s.0);
+                self.light(t, smooth_core::hue::Change::Tint(tint, off));
+            }
             Act::HuePair => {
                 self.commit_field();
                 self.pair_hue();

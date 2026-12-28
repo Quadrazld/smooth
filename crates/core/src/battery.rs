@@ -146,6 +146,29 @@ pub fn nova(r: &[u8]) -> Option<Power> {
     (nova_answers(r) && percent <= 100).then_some(Power { percent, exact: true, charging })
 }
 
+/// Arctis Nova 4. It is asked the same, but answers in five steps, as its maker's own description says.
+pub const NOVA_4: u16 = 0x12f2;
+pub fn nova_4(r: &[u8]) -> Option<Power> {
+    let (&link, &step, &state) = (r.get(2)?, r.get(3)?, r.get(4)?);
+    // 3: the receiver hears the headset. 1: on its cable and charged, 2: on it, but not charged, 3: neither.
+    let fine = nova_answers(r) && link == 3 && step <= 4 && (1..=3).contains(&state);
+    fine.then(|| Power { percent: step * 25, exact: false, charging: state == 1 })
+}
+
+/// Rival 3 Wireless Gen 2, behind its receiver.
+pub const RIVAL_3_GEN_2: u16 = 0x1872;
+/// Asks for the battery; nothing is changed by it.
+pub const RIVAL_ASK: [u8; 3] = [0x00, 0xaa, 0x01];
+/// Those who have written about it do not agree whether the answer repeats the question first: rivalcfg says no, steel-mouse yes. A
+/// level is never 0xaa, so both can be told apart. Without it any other report could look like an answer, and the second value is `false`.
+pub fn rival(r: &[u8]) -> Option<(Power, bool)> {
+    let sure = r.get(1)? == &RIVAL_ASK[1];
+    let at = if sure { 2 } else { 1 };
+    let (&percent, &state) = (r.get(at)?, r.get(at + 2)?);
+    let fine = r[0] == 0 && (1..=100).contains(&percent) && state <= 1;
+    fine.then_some((Power { percent, exact: true, charging: state == 1 }, sure))
+}
+
 // Logitech speaks HID++ 2.0: a device has features with numbers of its own for them, to be asked from feature 0.
 
 pub const LOGITECH: u16 = 0x046d;
@@ -330,6 +353,22 @@ mod tests {
         let with = |level, state| nova(&long(&[0x00, 0xb0, 0x03, level, state], 65));
         assert_eq!([with(0x40, 1), with(0x40, 0), with(101, 3), with(64, 9)], [power(64, true, true), None, None, None]);
         assert_eq!([nova(&[]), nova(&[0, 0xb0, 3, 64]), nova(&[0, 0x45, 3, 64, 3])], [None; 3]);
+    }
+    #[test]
+    fn a_nova_4_has_five_steps() {
+        // Made up after the description, not heard from one.
+        let with = |link, step, state| nova_4(&long(&[0x00, 0xb0, link, step, state, 0x64, 0x64], 65));
+        assert_eq!([with(3, 4, 3), with(3, 1, 3), with(3, 2, 1), with(3, 4, 2)], [power(100, false, false), power(25, false, false), power(50, false, true), power(100, false, false)]);
+        // Off, a step that does not exist, a state that does not, and what another headset or nobody says.
+        assert_eq!([with(2, 4, 3), with(3, 64, 3), with(3, 4, 0), nova_4(&[0, 0x45, 3, 4, 3]), nova_4(&[0, 0xb0, 3])], [None; 5]);
+    }
+    #[test]
+    fn a_rival_answers_one_way_or_the_other() {
+        assert_eq!(rival(&long(&[0x00, 0xaa, 0x4b, 0x00, 0x00], 65)), power(75, true, false).map(|p| (p, true)));
+        assert_eq!(rival(&long(&[0x00, 0x4b, 0x00, 0x01], 65)), power(75, true, true).map(|p| (p, false)));
+        for no in [&[0u8, 0xaa, 101, 0, 0][..], &[0, 0xaa, 0, 0, 0], &[0, 101, 0, 0], &[0, 50, 0, 7], &[0, 0, 0, 0], &[1, 50, 0, 0], &[0, 0xaa, 50], &[0], &[]] {
+            assert_eq!(rival(no), None, "{no:?}");
+        }
     }
     #[test]
     fn a_mouse_says_its_voltage() {

@@ -216,7 +216,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "lights" => What::Island(Island::Lights),
-        "lights-panel" | "lights-open" | "lights-lost" | "lights-stranger" | "lights-new" | "hue" | "hue-pairing" | "hue-paired" => {
+        "lights-panel" | "lights-open" | "lights-lost" | "lights-stranger" | "lights-new" | "lights-both" | "lights-tints" | "lights-govee" | "lights-none" | "lights-taken" | "hue"
+        | "hue-pairing" | "hue-paired" => {
             shine(st, name);
             match name.starts_with("hue") {
                 true => What::Settings(Page::Feeds),
@@ -400,8 +401,18 @@ fn talk(st: &mut State, how: &str) {
 /// A home with five lights, or what is said without them.
 fn shine(st: &mut State, how: &str) {
     use smooth_core::hue::{Group, Home, Light};
-    let light = |name: &str, on, level, there| Light { id: name.into(), name: name.into(), on, level, there };
-    let group = |name: &str, zone, on, level, lights: &[&Light]| Group { id: name.into(), name: name.into(), zone, on, level, lights: lights.iter().map(|l| (*l).clone()).collect() };
+    let (can, warm) = (smooth_core::tint::Can { white: true, color: true }, smooth_core::tint::Tint::White(2700));
+    let light = |name: &str, on, level, there| Light { id: name.into(), name: name.into(), on, level, there, can: if level.is_some() { can } else { Default::default() }, tint: Some(warm) };
+    let group = |name: &str, zone, on, level, lights: &[&Light]| Group {
+        id: name.into(),
+        name: name.into(),
+        zone,
+        on,
+        level,
+        lights: lights.iter().map(|l| (*l).clone()).collect(),
+        can: if level.is_some() { can } else { Default::default() },
+        tint: Some(warm),
+    };
     let [a, b, c, d, e] = [
         light("Abajur", true, Some(0.4), true),
         light("Kitaplığın arkasındaki uzun ışık şeridi", true, Some(0.7), false),
@@ -410,11 +421,11 @@ fn shine(st: &mut State, how: &str) {
         light("Tezgâh", false, Some(0.6), true),
     ];
     st.cfg.hue.address = "192.168.1.20".into();
-    st.lamps.paired = !matches!(how, "lights-new" | "hue" | "hue-pairing");
+    st.lamps.paired = !matches!(how, "lights-new" | "lights-govee" | "lights-none" | "lights-taken" | "hue" | "hue-pairing");
     st.lamps.pairing = how == "hue-pairing";
     match how {
         "lights-stranger" => st.lamps.trouble = Some(os::hue::Trouble::Stranger),
-        "lights-new" => {}
+        "lights-new" | "lights-govee" | "lights-none" | "lights-taken" => {}
         _ => {
             st.lamps.home = Some(Home {
                 groups: vec![group("Mutfak", false, true, None, &[&d, &e]), group("Salon", false, true, Some(0.6), &[&a, &b, &c]), group("Okuma köşesi", true, false, Some(0.4), &[&e])],
@@ -423,6 +434,17 @@ fn shine(st: &mut State, how: &str) {
     }
     if how == "lights-lost" {
         st.lamps.trouble = Some(os::hue::Trouble::Silent);
+    }
+    if how == "lights-tints" {
+        st.lamps.tints = Some(smooth_core::hue::Target::Group(smooth_core::hue::ALL.into()));
+    }
+    if matches!(how, "lights-both" | "lights-tints" | "lights-govee" | "lights-none" | "lights-taken") {
+        st.cfg.govee.on = true;
+        st.lamps.govee_taken = how == "lights-taken";
+        let mut both = [group("H6076", false, true, Some(0.55), &[]), group("H619A", false, false, Some(1.0), &[])].to_vec();
+        both[1].tint = Some(smooth_core::tint::Tint::Color([170, 0, 255]));
+        both.retain(|_| how != "lights-none");
+        st.lamps.govee = (how != "lights-taken").then_some(Home { groups: both });
     }
     if how == "lights-open" {
         st.lamps.open = Some("Salon".into());

@@ -3,7 +3,9 @@ use super::quick::line_slider;
 use super::widgets::title;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::hue::{Change, Group, Light, Target};
+use smooth_core::color::{rgb, Color};
+use smooth_core::hue::{together, together_tint, Change, Group, Light, Target, ALL};
+use smooth_core::tint::{Can, Tint, CHOICE};
 use smooth_core::{rect, Rect};
 use smooth_platform::hue::Trouble;
 
@@ -13,22 +15,48 @@ const HEAD: f32 = 30.0;
 const ROW: f32 = 46.0;
 const LEVEL: f32 = 30.0;
 const GAP: f32 = 8.0;
+/// The colours to choose from.
+const TINTS: f32 = 40.0;
 
-fn row(level: Option<f32>) -> f32 {
-    ROW + if level.is_some() { LEVEL } else { 0.0 }
+fn row(st: &State, t: &Target, level: Option<f32>, can: Can) -> f32 {
+    ROW + if level.is_some() { LEVEL } else { 0.0 } + if can.any() && st.lamps.tints.as_ref() == Some(t) { TINTS } else { 0.0 }
+}
+fn whole(st: &State) -> Option<Lamp> {
+    let (_, on, level) = together(st.lamps.groups())?;
+    let (can, tint) = together_tint(st.lamps.groups());
+    Some(Lamp { on, level, there: true, can, tint, to: Target::Group(ALL.into()) })
+}
+/// What a row shows, whether it is one light or many.
+struct Lamp {
+    on: bool,
+    level: Option<f32>,
+    there: bool,
+    can: Can,
+    tint: Option<Tint>,
+    to: Target,
+}
+impl Lamp {
+    fn group(g: &Group) -> Lamp {
+        Lamp { on: g.on, level: g.level, there: true, can: g.can, tint: g.tint, to: Target::Group(g.id.clone()) }
+    }
+    fn light(l: &Light) -> Lamp {
+        let can = if l.there { l.can } else { Can::default() };
+        Lamp { on: l.on && l.there, level: l.level, there: l.there, can, tint: l.tint, to: Target::Light(l.id.clone()) }
+    }
+    fn height(&self, st: &State) -> f32 {
+        row(st, &self.to, self.level, self.can)
+    }
 }
 fn group(st: &State, g: &Group) -> f32 {
     let open = st.lamps.open.as_ref() == Some(&g.id);
-    row(g.level) + if open { g.lights.iter().map(|l| row(l.level)).sum::<f32>() + 4.0 } else { 0.0 } + GAP
-}
-fn groups(st: &State) -> &[Group] {
-    st.lamps.home.as_ref().map_or(&[], |h| &h.groups)
+    Lamp::group(g).height(st) + if open { g.lights.iter().map(|l| Lamp::light(l).height(st)).sum::<f32>() + 4.0 } else { 0.0 } + GAP
 }
 fn list(st: &State) -> f32 {
-    groups(st).iter().map(|g| group(st, g)).sum()
+    let all = whole(st).map_or(0.0, |l| l.height(st) + GAP);
+    all + st.lamps.groups().map(|g| group(st, g)).sum::<f32>()
 }
 pub fn height(st: &State) -> f32 {
-    2.0 * PAD + HEAD + if groups(st).is_empty() { 150.0 } else { list(st) - GAP }
+    2.0 * PAD + HEAD + if st.lamps.groups().next().is_none() { 150.0 } else { list(st) - GAP }
 }
 
 pub fn draw(ui: &mut Ui, mut a: Rect) {
@@ -38,9 +66,11 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
         Some(Trouble::Stranger) => "Köprü tanınmadı",
         Some(Trouble::Refused) => "Köprü bizi tanımıyor",
         Some(Trouble::Busy | Trouble::Odd) => "Köprüden anlaşılır yanıt gelmedi",
+        None if k.govee_taken => "Govee meşgul",
+        None if k.govee.as_ref().is_some_and(|h| h.groups.is_empty()) => "Govee bulunamadı",
         None => "",
     };
-    let some = !groups(ui.st).is_empty();
+    let some = k.groups().next().is_some();
     title(ui, &mut a, "Işıklar", if some { lost } else { "" });
     if some {
         ui.out.body = Some((a, list(ui.st) - GAP));
@@ -52,7 +82,12 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
     let mut top = a;
     let foot = top.cut_bottom(36.0);
     if !k.paired || smooth_core::hue::Lan::read(&ui.st.cfg.hue.address).is_none() {
-        ui.empty(top, g::LAMP, "Köprü henüz eşleşmedi", "Adresini ayarlarda yaz ve eşleştir");
+        match (ui.st.cfg.govee.on, k.govee_taken, &k.govee) {
+            (false, ..) => ui.empty(top, g::LAMP, "Işıklar henüz bağlı değil", "Ayarlarda Hue'yu eşleştir ya da Govee'yi aç"),
+            (_, true, _) => ui.empty(top, g::OFFLINE, "Govee'yi başka bir program kullanıyor", "Kapatıp bu paneli yeniden aç"),
+            (_, _, None) => return ui.empty(a, g::LAMP, "Govee ışıkları aranıyor…", ""),
+            _ => ui.empty(top, g::OFFLINE, "Govee ışığı bulunamadı", "LAN Control açık mı, aynı ağda mı?"),
+        }
         return settings(ui, foot);
     }
     match k.trouble {
@@ -69,39 +104,62 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
 pub fn body(ui: &mut Ui) {
     let st = ui.st;
     let mut a = ui.p.area();
-    for x in groups(st) {
+    if let Some(all) = whole(st) {
+        let mut r = a.cut_top(all.height(st) + GAP);
+        r.cut_bottom(GAP);
+        ui.card(r);
+        lamp(ui, r, "Tüm ışıklar", "Hepsini birlikte ayarlar", &all);
+    }
+    for x in st.lamps.groups() {
         let mut r = a.cut_top(group(st, x));
         r.cut_bottom(GAP);
         ui.card(r);
         let open = st.lamps.open.as_ref() == Some(&x.id);
         let lit = x.lights.iter().filter(|l| l.on && l.there).count();
         let about = format!("{} · {} ışıktan {lit} açık", if x.zone { "Bölge" } else { "Oda" }, x.lights.len());
-        let head = r.cut_top(row(x.level));
+        let all = Lamp::group(x);
+        let head = r.cut_top(all.height(st));
+        if x.lights.is_empty() {
+            lamp(ui, head, &x.name, "Govee", &all);
+            continue;
+        }
         let name = rect(head.x, head.y, head.w - 66.0, ROW);
         let s = ui.spot(name, &x.name, 14.0, Act::LightGroup(x.id.clone()));
         s.role = Role::Toggle(open);
         s.detail = about.clone();
         ui.p.icon(if open { g::UP } else { g::DOWN }, rect(name.right() - 22.0, name.y, 16.0, name.h), 10.0, ui.c.dim);
-        lamp(ui, head, &x.name, &about, x.on, x.level, true, Target::Group(x.id.clone()));
+        lamp(ui, head, &x.name, &about, &all);
         if open {
             for l in &x.lights {
-                let Light { id, name, on, level, there } = l;
-                let mut q = r.cut_top(row(*level));
+                let one = Lamp::light(l);
+                let mut q = r.cut_top(one.height(st));
                 q.cut_left(14.0);
-                lamp(ui, q, name, if *there { "" } else { "Ulaşılamıyor" }, *on && *there, *level, *there, Target::Light(id.clone()));
+                lamp(ui, q, &l.name, if l.there { "" } else { "Ulaşılamıyor" }, &one);
             }
         }
     }
 }
 
 /// One that cannot be reached is faint and has nothing to press.
-#[allow(clippy::too_many_arguments)]
-fn lamp(ui: &mut Ui, r: Rect, name: &str, about: &str, on: bool, level: Option<f32>, there: bool, t: Target) {
+fn lamp(ui: &mut Ui, r: Rect, name: &str, about: &str, l: &Lamp) {
     let c = ui.c;
+    let Lamp { on, level, there, can, tint, .. } = *l;
+    let t = &l.to;
     let mut a = r.inset(14.0, 0.0);
+    if can.any() && ui.st.lamps.tints.as_ref() == Some(t) {
+        tints(ui, a.cut_bottom(TINTS), name, l);
+    }
     let mut top = a.cut_top(ROW);
     let switch = top.cut_right(52.0);
     top.cut_right(26.0);
+    if can.any() {
+        let r = top.cut_right(34.0).center(30.0, 30.0);
+        dot(ui, r, tint, on);
+        let open = ui.st.lamps.tints.as_ref() == Some(t);
+        let s = ui.spot(r, &format!("{name} rengi"), 15.0, Act::LightTints(t.clone()));
+        s.role = Role::Toggle(open);
+        s.tip = Some("Renk".into());
+    }
     let col = if there { c.text } else { c.faint };
     if about.is_empty() {
         ui.text(name, top, 13.0, 400, col);
@@ -119,7 +177,40 @@ fn lamp(ui: &mut Ui, r: Rect, name: &str, about: &str, on: bool, level: Option<f
     }
     ui.right(&if on { super::bar::percent(v.max(0.01)) } else { "Kapalı".into() }, line.cut_right(48.0), 11.5, 400, c.dim);
     line.cut_right(6.0);
-    line_slider(ui, line, &format!("{name} parlaklığı"), v, on, Slide::Light(t));
+    line_slider(ui, line, &format!("{name} parlaklığı"), v, on, Slide::Light(t.clone()));
+}
+/// The colour it has, or three for lights that differ.
+fn dot(ui: &Ui, r: Rect, tint: Option<Tint>, on: bool) {
+    let dim = |c: Color| if on { c } else { c.alpha(0.45) };
+    match tint {
+        Some(t) => ui.p.circle(r.cx(), r.cy(), 7.0, dim(shown(t))),
+        None => {
+            for (x, y, c) in [(-3.5, 2.5, 0xff5a5a), (3.5, 2.5, 0x5a8cff), (0.0, -3.5, 0x55d67a)] {
+                ui.p.circle(r.cx() + x, r.cy() + y, 4.2, dim(rgb(c)));
+            }
+        }
+    }
+    ui.p.ring(r.cx(), r.cy(), 9.5, 1.2, 1.0, ui.c.faint, ui.c.faint);
+}
+/// Lamps are brighter than a screen, so their colours look paler.
+fn shown(t: Tint) -> Color {
+    let [r, g, b] = t.rgb().map(u32::from);
+    rgb(r << 16 | g << 8 | b).mix(Color::WHITE, if matches!(t, Tint::White(_)) { 0.05 } else { 0.18 })
+}
+fn tints(ui: &mut Ui, r: Rect, name: &str, l: &Lamp) {
+    let all: Vec<_> = CHOICE.iter().filter(|c| l.can.show(c.1)).collect();
+    let w = r.w / CHOICE.len() as f32;
+    for (i, (word, t)) in all.into_iter().enumerate() {
+        let q = rect(r.x + w * i as f32, r.y, w, 32.0).center(32.0, 32.0);
+        let chosen = l.tint.is_some_and(|x| x.like(*t));
+        ui.p.circle(q.cx(), q.cy(), 10.5, shown(*t));
+        if chosen {
+            ui.p.ring(q.cx(), q.cy(), 13.6, 1.8, 1.0, ui.c.text, ui.c.text);
+        }
+        let s = ui.spot(q, &format!("{name}, {word}"), 16.0, Act::LightTint(l.to.clone(), *t));
+        s.role = Role::Radio(chosen);
+        s.tip = Some((*word).into());
+    }
 }
 
 /// What a slider says, as the bridge is to hear it.
@@ -135,8 +226,8 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let empty = height(&st);
-        let light = |id: &str, level| Light { id: id.into(), name: id.into(), on: true, level, there: true };
-        let g = Group { id: "g".into(), name: "Salon".into(), zone: false, on: true, level: Some(0.5), lights: vec![light("a", Some(0.5)), light("b", None)] };
+        let light = |id: &str, level| Light { id: id.into(), name: id.into(), on: true, level, there: true, ..Default::default() };
+        let g = Group { id: "g".into(), name: "Salon".into(), zone: false, on: true, level: Some(0.5), lights: vec![light("a", Some(0.5)), light("b", None)], ..Default::default() };
         st.lamps.home = Some(smooth_core::hue::Home { groups: vec![g] });
         let shut = height(&st);
         st.lamps.open = Some("g".into());

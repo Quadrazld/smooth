@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod discord;
 pub mod files;
 pub mod ghub;
+pub mod govee;
 pub mod hid;
 pub mod hue;
 pub mod image;

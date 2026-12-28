@@ -313,6 +313,8 @@ The wheel over the player and the pill turns the computer, with Ctrl the program
 
 Aeri can let a Stream Deck speak to it, over a web socket at port 26540 of this computer. If the setting is on, Smooth does the same (`core/aeri.rs`, `platform/aeri.rs`), and
 asks for two things only: to like a song or not, and its own volume. That volume then takes the place of the one in the mixer, which would come on top of it.
+Windows remembers the one in the mixer for ever. If it is low, both are made one (`aeri::alone`): Aeri as quiet as the two were together, and the mixer at its full once Aeri has
+said that it is. The mixer is only turned instead when nobody tries to reach Aeri any more.
 
 Aeri says every second where the song is, as long as anybody listens. What is no different from the last time does not even wake the interface. So the line is open only while Aeri is the player and can be seen as that, in the pill or in the home panel, or for a moment
 after Ctrl and the wheel. Nothing is painted if only the time has moved on. If nobody answers it is tried five times, and then not before the card is opened again; nothing is said about it.
@@ -333,6 +335,17 @@ this user (DPAPI), and nowhere else: not in the settings, not in a log.
 
 A slider sends at most five levels a second for a light and two and a half for a group, since a group makes the bridge speak to every lamp in it. Those in between are dropped, the last never is. The bridge
 takes 0 for its darkest, so the slider ends at 1 %, and off is only what the switch says.
+
+The lights of Govee are spoken to directly, over the LAN API they describe (`core/govee.rs`, `platform/govee.rs`), and only if that is turned on and the panel is open. Smooth asks the group 239.255.255.250 who is there, and
+whoever answers is a card among the rooms. They answer to port 4002 and to no other, so only one program can do this at a time, and Windows may ask whether Smooth may listen. There is no key and no encryption: whoever is in
+the network can switch them or pretend to be one. So an answer counts only from an address at home and only if it is just as described, orders go to where it came from and not to the address it names, and at most 32 are
+remembered. No order is confirmed; how a light is afterwards is asked 0.9 s later. They know their model but not the name they have in Govee's app. With `SMOOTH_TEST` other ports on this computer are used.
+
+With more than one card there is one on top for all lights, of both makers. It is no group anywhere: `hue::each` says what every room and every light of Govee is told, and each goes its own way at the same time. A level makes all of
+them equally bright and lights those that are off. Zones are left out, as their lights are in a room already.
+
+A lamp that can change its colour has a dot in its row, and a click on it opens one line of eight (`core::tint::CHOICE`): four whites of a home and four colours. Only what the lamp can show is there. The bridge is told lamp by
+lamp (`hue::spread`), as not every bridge takes a colour for a room; Govee gets `colorwc`. Lamps of different colours have a dot of three.
 
 ## The voice channel
 
@@ -371,6 +384,9 @@ from Linux, so the bubble says “about”; the maker's program may use another 
 A question wakes a mouse that sleeps. So when it is its turn nothing is sent: Smooth listens for its next move, which Windows reports by device, asks then, and stops listening.
 Its last level counts for a quarter of an hour. On its cable it is another device, `C088`, and the receiver hears nothing of it, so it is asked there. The current raises the voltage:
 88 % became 100 at once. So while it charges there is no percentage, and the bars stay where they were before, until it says that it is full.
+
+The Arctis Nova 4 is asked like the Nova 7 and answers in steps of a quarter, so the bubble says “about” there too. The Rival 3 Wireless Gen 2 has a question of its own, `aa 01`. Both are written after what others found out
+(Linux-Arctis-Manager, Arctis Sound Manager, rivalcfg) and have not been heard here. Those who describe the mouse do not agree on its answer: one that does not repeat the question counts only if a second one says the same.
 
 If Logitech G HUB runs, it is asked first, by `core/ghub.rs` and `platform/ghub.rs`, over the web socket at port 9010 of this computer that its own window uses. It knows the percentage, also while the mouse charges, and nothing is sent to the mouse.
 Nobody promises that this stays as it is, so whatever is odd there counts as no answer, and the mouse is asked as above.

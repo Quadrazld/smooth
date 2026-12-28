@@ -1,4 +1,5 @@
 //! Lights of Philips Hue, as their bridge tells of them (CLIP API v2), and what it is asked to do.
+use crate::tint::{Can, Tint};
 use serde_json::json;
 pub use serde_json::Value;
 use std::collections::HashMap;
@@ -91,6 +92,8 @@ pub enum Change {
     On(bool),
     /// 0–1. If it is off now it has to be lit as well: a level alone changes nothing that can be seen.
     Level(f32, bool),
+    /// Lit as well if it is off.
+    Tint(Tint, bool),
 }
 impl Target {
     pub fn path(&self) -> String {
@@ -113,11 +116,28 @@ pub fn percent(v: f32) -> f64 {
     (v * 100.0).round().max(1.0)
 }
 impl Change {
+    /// Of two such changes only the later counts.
+    fn over(&self, old: &Change) -> bool {
+        matches!((old, self), (_, Change::On(_)) | (Change::Level(..), Change::Level(..)) | (Change::Tint(..), Change::Tint(..)))
+    }
+    fn lit(&mut self) -> Option<&mut bool> {
+        match self {
+            Change::Level(_, lit) | Change::Tint(_, lit) => Some(lit),
+            Change::On(_) => None,
+        }
+    }
     pub fn body(&self) -> String {
         match self {
             Change::On(on) => json!({ "on": { "on": on } }),
             Change::Level(v, false) => json!({ "dimming": { "brightness": percent(*v) } }),
             Change::Level(v, true) => json!({ "on": { "on": true }, "dimming": { "brightness": percent(*v) } }),
+            Change::Tint(t, lit) => {
+                let mut v = t.hue();
+                if *lit {
+                    v["on"] = json!({ "on": true });
+                }
+                v
+            }
         }
         .to_string()
     }
@@ -133,11 +153,13 @@ pub struct Queue {
 impl Queue {
     pub fn push(&mut self, t: Target, c: Change) {
         let mut c = c;
-        self.waiting.retain(|(x, old)| {
-            let over = *x == t && (matches!(c, Change::On(_)) || matches!(old, Change::Level(..)));
-            // The level that was to light it was never sent.
-            if let (true, Change::Level(_, true), Change::Level(_, lit)) = (over, *old, &mut c) {
-                *lit = true;
+        self.waiting.retain_mut(|(x, old)| {
+            let over = *x == t && c.over(old);
+            // What was to light it was never sent.
+            if over && old.lit().is_some_and(|l| *l) {
+                if let Some(lit) = c.lit() {
+                    *lit = true;
+                }
             }
             !over
         });
@@ -163,11 +185,14 @@ impl Queue {
     }
     /// The bridge was too busy: later, unless something newer has come since.
     pub fn again(&mut self, t: Target, c: Change) {
-        match self.waiting.iter_mut().find(|w| w.0 == t) {
+        match self.waiting.iter_mut().find(|w| w.0 == t && (matches!(c, Change::On(_)) || w.1.over(&c))) {
             None => self.waiting.push((t, c)),
             // It was to be lit, and that still has to happen.
-            Some((_, Change::Level(_, lit))) => *lit |= matches!(c, Change::On(true) | Change::Level(_, true)),
-            Some(_) => {}
+            Some((_, new)) => {
+                if let Some(lit) = new.lit() {
+                    *lit |= matches!(c, Change::On(true) | Change::Level(_, true) | Change::Tint(_, true));
+                }
+            }
         }
     }
     /// All that is left, without waiting.
@@ -176,7 +201,7 @@ impl Queue {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Light {
     pub id: String,
     pub name: String,
@@ -185,8 +210,10 @@ pub struct Light {
     pub level: Option<f32>,
     /// The bridge can reach it. One that has no power cannot be.
     pub there: bool,
+    pub can: Can,
+    pub tint: Option<Tint>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Group {
     pub id: String,
     pub name: String,
@@ -195,6 +222,10 @@ pub struct Group {
     pub on: bool,
     pub level: Option<f32>,
     pub lights: Vec<Light>,
+    /// What at least one of them can.
+    pub can: Can,
+    /// `None` if they differ.
+    pub tint: Option<Tint>,
 }
 /// The rooms, then the zones.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -240,7 +271,8 @@ impl Home {
                 let (on, level) = state(l)?;
                 let owner = text(l, "/owner/rid").unwrap_or_default();
                 let there = link.get(owner).is_none_or(|s| *s == "connected");
-                Some((owner, Light { id: id(l)?, name: name(l), on, level, there }))
+                let (can, tint) = Tint::of_hue(l);
+                Some((owner, Light { id: id(l)?, name: name(l), on, level, there, can, tint }))
             })
             .collect();
         let states: HashMap<String, (bool, Option<f32>)> = grouped.iter().filter_map(|g| Some((id(g)?, state(g)?))).collect();
@@ -255,10 +287,11 @@ impl Home {
                     // Rooms are made of devices, zones of lights.
                     let mine = |owner: &str, light: &str| refs("/children").any(|(t, rid)| t == "device" && rid == owner || t == "light" && rid == light);
                     let lights: Vec<Light> = lights.iter().filter(|(o, l)| mine(o, &l.id)).map(|l| l.1.clone()).collect();
-                    (!lights.is_empty()).then(|| Group { id, name: name(p), zone, on, level, lights })
+                    (!lights.is_empty()).then(|| Group { id, name: name(p), zone, on, level, lights, ..Default::default() })
                 })
                 .collect();
             found.iter_mut().for_each(|g| g.lights.sort_by_key(|l| l.name.to_lowercase()));
+            found.iter_mut().for_each(Group::shine);
             found.sort_by_key(|g| g.name.to_lowercase());
             groups.append(&mut found);
         }
@@ -274,7 +307,7 @@ impl Home {
     pub fn keep(&mut self, old: &Home, t: &Target) {
         let mut copy = |id: &str| {
             let Some(was) = old.groups.iter().flat_map(|g| &g.lights).find(|l| l.id == id) else { return };
-            self.lights_mut().filter(|l| l.id == id).for_each(|l| (l.on, l.level) = (was.on, was.level));
+            self.lights_mut().filter(|l| l.id == id).for_each(|l| (l.on, l.level, l.tint) = (was.on, was.level, was.tint));
         };
         match t {
             Target::Light(id) => {
@@ -283,7 +316,7 @@ impl Home {
             }
             Target::Group(id) => {
                 let Some(was) = old.groups.iter().find(|g| g.id == *id) else { return };
-                self.groups.iter_mut().filter(|g| g.id == *id).for_each(|g| (g.on, g.level) = (was.on, was.level));
+                self.groups.iter_mut().filter(|g| g.id == *id).for_each(|g| (g.on, g.level, g.tint) = (was.on, was.level, was.tint));
                 // Its lights were switched with it.
                 for l in &was.lights {
                     self.lights_mut().filter(|x| x.id == l.id).for_each(|x| x.on = l.on);
@@ -293,21 +326,22 @@ impl Home {
     }
     /// Show at once what was just asked for. A light can be in a room and in zones.
     pub fn apply(&mut self, t: &Target, c: Change) {
-        let set = |on: &mut bool, level: &mut Option<f32>| match c {
+        let set = |on: &mut bool, level: &mut Option<f32>, tint: &mut Option<Tint>| match c {
             Change::On(v) => *on = v,
             Change::Level(v, _) => (*on, *level) = (true, level.map(|_| v)),
+            Change::Tint(t, _) => (*on, *tint) = (true, Some(t)),
         };
         match t {
             Target::Group(id) => {
                 let Some(g) = self.groups.iter_mut().find(|g| g.id == *id) else { return };
-                set(&mut g.on, &mut g.level);
+                set(&mut g.on, &mut g.level, &mut g.tint);
                 let on = g.on;
                 let ids: Vec<String> = g.lights.iter().filter(|l| l.there).map(|l| l.id.clone()).collect();
                 self.lights_mut().filter(|l| ids.contains(&l.id)).for_each(|l| l.on = on);
                 self.groups.iter_mut().filter(|g| g.id != *id).for_each(Group::count);
             }
             Target::Light(id) => {
-                self.lights_mut().filter(|l| l.id == *id).for_each(|l| set(&mut l.on, &mut l.level));
+                self.lights_mut().filter(|l| l.id == *id).for_each(|l| set(&mut l.on, &mut l.level, &mut l.tint));
                 self.groups.iter_mut().filter(|g| g.lights.iter().any(|l| l.id == *id)).for_each(Group::count);
             }
         }
@@ -319,7 +353,71 @@ impl Home {
 impl Group {
     fn count(&mut self) {
         self.on = self.lights.iter().any(|l| l.on && l.there);
+        self.shine();
     }
+    fn shine(&mut self) {
+        if !self.lights.is_empty() {
+            (self.can, self.tint) = shades(self.lights.iter().filter(|l| l.there).map(|l| (l.can, l.tint)));
+        }
+    }
+}
+
+/// What some of them can, and the colour they have in common.
+fn shades(all: impl Iterator<Item = (Can, Option<Tint>)>) -> (Can, Option<Tint>) {
+    let all: Vec<_> = all.filter(|s| s.0.any()).collect();
+    let first = all.first().and_then(|s| s.1);
+    let same = first.filter(|f| all.iter().all(|s| s.1.is_some_and(|t| t.like(*f))));
+    (all.iter().fold(Can::default(), |a, s| a.or(s.0)), same)
+}
+/// The colour goes to every lamp by itself: not every bridge takes one for a room.
+fn paint(g: &Group, t: Tint) -> Vec<(Target, Change)> {
+    if g.lights.is_empty() {
+        return g.can.show(t).then(|| (Target::Group(g.id.clone()), Change::Tint(t, !g.on))).into_iter().collect();
+    }
+    g.lights.iter().filter(|l| l.there && l.can.show(t)).map(|l| (Target::Light(l.id.clone()), Change::Tint(t, !l.on))).collect()
+}
+/// What has to be said to whom, if it is not just this to `t`.
+pub fn spread<'a>(mut groups: impl Iterator<Item = &'a Group>, t: &Target, c: Change) -> Option<Vec<(Target, Change)>> {
+    match (t, c) {
+        (Target::Group(id), _) if id == ALL => Some(each(groups, c)),
+        (Target::Group(id), Change::Tint(tint, _)) => groups.find(|g| g.id == *id && !g.lights.is_empty()).map(|g| paint(g, tint)),
+        _ => None,
+    }
+}
+
+/// All lights of all makers at once: the id of a group that no bridge has.
+pub const ALL: &str = "all";
+/// The groups that together are all lights. A light can be in several zones, but in one room only.
+fn parts<'a>(groups: impl Iterator<Item = &'a Group>) -> Vec<&'a Group> {
+    let (zones, mut rooms): (Vec<_>, Vec<_>) = groups.partition(|g| g.zone);
+    if !rooms.iter().any(|g| !g.lights.is_empty()) {
+        rooms.extend(zones);
+    }
+    rooms
+}
+/// How many there are to be switched together, whether one of them is on, and how bright those are that are. `None` if there is
+/// nothing to keep together.
+pub fn together<'a>(groups: impl Iterator<Item = &'a Group>) -> Option<(usize, bool, Option<f32>)> {
+    let all = parts(groups);
+    let on = all.iter().any(|g| g.on);
+    let levels: Vec<f32> = all.iter().filter(|g| g.on == on).filter_map(|g| g.level).collect();
+    let level = (!levels.is_empty()).then(|| levels.iter().sum::<f32>() / levels.len() as f32);
+    (all.len() > 1).then_some((all.len(), on, level))
+}
+pub fn together_tint<'a>(groups: impl Iterator<Item = &'a Group>) -> (Can, Option<Tint>) {
+    shades(parts(groups).into_iter().map(|g| (g.can, g.tint)))
+}
+/// What each of them has to be told for all to be the same. A level lights those that are off.
+pub fn each<'a>(groups: impl Iterator<Item = &'a Group>, c: Change) -> Vec<(Target, Change)> {
+    if let Change::Tint(t, _) = c {
+        return parts(groups).into_iter().flat_map(|g| paint(g, t)).collect();
+    }
+    let own = |g: &Group| match c {
+        Change::On(_) | Change::Tint(..) => Some(c),
+        Change::Level(v, _) if g.level.is_some() => Some(Change::Level(v, !g.on)),
+        Change::Level(..) => (!g.on).then_some(Change::On(true)),
+    };
+    parts(groups).into_iter().filter_map(|g| Some((Target::Group(g.id.clone()), own(g)?))).collect()
 }
 
 #[cfg(test)]
@@ -466,6 +564,76 @@ mod tests {
         q.push(t.clone(), Change::Level(0.7, false));
         q.again(t.clone(), Change::Level(0.2, true));
         assert_eq!(q.rest(), [(t, Change::Level(0.7, true))]);
+    }
+    #[test]
+    fn a_colour_goes_to_every_lamp_that_can_show_it() {
+        let (both, white) = (Can { white: true, color: true }, Can { white: true, color: false });
+        let (warm, red) = (Tint::White(2700), Tint::Color([255, 0, 0]));
+        let l = |id: &str, on, there, can| Light { id: id.into(), on, there, can, tint: Some(warm), ..Default::default() };
+        let mut room = Group {
+            id: "g".into(),
+            on: true,
+            lights: vec![l("a", true, true, both), l("b", false, true, both), l("c", true, true, white), l("d", true, false, both), l("e", true, true, Can::default())],
+            ..Default::default()
+        };
+        room.shine();
+        assert_eq!((room.can, room.tint), (both, Some(warm)));
+        let lamp = Group { id: "A:1".into(), can: both, tint: Some(red), ..Default::default() };
+        let mut h = Home { groups: vec![room, lamp] };
+        assert_eq!(together_tint(h.groups.iter()), (both, None), "they differ");
+        let to = |id: &str, lit| (Target::Light(id.into()), Change::Tint(red, lit));
+        assert_eq!(spread(h.groups.iter(), &Target::Group("g".into()), Change::Tint(red, false)), Some(vec![to("a", false), to("b", true)]));
+        assert_eq!(spread(h.groups.iter(), &Target::Group("A:1".into()), Change::Tint(red, false)), None);
+        assert_eq!(spread(h.groups.iter(), &Target::Group("g".into()), Change::On(true)), None);
+        let all = spread(h.groups.iter(), &Target::Group(ALL.into()), Change::Tint(warm, false)).unwrap();
+        assert_eq!(all.len(), 4);
+        for (t, c) in all {
+            h.apply(&t, c);
+        }
+        assert_eq!((together_tint(h.groups.iter()).1, h.groups[1].on), (Some(warm), true));
+        // Red but for the one that has only white.
+        h.apply(&Target::Light("a".into()), Change::Tint(red, false));
+        assert_eq!((h.groups[0].tint, h.groups[0].lights[0].tint), (None, Some(red)));
+        assert_eq!(Change::Tint(warm, true).body(), r#"{"color_temperature":{"mirek":370},"on":{"on":true}}"#);
+    }
+    #[test]
+    fn a_colour_and_a_level_do_not_push_each_other_out() {
+        let (t, now) = (Target::Light("l".into()), Instant::now());
+        let (warm, red) = (Tint::White(2700), Tint::Color([255, 0, 0]));
+        let mut q = Queue::default();
+        q.push(t.clone(), Change::Level(0.3, true));
+        q.push(t.clone(), Change::Tint(warm, true));
+        q.push(t.clone(), Change::Tint(red, false));
+        assert_eq!(q.waiting, [(t.clone(), Change::Level(0.3, true)), (t.clone(), Change::Tint(red, true))]);
+        assert!(q.next(now).is_some());
+        q.again(t.clone(), Change::Level(0.3, true));
+        assert_eq!(q.waiting.len(), 2);
+        q.push(t.clone(), Change::On(false));
+        assert_eq!(q.rest(), [(t, Change::On(false))]);
+    }
+    #[test]
+    fn all_lights_go_together() {
+        let light = Light { id: "l".into(), name: "l".into(), on: true, level: None, there: true, ..Default::default() };
+        let g = |id: &str, zone, on, level, lights: &[&Light]| Group { id: id.into(), name: id.into(), zone, on, level, lights: lights.iter().map(|l| (*l).clone()).collect(), ..Default::default() };
+        // A room and a zone of the bridge, a plug, and two of another maker.
+        let all = [
+            g("room", false, true, Some(0.4), &[&light]),
+            g("zone", true, true, Some(0.9), &[&light]),
+            g("plug", false, false, None, &[&light]),
+            g("A:1", false, true, Some(0.8), &[]),
+            g("B:2", false, false, Some(0.1), &[]),
+        ];
+        let (n, on, level) = together(all.iter()).unwrap();
+        assert_eq!((n, on, (level.unwrap() * 100.0).round()), (4, true, 60.0));
+        let t = |id: &str| Target::Group(id.into());
+        let level = |on| Change::Level(0.5, on);
+        assert_eq!(each(all.iter(), level(false)), [(t("room"), level(false)), (t("plug"), Change::On(true)), (t("A:1"), level(false)), (t("B:2"), level(true))]);
+        assert_eq!(each(all.iter(), Change::On(false)).len(), 4);
+        // Without a room the zones have to do; one alone needs nobody to go with.
+        assert_eq!(each([&all[1], &all[3]].into_iter(), Change::On(true)).len(), 2);
+        assert_eq!((together(all[..2].iter()), together([].iter())), (None, None));
+        // All off: where they were.
+        assert_eq!(together([g("A:1", false, false, Some(0.2), &[]), g("B:2", false, false, Some(0.4), &[])].iter()).map(|x| (x.1, x.2.is_some())), Some((false, true)));
     }
     #[test]
     fn what_was_asked_shows_at_once() {

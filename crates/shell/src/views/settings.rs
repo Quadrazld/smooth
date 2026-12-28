@@ -211,7 +211,7 @@ fn island_sub(i: Island) -> &'static str {
     match i {
         Island::Rates => "15 dakikada bir finans.truncgil.com'a sorar",
         Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
-        Island::Lights => "Philips Hue. Köprüye yalnızca paneli açıkken bağlanır",
+        Island::Lights => "Philips Hue ve Govee. Yalnızca paneli açıkken bağlanır",
         Island::Discord => "Ses kanalındayken görünür. Hesaplar sayfasından yetkilendir",
         _ => "",
     }
@@ -395,7 +395,8 @@ fn rows(l: &mut List, p: Page) {
                 l.toggle("Söylenen satır çubukta da görünsün", "Şarkı çalarken, ortadaki adada", cfg.lyrics.pill, |c| c.lyrics.pill ^= true);
                 for (key, name) in players(st) {
                     let on = cfg.lyrics.chosen(&key);
-                    let about = if key == smooth_core::song::BROWSER { "Brave, Chrome, Edge, Firefox, Opera… 15 dakikadan kısa her video sorulur" } else { "Bu uygulamada çalanlar için" };
+                    let about =
+                        if key == smooth_core::song::BROWSER { "Chrome, Edge, Firefox, Brave, Opera, Opera GX… 15 dakikadan kısa her video sorulur" } else { "Bu uygulamada çalanlar için" };
                     l.switch(&name, about, on, Act::Set(Rc::new(move |c| c.lyrics.choose(&key, !on))));
                 }
                 l.note("Başka bir uygulama, içinde bir şey çalarken bu listeye gelir. Sözler bu bilgisayarda saklanır, aynı şarkı bir daha sorulmaz.");
@@ -578,6 +579,9 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Eşleşmedi", if k.said.is_empty() { "Önce Eşleştir'e, sonra köprünün düğmesine bas" } else { k.said }, "Eşleştir", Act::HuePair);
             }
             l.note("Yalnızca ev ağındaki bu adrese bağlanılır. Köprünün sertifikası eşleşirken kaydedilir ve her bağlantıda karşılaştırılır; anahtar bu bilgisayarda şifreli durur. Bağlantıyı kaldırınca buradan silinir, köprünün kendi listesinde kalır.");
+            l.section("Govee");
+            l.toggle("Govee ışıkları", "Işıklar adasında görünür. Govee Home'da LAN Control açık olmalı", cfg.govee.on, |c| c.govee.on ^= true);
+            l.note("Işıklar paneli açıkken ev ağında aranır; hesap gerekmez, internete çıkmaz. Windows güvenlik duvarı ilk seferde sorarsa özel ağlar için izin ver, yoksa ışıkların yanıtı gelemez. Govee'nin yerel bağlantısı şifresizdir: ağdaki her cihaz bu ışıkları yönetebilir.");
             discord(l);
         }
         Page::Privacy => {
@@ -589,7 +593,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(if !UPDATES { "Siz açmadıkça hiçbir şey internete çıkmaz: hava durumu (Open-Meteo), eklediğiniz takvim adresleri, GitHub'daki herkese açık katkılar. Web aramaları tarayıcınızda açılır." } else { tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.") });
             l.note("Kurlar adasını çubuğa eklerseniz dolar, euro ve gram altın fiyatları finans.truncgil.com adresinden alınır. Ada kapalıyken istek yapılmaz.");
             l.note("Şarkı sözlerini açarsanız çalan şarkının adı, sanatçısı ve süresi lrclib.net adresine, orada yoksa unison.betterlyrics.org adresine sorulur. Yalnızca seçtiğiniz uygulamalar için; tarayıcı seçiliyse 15 dakikaya kadar her video sorulur. Kapalıyken istek yapılmaz.");
-            l.note("Philips Hue köprüsüyle yalnızca Işıklar paneli açıkken ve eşleştirirken konuşulur. Bağlantı ev ağınızda kalır, internete çıkmaz.");
+            l.note("Philips Hue köprüsüyle yalnızca Işıklar paneli açıkken ve eşleştirirken konuşulur. Bağlantı ev ağınızda kalır, internete çıkmaz. Govee ışıkları için de böyle, onlar kapalıyken hiç aranmaz.");
             l.note("Discord adası bu bilgisayardaki Discord uygulamasıyla konuşur. İnternete yalnızca yetki alırken ve haftada bir yenilerken çıkar, o da discord.com adresine. Ada kapalıyken bağlantı yoktur.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
