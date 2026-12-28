@@ -267,6 +267,16 @@ pub struct Room {
 pub struct Face {
     pub name: String,
     pub speaks: bool,
+    pub off: Off,
+}
+/// What somebody has switched off, or the server for them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Off {
+    #[default]
+    Nothing,
+    Mic,
+    /// Whoever hears nothing says nothing either.
+    Ears,
 }
 impl Room {
     /// Only who speaks is different. That changes with every sentence, and need not be shown at once each time.
@@ -341,6 +351,7 @@ pub const SEATS: usize = 4;
 struct Person {
     id: String,
     name: String,
+    off: Off,
     speaks: bool,
     /// When they last began to, counted in such beginnings.
     spoke: u32,
@@ -363,15 +374,15 @@ struct Place {
 }
 impl Place {
     /// `false` if they were here already, or there are too many.
-    fn add(&mut self, id: &str, name: String) -> bool {
+    fn add(&mut self, id: &str, name: String, off: Off) -> bool {
         let Some(all) = &mut self.people else { return false };
         if let Some(p) = all.iter_mut().find(|p| p.id == id) {
-            p.name = name;
+            (p.name, p.off) = (name, off);
             return false;
         }
         let room = all.len() < PEOPLE;
         if room {
-            all.push(Person { id: id.into(), name, speaks: false, spoke: 0 });
+            all.push(Person { id: id.into(), name, off, speaks: false, spoke: 0 });
         }
         room
     }
@@ -381,23 +392,17 @@ impl Place {
         all.retain(|p| p.id != id);
         all.len() < n
     }
-    /// Fills the places. We ourselves only have one while nobody else needs it.
+    /// Fills the places. The first is ours.
     fn seat(&mut self, me: Option<&str>) {
         let Some(all) = &self.people else { return };
-        self.seats.retain(|s| all.iter().any(|p| p.id == *s));
-        for p in all.iter().filter(|p| Some(p.id.as_str()) != me) {
-            if self.seats.contains(&p.id) {
-                continue;
-            }
-            if self.seats.len() < SEATS {
-                self.seats.push(p.id.clone());
-            } else if let Some(s) = self.seats.iter_mut().find(|s| Some(s.as_str()) == me) {
-                s.clone_from(&p.id);
-            } else {
-                break;
-            }
+        let own = |id: &str| Some(id) == me;
+        self.seats.retain(|s| !own(s) && all.iter().any(|p| p.id == *s));
+        if let Some(p) = all.iter().find(|p| own(&p.id)) {
+            self.seats.insert(0, p.id.clone());
+            // We may be the last to come.
+            self.seats.truncate(SEATS);
         }
-        if let Some(p) = all.iter().find(|p| Some(p.id.as_str()) == me) {
+        for p in all {
             if self.seats.len() < SEATS && !self.seats.contains(&p.id) {
                 self.seats.push(p.id.clone());
             }
@@ -409,6 +414,11 @@ impl Place {
         let Some(p) = all.iter_mut().find(|p| p.id == id) else { return };
         p.speaks = on;
         if !on {
+            // Somebody may have found all places taken by others who speak.
+            let waits = all.iter().find(|p| p.speaks && Some(p.id.as_str()) != me && !self.seats.contains(&p.id));
+            if let (Some(w), Some(s)) = (waits, self.seats.iter_mut().find(|s| *s == id && Some(id) != me)) {
+                s.clone_from(&w.id);
+            }
             return;
         }
         self.spoken = self.spoken.saturating_add(1);
@@ -417,7 +427,7 @@ impl Place {
             return;
         }
         let spoke = |s: &String| all.iter().find(|p| p.id == *s).filter(|p| !p.speaks).map(|p| p.spoke);
-        if let Some((_, n)) = self.seats.iter().enumerate().filter_map(|(n, s)| Some((spoke(s)?, n))).min() {
+        if let Some((_, n)) = self.seats.iter().enumerate().filter(|(_, s)| Some(s.as_str()) != me).filter_map(|(n, s)| Some((spoke(s)?, n))).min() {
             self.seats[n] = id.into();
         }
     }
@@ -709,8 +719,10 @@ impl Talk {
         let Some(p) = self.place.as_mut().filter(|p| id_in(data, "id") == Some(&p.id)) else { return vec![] };
         let states = data.get("voice_states").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         p.people = Some(vec![]);
-        for (id, name) in states.iter().filter_map(person) {
-            p.add(id, name);
+        for s in states {
+            if let Some((id, name)) = person(s) {
+                p.add(id, name, off(s));
+            }
         }
         p.name = text(data, "name").map(clean).unwrap_or_default();
         p.server = id_in(data, "guild_id").map(str::to_owned);
@@ -734,11 +746,11 @@ impl Talk {
             p.silenced = evt != VOICE[2] && silenced(data);
         }
         let news = match evt {
-            "VOICE_STATE_CREATE" => p.add(id, name.clone()),
+            "VOICE_STATE_CREATE" => p.add(id, name.clone(), off(data)),
             "VOICE_STATE_DELETE" => p.remove(id),
             // Somebody we did not hear coming.
             _ => {
-                p.add(id, name.clone());
+                p.add(id, name.clone(), off(data));
                 false
             }
         };
@@ -757,7 +769,21 @@ impl Talk {
         }
         let face = |p: &Place, s: &String| {
             let x = p.people.iter().flatten().find(|x| x.id == *s)?;
-            Some(Face { name: if Some(s.as_str()) == me { "Sen".into() } else { x.name.clone() }, speaks: x.speaks })
+            let own = Some(s.as_str()) == me;
+            // Of ourselves the settings know it first.
+            let off = match x.off {
+                _ if own && self.deaf => Off::Ears,
+                Off::Ears if !own || p.silenced => Off::Ears,
+                _ if own => {
+                    if self.muted || p.silenced {
+                        Off::Mic
+                    } else {
+                        Off::Nothing
+                    }
+                }
+                off => off,
+            };
+            Some(Face { name: if own { "Sen".into() } else { x.name.clone() }, speaks: x.speaks && off == Off::Nothing, off })
         };
         let faces = |p: &Place| if self.people { p.seats.iter().filter_map(|s| face(p, s)).collect() } else { vec![] };
         let room = self.place.as_ref().filter(|p| p.people.is_some()).map(|p| Room {
@@ -786,6 +812,17 @@ fn person(v: &Value) -> Option<(&str, String)> {
     let user = v.get("user")?;
     let name = [text(v, "nick"), text(user, "global_name"), text(user, "username")].into_iter().flatten().map(clean).find(|n| !n.is_empty());
     Some((id_in(user, "id")?, name.unwrap_or_else(|| "Biri".into())))
+}
+/// By themselves or by the server.
+fn off(v: &Value) -> Off {
+    let is = |k: &str| v.get("voice_state").and_then(|s| s.get(k)).and_then(Value::as_bool) == Some(true);
+    if is("self_deaf") || is("deaf") {
+        Off::Ears
+    } else if is("self_mute") || is("mute") || is("suppress") {
+        Off::Mic
+    } else {
+        Off::Nothing
+    }
 }
 /// By the server. What we did ourselves the settings say.
 fn silenced(v: &Value) -> bool {
@@ -1153,27 +1190,27 @@ mod tests {
         assert!(t.show_people(true).is_empty());
         let me = json!({"voice_state": {}, "user": {"id": ME}, "nick": "Ben"});
         event(&mut t, "VOICE_STATE_CREATE", me);
-        assert_eq!(faces(&t), "Ali Sen 0");
+        assert_eq!(faces(&t), "Sen Ali 0");
         event(&mut t, SPEAKING[0], json!({"user_id": ME}));
         speaks(&mut t, 0, 1);
         speaks(&mut t, 0, 77);
-        assert_eq!(faces(&t), "*Ali *Sen 0");
+        assert_eq!(faces(&t), "*Sen *Ali 0");
         event(&mut t, SPEAKING[1], json!({"user_id": ME}));
         for (n, name) in [(2, "Veli"), (3, "Ayşe"), (4, "Can"), (5, "Ece")] {
             event(&mut t, "VOICE_STATE_CREATE", who(n, name));
         }
-        // Others come before us, and who is there stays where they are.
-        assert_eq!(faces(&t), "*Ali Can Veli Ayşe 2");
+        // We come first, and who is there stays where they are.
+        assert_eq!(faces(&t), "Sen *Ali Veli Ayşe 2");
         // Whoever speaks is seen, in place of who has been silent for longest.
         speaks(&mut t, 0, 2);
         speaks(&mut t, 0, 5);
-        assert_eq!(faces(&t), "*Ali *Ece *Veli Ayşe 2");
+        assert_eq!(faces(&t), "Sen *Ali *Veli *Ece 2");
         speaks(&mut t, 0, 4);
         speaks(&mut t, 1, 1);
-        assert_eq!(faces(&t), "Ali *Ece *Veli *Can 2");
+        assert_eq!(faces(&t), "Sen *Can *Veli *Ece 2");
         event(&mut t, "VOICE_STATE_DELETE", who(5, "Ece"));
         event(&mut t, "VOICE_STATE_UPDATE", who(2, "Veli2"));
-        assert_eq!(faces(&t), "Ali *Veli2 *Can Ayşe 1");
+        assert_eq!(faces(&t), "Sen *Can *Veli2 Ali 1");
         for odd in [json!({}), json!({"user_id": 5}), Value::Null] {
             assert_eq!(event(&mut t, SPEAKING[0], odd), [""; 0]);
         }
@@ -1184,8 +1221,56 @@ mod tests {
         assert_eq!(faces(&t), "0");
     }
     #[test]
+    fn shows_who_has_switched_something_off() {
+        let mut t = talking();
+        t.show_people(true);
+        let offs = |t: &Talk| t.told.as_ref().unwrap().people.iter().map(|f| (f.off, f.speaks)).collect::<Vec<_>>();
+        let ali = |state: Value| json!({"voice_state": state, "user": who(1, "")["user"], "nick": "Ali"});
+        speaks(&mut t, 0, 1);
+        assert_eq!(offs(&t), [(Off::Nothing, true)]);
+        for (state, off) in [
+            (json!({"self_mute": true}), Off::Mic),
+            (json!({"mute": true}), Off::Mic),
+            (json!({"suppress": true}), Off::Mic),
+            (json!({"self_mute": true, "self_deaf": true}), Off::Ears),
+            (json!({"deaf": true}), Off::Ears),
+        ] {
+            assert_eq!(event(&mut t, "VOICE_STATE_UPDATE", ali(state)).len(), 1);
+            assert_eq!(offs(&t), [(off, false)]);
+            event(&mut t, "VOICE_STATE_UPDATE", ali(json!({"self_mute": 1})));
+            assert_eq!(offs(&t), [(Off::Nothing, true)]);
+        }
+        // Of us it is what the settings say, whatever the channel still thinks.
+        let me = |state: Value| json!({"voice_state": state, "user": {"id": ME}, "nick": "Ben"});
+        event(&mut t, "VOICE_STATE_CREATE", me(json!({"self_mute": true, "self_deaf": true})));
+        assert_eq!(offs(&t)[0].0, Off::Nothing);
+        event(&mut t, "VOICE_SETTINGS_UPDATE", json!({"mute": true, "deaf": false}));
+        assert_eq!(offs(&t)[0].0, Off::Mic);
+        event(&mut t, "VOICE_SETTINGS_UPDATE", json!({"mute": true, "deaf": true}));
+        assert_eq!(offs(&t)[0].0, Off::Ears);
+        event(&mut t, "VOICE_SETTINGS_UPDATE", json!({"mute": false, "deaf": false}));
+        event(&mut t, "VOICE_STATE_UPDATE", me(json!({"mute": true})));
+        assert_eq!(offs(&t)[0].0, Off::Mic);
+        // Those who were there before we came.
+        answer(&mut t, "GET_CHANNEL", channel(vec![ali(json!({"self_deaf": true}))]));
+        assert_eq!(offs(&t), [(Off::Ears, false)]);
+    }
+    #[test]
+    fn we_have_the_first_place_even_if_we_come_last() {
+        let mut t = talking();
+        t.show_people(true);
+        for (n, name) in [(2, "Veli"), (3, "Ayşe"), (4, "Can"), (5, "Ece")] {
+            event(&mut t, "VOICE_STATE_CREATE", who(n, name));
+        }
+        assert_eq!(faces(&t), "Ali Veli Ayşe Can 1");
+        event(&mut t, "VOICE_STATE_CREATE", json!({"voice_state": {}, "user": {"id": ME}, "nick": "Ben"}));
+        assert_eq!(faces(&t), "Sen Ali Veli Ayşe 2");
+        (0..9).for_each(|_| [2, 3, 4, 5].into_iter().for_each(|n| speaks(&mut t, 0, n)));
+        assert!(faces(&t).starts_with("Sen "));
+    }
+    #[test]
     fn voices_alone_can_wait() {
-        let face = |name: &str, speaks| Face { name: name.into(), speaks };
+        let face = |name: &str, speaks| Face { name: name.into(), speaks, off: Off::Nothing };
         let a = Room { people: vec![face("Ali", false)], ..Default::default() };
         let b = Room { people: vec![face("Ali", true)], ..Default::default() };
         assert!(b.only_voices(&a) && !Room { muted: true, ..b.clone() }.only_voices(&a) && !b.only_voices(&Room::default()));

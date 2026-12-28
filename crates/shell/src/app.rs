@@ -816,7 +816,7 @@ impl App {
     /// somebody turns its volume: as long as anybody listens, it says every second where the song is.
     pub fn follow_aeri(&mut self) {
         let there = |s: &Overlay| matches!(s.side, Side::Here | Side::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some();
-        let pill = self.visible && !self.game && self.st.pill() == Pill::Media && self.screens.iter().any(there);
+        let pill = self.visible && self.st.pill() == Pill::Media && self.screens.iter().any(there);
         let card = self.visible && self.st.cfg.home.media && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let wanted = self.st.aeri_plays() && (pill || card || self.waiting(Tick::Mixer));
         // Opening the card is a reason to try once more.
@@ -903,19 +903,23 @@ impl App {
     /// Another song may be playing, or its words may be wanted now.
     fn song_changed(&mut self) {
         let t = self.st.track.as_ref().filter(|t| self.st.cfg.lyrics.wants(&t.app) && smooth_core::song::likely(&t.app, t.duration));
-        let song = t.map(|t| smooth_core::song::guesses(&t.title, &t.artist, t.duration)).unwrap_or_default();
-        if song != self.st.words.song {
+        let song = t.map(|t| smooth_core::song::guesses_from(&t.app, &t.title, &t.artist, t.duration)).unwrap_or_default();
+        let known = matches!(self.st.words.search, Search::Asking | Search::Found(_));
+        if song != self.st.words.song && !(known && smooth_core::song::only_cut(&self.st.words.song, &song)) {
+            // The length may still come.
+            let wait = if song.first().is_some_and(|s| s.seconds == 0) { SETTLED * 3 } else { SETTLED };
             self.st.words = Words { song, ..Default::default() };
-            self.words_due = Instant::now() + SETTLED;
+            self.words_due = Instant::now() + wait;
             self.cancel(Tick::Lyrics);
             self.dirty |= topic::LYRICS | topic::PILL;
         }
     }
     /// The words are only looked for, and only move on, where somebody can read them.
+    /// A game covers one screen; on the others the pill goes on.
     fn follow_words(&mut self, home: bool, playing: bool) {
         let pill = || {
             let there = |s: &Overlay| matches!(s.side, Side::Here | Side::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some();
-            self.st.cfg.lyrics.pill && playing && self.visible && !self.game && self.st.pill() == Pill::Media && self.screens.iter().any(there)
+            self.st.cfg.lyrics.pill && playing && self.visible && self.st.pill() == Pill::Media && self.screens.iter().any(there)
         };
         let read = !self.st.words.song.is_empty() && (home && self.st.cfg.home.media || pill());
         if read && self.st.words.search == Search::Waiting {
@@ -1099,7 +1103,7 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        let dance = self.visible && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
             self.listening = player.clone();
@@ -1576,10 +1580,11 @@ impl App {
                         st.words.late = k.late;
                         st.words.search = k.lyrics.map_or(Search::Nothing, Search::Found);
                     }
-                    // Perhaps there is no network yet.
+                    // Perhaps there is no network yet, or they were asked too often.
                     None => {
                         st.words.search = Search::Waiting;
-                        self.words_due = Instant::now() + Duration::from_secs(60);
+                        self.words_due = Instant::now() + Duration::from_secs([10, 30].get(st.words.tries as usize).copied().unwrap_or(60));
+                        st.words.tries += 1;
                     }
                 }
                 self.dirty |= topic::LYRICS | topic::PILL;

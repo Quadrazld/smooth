@@ -1,6 +1,6 @@
 //! The words of a song, line by line, and which one is being sung.
 use crate::search::encode;
-use crate::song::{first, same_artist, same_title, Song, NEAR};
+use crate::song::{first, same_artist, same_title, Song, FAR, NEAR};
 use crate::toast::plain;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -302,8 +302,8 @@ pub fn unison(s: &Song) -> String {
     format!("https://unison.betterlyrics.org/lyrics?song={}&artist={}{}", encode(&s.title), encode(&s.artist), length(s))
 }
 
-/// Reads either answer of LRCLIB and takes what fits the song best: the same names, a length that differs by no more
-/// than two seconds, and rather words with times than without.
+/// Reads either answer of LRCLIB and takes what fits the song best: the same names, rather words with times than without,
+/// and a length as close as can be. Without times the length says nothing: the words are the same.
 pub fn read_lrclib(json: &str, s: &Song) -> Option<Lyrics> {
     let v: Value = serde_json::from_str(json).ok()?;
     let all = v.as_array().map_or(std::slice::from_ref(&v), |a| a);
@@ -311,12 +311,12 @@ pub fn read_lrclib(json: &str, s: &Song) -> Option<Lyrics> {
     for x in all {
         let text = |k: &str| x.get(k).and_then(Value::as_str).unwrap_or("");
         let off = x.get("duration").and_then(Value::as_f64).map_or(0.0, |d| if s.seconds > 0 { (d - s.seconds as f64).abs() } else { 0.0 });
-        if off > NEAR as f64 || !same_title(text("trackName"), &s.title) || !same_artist(text("artistName"), &s.artist) {
+        if !same_title(text("trackName"), &s.title) || !same_artist(text("artistName"), &s.artist) {
             continue;
         }
-        let timed = Lyrics::synced(lrc(text("syncedLyrics")), LRCLIB).map(|l| (0, l));
+        let timed = Lyrics::synced(lrc(text("syncedLyrics")), LRCLIB).filter(|_| off <= FAR as f64).map(|l| (0, l));
         let found = timed.or_else(|| Lyrics::plain(text("plainLyrics"), LRCLIB).map(|l| (1, l)));
-        let none = || x.get("instrumental").and_then(Value::as_bool).filter(|i| *i).map(|_| (2, Lyrics { source: LRCLIB.into(), ..Default::default() }));
+        let none = || x.get("instrumental").and_then(Value::as_bool).filter(|i| *i && off <= NEAR as f64).map(|_| (2, Lyrics { source: LRCLIB.into(), ..Default::default() }));
         let Some((rank, l)) = found.or_else(none) else { continue };
         if best.as_ref().is_none_or(|b| (rank, off) < b.0) {
             best = Some(((rank, off), l));
@@ -365,14 +365,21 @@ pub struct Kept {
     /// By how much its words come later, in tenths of a second.
     pub late: i32,
     pub lyrics: Option<Lyrics>,
+    /// How it was looked for, as `Kept::WAY`.
+    pub way: u8,
 }
 impl Kept {
+    /// Goes up whenever more is found than before.
+    pub const WAY: u8 = 1;
     /// How long “nobody has them” is believed.
     pub const PATIENCE: i64 = 3 * 86400;
     /// Another try may help.
     pub fn stale(&self, now: i64) -> bool {
         // A clock that was put back must not keep it for years.
-        self.lyrics.is_none() && !(0..Self::PATIENCE).contains(&(now - self.at))
+        match &self.lyrics {
+            None => self.way < Self::WAY || !(0..Self::PATIENCE).contains(&(now - self.at)),
+            Some(l) => self.way < Self::WAY && !l.timed && !l.wordless(),
+        }
     }
 }
 /// The name of the file for a song.
@@ -415,9 +422,6 @@ pub fn find<E>(guesses: &[Song], mut get: impl FnMut(&str) -> Result<Option<Stri
                 },
                 Err(e) => failed = Some(e),
             }
-        }
-        if spare.is_some() {
-            break;
         }
     }
     match (spare, failed) {
@@ -536,7 +540,7 @@ mod tests {
         let first = |json: &str| read_lrclib(json, &s).map(|l| (l.timed, l.lines[0].text.clone()));
         let a = |sec, w: &str| row("Radio", "Bershy", sec, &format!("[00:01.00]{w}"), "p");
         assert_eq!(first(&a(204.0, "x")), Some((true, "x".into())));
-        assert_eq!((first(&a(199.9, "x")), first(&a(204.1, "x"))), (None, None), "two seconds at most");
+        assert_eq!((first(&a(194.0, "x")), first(&a(210.1, "x"))), (Some((true, "x".into())), Some((false, "p".into()))), "further off only the words count");
         assert_eq!(first(&format!("[{},{},{}]", a(200.0, "far"), a(177.0, "other"), a(202.0, "near"))), Some((true, "near".into())));
         // Times beat a closer length; words without them are better than nothing.
         assert_eq!(first(&format!("[{},{}]", row("Radio", "Bershy", 202.0, "", "plain"), a(203.0, "timed"))), Some((true, "timed".into())));
@@ -611,7 +615,10 @@ mod tests {
     }
     #[test]
     fn what_was_not_found_is_looked_for_again_some_day() {
-        let none = Kept { at: 1000, ..Default::default() };
+        let none = Kept { at: 1000, way: Kept::WAY, ..Default::default() };
+        // There are better ways now, for whatever could be better.
+        let old = |lyrics| Kept { at: 1000, lyrics, ..Default::default() }.stale(1000);
+        assert!(old(None) && old(Lyrics::plain("a", "")) && !old(Some(Lyrics::default())) && !old(Lyrics::synced(lrc("[00:01.00]a"), "")));
         assert!(!none.stale(1000) && !none.stale(1000 + Kept::PATIENCE - 1) && none.stale(1000 + Kept::PATIENCE) && none.stale(0));
         let found = Kept { lyrics: Some(Lyrics::default()), ..none };
         assert!(!found.stale(i64::MAX / 2));

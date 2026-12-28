@@ -429,8 +429,13 @@ fn words(s: &Song, guesses: &[Song]) -> Option<Kept> {
         Err(e) if os::web::missing(&e) => Ok(None),
         Err(e) => Err(e),
     };
-    let (found, everybody) = lyrics::find(guesses, ask).ok()?;
-    let new = Kept { title: s.title.clone(), artist: s.artist.clone(), seconds: s.seconds, at: now, late: old.late, lyrics: found };
+    let (found, everybody) = match lyrics::find(guesses, ask) {
+        Ok(x) => x,
+        // Words without times are better than none.
+        Err(_) => return old.lyrics.is_some().then_some(old),
+    };
+    let found = found.or(old.lyrics);
+    let new = Kept { way: Kept::WAY, title: s.title.clone(), artist: s.artist.clone(), seconds: s.seconds, at: now, late: old.late, lyrics: found };
     // What somebody else may still know is asked for again next time.
     if everybody {
         let _ = smooth_core::store::save(&path, &new);

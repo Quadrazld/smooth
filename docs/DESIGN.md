@@ -290,8 +290,10 @@ comes forward instead. A message never puts a window away, as a click on the ico
 ## Words of songs
 
 What is playing comes from Windows, whichever program plays it. `core/song.rs` makes a song of it, without “(Official Video)” and “- Topic”, and
-`core/lyrics.rs` asks LRCLIB first, then Unison, and reads what they answer: LRC from the one, mostly TTML from the other. A recording counts if
-its length differs by two seconds at most. Each song has a file, also if nobody has its words; that is asked again after three days.
+`core/lyrics.rs` asks LRCLIB first, then Unison, and reads what they answer: LRC from the one, mostly TTML from the other. The recording whose
+length is closest counts, up to eight seconds away: so far the lines of recordings with the same name nearly always came at the same time when we compared them.
+Further off only the words are taken, without their times. Spotify hangs things on the title, such as the film a song is from, so it is looked for without them as well,
+unless they make it another recording. Each song has a file, also if nobody has its words; that is asked again after three days, or at once when `Kept::WAY` has gone up.
 
 It is off from the start, because somebody else learns what is playing. Nothing is asked before the song has played for a moment, and only while the words
 can be seen: in the home panel, or in the pill. The clock is not polled either. The position Windows told is carried on, and there is one timer, for the moment the next line begins;
@@ -300,7 +302,10 @@ paused or out of sight there is none.
 With words the pill keeps one width. A line too long for one row takes two, the second in place of the name of the song; what does not fit there either
 comes in a second part, at a moment guessed from the letters, as nobody says when single words are sung.
 
-All browsers count as one player, and Windows does not say whether a video is a song. So outside Aeri only what lasts up to fifteen minutes is asked about.
+All browsers count as one player, and Windows does not say whether a video is a song. So outside Aeri only what lasts up to fifteen minutes is asked about. Spotify
+may leave the length out, and shortens it a second after the song has begun, by some seconds; words that were found by the first length stay.
+
+A game covers one screen. On the others the pill goes on, with its words and bars.
 
 ## The volume of the player
 
@@ -368,7 +373,8 @@ before their week is over, on the way in, and once if they are refused; after th
 
 What comes in is not trusted. A frame over 1 MB ends the connection, odd JSON is nothing, names lose their control characters and end after 64, and at most 512 people and 32 servers are remembered. We listen to a channel before asking who is in it,
 so nobody is missed, and those who were there are no news. One notice is shown and at most one of each kind waits; people who do the same meanwhile are counted in it, and it stays no longer than three times its time.
-Up to four of those who are there are shown, with a ring each that is a green dot while they speak. They keep their places; somebody else who speaks takes that of who has been silent for longest, and we ourselves are the first to make room. Discord says when each begins and stops,
+Up to four of those who are there are shown, with a ring each that is a green dot while they speak. They keep their places; somebody else who speaks takes that of who has been silent for longest. The first place is always our own.
+Whoever has switched off the microphone or all sound has a sign for it where the ring would be, so nothing moves when they do. Discord says when each begins and stops,
 only while that is wanted, and the island is painted for it at most five times a second. The dot does not blink, which would need painting all the time.
 
 A copy with `SMOOTH_TEST` looks for `smooth-test-discord-0` instead, so that a script can play Discord and the real one is left alone.

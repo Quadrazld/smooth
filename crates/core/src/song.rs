@@ -13,6 +13,35 @@ pub struct Song {
 
 /// Two lengths of the same recording differ by this much at most.
 pub const NEAR: u32 = 2;
+/// Up to here the words of another recording under the same name nearly always come at the same time: only the end is cut differently.
+pub const FAR: u32 = 8;
+/// These are sung at other times, or not at all, so the title without them is of something else.
+const OTHERS: &[&str] = &[
+    "live",
+    "canlı",
+    "konser",
+    "concert",
+    "acoustic",
+    "akustik",
+    "unplugged",
+    "remix",
+    "mix",
+    "demo",
+    "instrumental",
+    "enstrümantal",
+    "karaoke",
+    "sped",
+    "slowed",
+    "reverb",
+    "cover",
+    "orchestral",
+    "session",
+    "sessions",
+    "piano",
+    "extended",
+    "club",
+    "dub",
+];
 
 /// Words about the video rather than the song.
 const EXTRAS: &[&str] = &[
@@ -271,6 +300,49 @@ pub fn guesses(raw_title: &str, raw_artist: &str, seconds: f64) -> Vec<Song> {
     v
 }
 
+/// Is it still the same song, although the length has changed? Spotify tells that of the recording first, and a moment
+/// later a shorter one: 4:20 becomes 4:13. The words found by the first are right.
+pub fn only_cut(was: &[Song], is: &[Song]) -> bool {
+    /// It lets songs run into each other for twelve seconds at most.
+    const CUT: u32 = 15;
+    let near = |a: &Song, b: &Song| a.title == b.title && a.artist == b.artist && a.seconds > 0 && (b.seconds == 0 || a.seconds.abs_diff(b.seconds) <= CUT);
+    !is.is_empty() && was.len() == is.len() && was.iter().zip(is).all(|(a, b)| near(a, b))
+}
+
+/// The title without where the song is from or who else sings: `Lose My Mind (From “F1”)`. Spotify hangs anything of the
+/// kind on with a line: `Sunflower - Spider-Man: Into the Spider-Verse`.
+fn shorter(title: &str, line: bool) -> Option<String> {
+    let mut s = title;
+    if let Some((a, b)) = halves(s).filter(|_| line) {
+        if b.split_whitespace().any(|w| is(OTHERS, w)) {
+            return None;
+        }
+        s = a;
+    }
+    if let Some(i) = s.find(['(', '[']).filter(|i| *i > 0) {
+        let first = s[i + 1..].split_whitespace().next().unwrap_or("").to_lowercase();
+        if ["from", "with"].contains(&first.as_str()) && s.ends_with([')', ']']) {
+            s = &s[..i];
+        }
+    }
+    let s = tidy(s);
+    (!s.is_empty() && s != title).then_some(s)
+}
+/// The same, knowing who plays it.
+pub fn guesses_from(source: &str, raw_title: &str, raw_artist: &str, seconds: f64) -> Vec<Song> {
+    let mut v = guesses(raw_title, raw_artist, seconds);
+    let spotify = player(source) == SPOTIFY;
+    if spotify && !artist(raw_artist).is_empty() {
+        // It keeps title and artist apart, so nobody stands in front of the line.
+        let t = title(raw_title);
+        v = vec![Song { title: t, artist: artist(raw_artist), ..v.first().cloned().unwrap_or_default() }];
+    }
+    let more: Vec<Song> = v.iter().filter_map(|s| Some(Song { title: shorter(&s.title, spotify)?, ..s.clone() })).collect();
+    v.extend(more);
+    v.retain(|s| !s.title.is_empty());
+    v
+}
+
 /// A player under a short name of its own, whatever Windows calls it: `C:\…\ytm-rs.exe` and `Aeri` are both `aeri`.
 pub fn player(source: &str) -> String {
     let s = source.rsplit(['\\', '/']).next().unwrap_or(source).to_lowercase();
@@ -319,9 +391,10 @@ const BROWSERS: &[&str] = &[
 
 /// Nothing longer is asked about: that is a film, a stream or a podcast.
 const LONGEST: f64 = 15.0 * 60.0;
-/// Could it be a song? Aeri plays nothing else; the others have to say how long it is.
+/// Could it be a song? Aeri plays nothing else, and Spotify at times forgets to say how long it is; the others have to.
 pub fn likely(source: &str, seconds: f64) -> bool {
-    player(source) == AERI || (1.0..=LONGEST).contains(&seconds)
+    let p = player(source);
+    p == AERI || (1.0..=LONGEST).contains(&seconds) || p == SPOTIFY && seconds == 0.0
 }
 
 #[cfg(test)]
@@ -405,6 +478,33 @@ mod tests {
         assert!(guesses("Just a video", "", 10.0).is_empty() && guesses("", "Tarkan", 10.0).is_empty());
     }
     #[test]
+    fn a_shorter_length_is_no_other_song() {
+        let s = |t: &str, seconds| guesses_from("Spotify.exe", t, "Travis Scott", seconds);
+        let was = s("Burn This Shit Down (from GTAVI: The Album)", 260.0);
+        assert!(only_cut(&was, &s("Burn This Shit Down (from GTAVI: The Album)", 253.866)));
+        assert!(only_cut(&was, &s("Burn This Shit Down (from GTAVI: The Album)", 0.0)));
+        // Of another recording, of another song, now that the length is known at last, and nothing.
+        assert!(!only_cut(&was, &s("Burn This Shit Down (from GTAVI: The Album)", 200.0)) && !only_cut(&was, &s("FE!N", 260.0)));
+        assert!(!only_cut(&s("FE!N", 0.0), &s("FE!N", 191.0)) && !only_cut(&was, &[]) && !only_cut(&[], &[]));
+    }
+    #[test]
+    fn a_title_can_say_too_much() {
+        let titles = |source: &str, t: &str| guesses_from(source, t, "Post Malone", 158.0).into_iter().map(|s| (s.title, s.artist)).collect::<Vec<_>>();
+        let by = |t: &[&str]| t.iter().map(|t| (t.to_string(), "Post Malone".to_string())).collect::<Vec<_>>();
+        let film = "Sunflower - Spider-Man: Into the Spider-Verse";
+        assert_eq!(titles("Spotify.exe", film), by(&[film, "Sunflower"]));
+        assert_eq!(titles("Spotify.exe", "Circles - Radio Edit"), by(&["Circles - Radio Edit", "Circles"]));
+        assert_eq!(titles("Spotify.exe", "Circles - Remastered 2011"), by(&["Circles"]));
+        assert_eq!(titles("Spotify.exe", "Circles (with SZA) - From the Film"), by(&["Circles (with SZA) - From the Film", "Circles"]));
+        assert_eq!(titles("Spotify.exe", "Circles - Live at Reading"), by(&["Circles - Live at Reading"]));
+        assert_eq!(titles("Spotify.exe", "Circles (Acoustic)"), by(&["Circles (Acoustic)"]));
+        assert_eq!(titles("aeri", "Lose My Mind [From F1 The Movie]"), by(&["Lose My Mind [From F1 The Movie]", "Lose My Mind"]));
+        assert_eq!(titles("aeri", "(With You) Circles"), by(&["(With You) Circles"]));
+        // Elsewhere what stands in front of the line may be who sings.
+        assert_eq!(titles("Brave", "Duman - Kolay"), [("Duman - Kolay".into(), "Post Malone".into()), ("Kolay".into(), "Duman".to_string())]);
+        assert!(guesses_from("Spotify.exe", "", "", 0.0).is_empty() && guesses_from("Spotify.exe", "", "Duman", 0.0).is_empty());
+    }
+    #[test]
     fn names_are_compared_by_their_letters() {
         assert!(same_artist("The Weeknd", "weeknd") && same_artist("ROSÉ & Bruno Mars", "Rosé") && same_artist("Şebnem Ferah", "Sebnem Ferah"));
         assert!(!same_artist("Queen", "Duman") && !same_artist("", "Duman") && !same_artist("!!!", "Duman"));
@@ -426,7 +526,15 @@ mod tests {
     #[test]
     fn films_and_streams_are_no_songs() {
         assert!(likely("Brave", 233.0) && likely("Spotify.exe", 900.0));
-        assert!(!likely("Brave", 0.0) && !likely("Brave", 3600.0) && !likely("Spotify.exe", 3600.0) && !likely("Brave", f64::NAN) && !likely("Brave", f64::INFINITY));
+        assert!(
+            !likely("Brave", 0.0)
+                && !likely("Brave", 3600.0)
+                && !likely("Spotify.exe", 3600.0)
+                && likely("Spotify.exe", 0.0)
+                && !likely("Spotify.exe", f64::NAN)
+                && !likely("Brave", f64::NAN)
+                && !likely("Brave", f64::INFINITY)
+        );
         assert!(likely("ytm-rs.exe", 0.0) && likely("ytm-rs.exe", 1400.0));
     }
 }

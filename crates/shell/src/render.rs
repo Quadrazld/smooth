@@ -350,7 +350,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
 }
 
 fn talk(st: &mut State, how: &str) {
-    use smooth_core::discord::{Face, Move, Room, Status, Why};
+    use smooth_core::discord::{Face, Move, Off, Room, Status, Why};
     let v = &mut st.voice;
     let long = how == "discord-long";
     v.room = Some(Room {
@@ -374,13 +374,20 @@ fn talk(st: &mut State, how: &str) {
         deaf: how == "discord-deaf",
         silenced: false,
         people: match how {
-            "discord-two" => vec![("Ali", true), ("Sen", false)],
-            "discord-four" | "discord-crowd" => vec![("Ali", true), ("Veli", false), ("Ayşe", false), ("Can", true)],
-            "discord-wide" => vec![("Karanlık Şövalye 34", true), ("Uykucu Kaplumbağa", false), ("Mehmet Can Yılmaz 1", false), ("xX_GeceKuşu_06_Xx", true)],
+            "discord-two" => vec![("Sen", false), ("Ali", true)],
+            "discord-four" | "discord-crowd" => vec![("Sen", false), ("Veli -", false), ("Ayşe =", false), ("Can", true)],
+            "discord-wide" => vec![("Karanlık Şövalye 34", true), ("Uykucu Kaplumbağa -", false), ("Mehmet Can Yılmaz 1", false), ("xX_GeceKuşu_06_Xx", true)],
             _ => vec![],
         }
         .into_iter()
-        .map(|(n, speaks)| Face { name: n.into(), speaks })
+        .map(|(n, speaks)| {
+            let off = match n.chars().last() {
+                Some('-') => Off::Mic,
+                Some('=') => Off::Ears,
+                _ => Off::Nothing,
+            };
+            Face { name: n.trim_end_matches([' ', '-', '=']).into(), speaks, off }
+        })
         .collect(),
         more: if how == "discord-crowd" { 3 } else { 0 },
     });

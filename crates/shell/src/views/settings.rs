@@ -267,7 +267,7 @@ fn discord(l: &mut List) {
     if v.saved {
         l.button("Saklı yetki", "Bu bilgisayarda şifreli durur", "Yetkiyi sil", Act::DiscordForget);
     }
-    l.toggle("Kanaldakileri göster", "En fazla dört kişi, konuşanın yanında yeşil nokta", cfg.people, |c| c.discord.people ^= true);
+    l.toggle("Kanaldakileri göster", "Sen ve üç kişi. Konuşanda yeşil nokta, sesi kapalı olanda simge", cfg.people, |c| c.discord.people ^= true);
     l.toggle("Katılanları bildir", "", cfg.joins, |c| c.discord.joins ^= true);
     l.toggle("Ayrılanları bildir", "", cfg.leaves, |c| c.discord.leaves ^= true);
     l.toggle("Kendi katılışımı bildir", "", cfg.own, |c| c.discord.own ^= true);

@@ -364,11 +364,10 @@ fn voice(f: &mut Flow, st: &State) {
                 Switch::Mic => g::MIC,
                 Switch::Ears => g::HEADPHONES,
             };
-            ui.p.icon(glyph, r, 16.0, col);
             if which == Switch::Ears && off {
-                // There is no such glyph, so it gets the line of the other one.
-                let a = r.center(15.0, 15.0);
-                ui.p.line((a.x, a.y), (a.right(), a.bottom()), 1.2, col);
+                no_ears(ui, r, 16.0, col);
+            } else {
+                ui.p.icon(glyph, r, 16.0, col);
             }
             let s = ui.spot(r.inset(0.0, 5.0), said, 15.0, Act::DiscordSwitch(which));
             s.alt = Act::Open(What::Menu(Menu::Bar));
@@ -377,10 +376,17 @@ fn voice(f: &mut Flow, st: &State) {
     }
     f.gap(6.0);
 }
-/// Who is there, two above each other, with a green dot at those who speak.
+/// There is no such glyph, so it gets the line of the microphone.
+fn no_ears(ui: &Ui, r: Rect, size: f32, col: Color) {
+    ui.p.icon(g::HEADPHONES, r, size, col);
+    let a = r.center(size * 0.94, size * 0.94);
+    ui.p.line((a.x, a.y), (a.right(), a.bottom()), 1.2, col);
+}
+/// Who is there, two above each other, with a green dot at those who speak and a sign at those who cannot.
 fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
+    use smooth_core::discord::Off;
     const MOST: f32 = 128.0;
-    const DOT: f32 = 12.0;
+    const DOT: f32 = 15.0;
     const ROW: f32 = 15.0;
     if room.people.is_empty() {
         return;
@@ -396,11 +402,14 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
             for (i, p) in pair.iter().enumerate() {
                 let q = rect(r.x, top + i as f32 * ROW, r.w, ROW);
                 // Full while they speak, else only its edge, as Discord does it.
-                let dot = rect(q.x, q.cy() - 3.5, 8.0, 8.0);
-                if p.speaks {
-                    ui.p.fill(dot, 4.0, c.good);
-                } else {
-                    ui.p.stroke(dot, 4.0, 1.3, c.dim);
+                let dot = rect(q.x + 2.0, q.cy() - 3.5, 8.0, 8.0);
+                // In the same place, so that nothing moves when somebody switches it.
+                let sign = rect(q.x, q.cy() - 5.5, 12.0, 12.0);
+                match p.off {
+                    Off::Mic => ui.p.icon(g::MIC_OFF, sign, 12.0, c.bad),
+                    Off::Ears => no_ears(ui, sign, 12.0, c.bad),
+                    Off::Nothing if p.speaks => ui.p.fill(dot, 4.0, c.good),
+                    Off::Nothing => ui.p.stroke(dot, 4.0, 1.3, c.dim),
                 }
                 ui.text(&p.name, rect(q.x + DOT, q.y, w, ROW), 11.5, 500, if p.speaks { c.text } else { c.dim });
             }
@@ -412,7 +421,15 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
     }
     let r = rect(from, 4.0, f.x - from, f.h - 8.0);
     if let Some(ui) = &mut f.ui {
-        let mut all: Vec<_> = room.people.iter().map(|p| p.name.clone()).collect();
+        let mut all: Vec<_> = room
+            .people
+            .iter()
+            .map(|p| match p.off {
+                Off::Nothing => p.name.clone(),
+                Off::Mic => format!("{} (mikrofonu kapalı)", p.name),
+                Off::Ears => format!("{} (sesi kapalı)", p.name),
+            })
+            .collect();
         if room.more > 0 {
             all.push(format!("{} kişi daha", room.more));
         }

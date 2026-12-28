@@ -367,6 +367,8 @@ pub struct Words {
     /// What it may be called; empty while nobody wants the words.
     pub song: Vec<Song>,
     pub search: Search,
+    /// How often nobody could be reached.
+    pub tries: u32,
     /// Tenths of a second by which the words come later.
     pub late: i32,
     pub page: usize,
