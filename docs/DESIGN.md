@@ -251,6 +251,16 @@ volume mixer: by the name the player gives Windows, by its window, by its shortc
 such as WebView2, there is no slider; the wrong program must not go quiet. Browsers have one volume for all their pages, and the row says so.
 The wheel over the player and the pill turns the computer, with Ctrl the program. The mixer is read only while the panel is open, or for a moment after Ctrl and the wheel.
 
+## Aeri
+
+Aeri can let a Stream Deck speak to it, over a web socket at port 26540 of this computer. If the setting is on, Smooth does the same (`core/aeri.rs`, `platform/aeri.rs`), and
+asks for two things only: to like a song or not, and its own volume. That volume then takes the place of the one in the mixer, which would come on top of it.
+
+Aeri says every second where the song is, as long as anybody listens. So the line is open only while Aeri is the player and its card is on the screen, or for a moment
+after Ctrl and the wheel. If nobody answers it is tried five times, and then not before the card is opened again; nothing is said about it.
+
+The heart is there only if Aeri and Windows name the same title and artist, letter for letter, and it shows what Aeri says, not what was clicked.
+
 ## Batteries of devices
 
 A wrong level is worse than none, so `core/battery.rs` turns away whatever it does not fully understand, and what has no known battery is not shown.

@@ -46,7 +46,7 @@ fn agenda_height(st: &State) -> f32 {
 
 /// How high the player is: it has a row more if the volume of its program can be set.
 fn media_height(st: &State) -> f32 {
-    116.0 + if st.player_session().is_some() { 38.0 } else { 0.0 }
+    116.0 + if st.aeri_volume().is_some() || st.player_session().is_some() { 38.0 } else { 0.0 }
 }
 /// Where the player is in the panel.
 pub fn card(st: &State) -> Option<Rect> {
@@ -190,8 +190,10 @@ fn media(ui: &mut Ui, r: Rect) {
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
-    if let Some(s) = st.player_session() {
-        loudness(ui, a.cut_bottom(30.0), s);
+    // Aeri's own volume, if it tells: the one in the mixer would come on top of it.
+    let own = st.aeri_volume().map(|volume| smooth_platform::audio::Session { exe: st.player_file().unwrap_or_default().into(), volume, muted: false, playing: t.playing });
+    if let Some(s) = own.as_ref().or_else(|| st.player_session()) {
+        loudness(ui, a.cut_bottom(30.0), s, own.is_some());
         a.cut_bottom(8.0);
     }
     let cover = a.cut_left(92.0);
@@ -211,6 +213,15 @@ fn media(ui: &mut Ui, r: Rect) {
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+    }
+    if let Some(liked) = st.aeri_likes() {
+        let b = top.cut_right(30.0);
+        let b = rect(b.x, b.y, 28.0, 28.0);
+        let label = if liked { "Beğeniyi kaldır" } else { "Beğen" };
+        ui.p.icon(g::HEART[liked as usize], b, 15.0, if liked { c.bad } else { c.dim });
+        let s = ui.spot(b, label, 14.0, Act::Like(!liked));
+        s.role = Role::Toggle(liked);
+        s.tip = Some(label.into());
     }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
@@ -245,12 +256,15 @@ fn media(ui: &mut Ui, r: Rect) {
 }
 
 /// How loud the program that plays is. Its picture and name say that this is not the volume of everything.
-fn loudness(ui: &mut Ui, mut r: Rect, s: &smooth_platform::audio::Session) {
+fn loudness(ui: &mut Ui, mut r: Rect, s: &smooth_platform::audio::Session, aeri: bool) {
     let c = ui.c;
-    let name = ui.st.program_name(&s.exe);
+    let name = if aeri { "Aeri".to_string() } else { ui.st.program_name(&s.exe) };
     let i = r.cut_left(28.0).center(24.0, 24.0);
     ui.picture(&IconRef::App(s.exe.clone()), i);
-    ui.spot(i.inset(-2.0, -2.0), &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
+    // It has no switch for silence.
+    if !aeri {
+        ui.spot(i.inset(-2.0, -2.0), &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
+    }
     r.cut_left(8.0);
     const ALL: &str = "Tüm tarayıcıyı kısar";
     let browser = smooth_core::song::browser(&s.exe);
@@ -266,7 +280,8 @@ fn loudness(ui: &mut Ui, mut r: Rect, s: &smooth_platform::audio::Session) {
     let said = if s.muted { "Sessiz".to_string() } else { super::bar::percent(s.volume) };
     ui.right(&said, r.cut_right(44.0), 11.5, 400, c.dim);
     r.cut_right(6.0);
-    super::quick::session_slider(ui, r.center(r.w, 20.0), &format!("{name} ses düzeyi"), s);
+    let slide = if aeri { Slide::Aeri } else { Slide::App(s.exe.clone()) };
+    super::quick::session_slider(ui, r.center(r.w, 20.0), &format!("{name} ses düzeyi"), s, slide);
 }
 
 /// The words of the song: with times the line that is sung in the middle, without them a page to turn.

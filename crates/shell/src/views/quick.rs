@@ -461,18 +461,18 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);
         ui.text(&name, top, 12.5, 600, c.text);
         let line = r.cut_top(18.0);
-        session_slider(ui, line, &name, s);
+        session_slider(ui, line, &name, s, Slide::App(s.exe.clone()));
     }
 }
 /// How loud one program is.
-pub(super) fn session_slider(ui: &mut Ui, line: Rect, label: &str, s: &smooth_platform::audio::Session) {
+pub(super) fn session_slider(ui: &mut Ui, line: Rect, label: &str, s: &smooth_platform::audio::Session, slide: Slide) {
     let c = ui.c;
     let v = if s.muted { 0.0 } else { s.volume };
     let b = rect(line.x, line.cy() - 3.0, line.w, 6.0);
     ui.p.fill(b, 3.0, c.track);
     ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent);
     ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
-    let s = ui.spot(line, label, 0.0, Act::Slide(Slide::App(s.exe.clone())));
+    let s = ui.spot(line, label, 0.0, Act::Slide(slide));
     s.role = Role::Slider;
     s.glow = None;
     s.value = v;

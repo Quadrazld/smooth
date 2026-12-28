@@ -222,6 +222,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Home
             }
         }
+        "aeri" | "aeri-liked" | "pill-aeri" => {
+            st.cfg.home.aeri = true;
+            if let Some(t) = &mut st.track {
+                t.app = "ytm-rs.exe".into();
+                st.aeri = Some(smooth_core::aeri::Snapshot { title: t.title.clone(), artist: t.artist.clone(), liked: Some(name == "aeri-liked"), volume: Some(0.62) });
+            }
+            if name == "pill-aeri" {
+                (st.volume_until, st.volume_of) = (Some(Instant::now() + Duration::from_secs(60)), Some(smooth_core::song::AERI.into()));
+                What::Island(Island::Pill)
+            } else {
+                What::Home
+            }
+        }
         "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-settings" => {
             sing(st, name);
             match name {

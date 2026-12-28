@@ -327,6 +327,12 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.dirty |= topic::SOUND;
             }
+            // Only the song the click was meant for; what comes of it Aeri says itself.
+            Act::Like(on) => {
+                if self.st.aeri_likes() == Some(!on) {
+                    self.tell_aeri(smooth_core::aeri::like(on));
+                }
+            }
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
                     s.muted = on;

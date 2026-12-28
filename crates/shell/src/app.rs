@@ -220,6 +220,13 @@ pub struct App {
     pub player_steps: i32,
     /// The last program whose volume was turned: what Windows says of it is late for a moment.
     pub player_turned: Option<(String, Instant)>,
+    /// The line to Aeri, and the number of it, so that nothing late is heard from the one before.
+    aeri: Option<os::aeri::Line>,
+    aeri_number: u32,
+    /// The last try to reach it failed.
+    aeri_silent: bool,
+    /// When its volume was last changed here: what it says of it is late for a moment.
+    pub aeri_turned: Option<Instant>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -348,6 +355,10 @@ impl App {
             turned: 0,
             player_steps: 0,
             player_turned: None,
+            aeri: None,
+            aeri_number: 0,
+            aeri_silent: false,
+            aeri_turned: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
@@ -437,6 +448,57 @@ impl App {
         if self.waiting(Tick::Rates) {
             self.cancel(Tick::Rates);
             self.at(Tick::Rates, self.rates_due);
+        }
+    }
+    /// We are connected to Aeri only while it is the player and its card can be seen, or somebody turns its volume:
+    /// as long as anybody listens, it says every second where the song is.
+    pub fn follow_aeri(&mut self) {
+        let card = self.visible && self.st.cfg.home.media && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let wanted = self.st.aeri_plays() && (card || self.waiting(Tick::Mixer));
+        if wanted && self.aeri.is_none() {
+            self.aeri_number = self.aeri_number.wrapping_add(1);
+            let n = self.aeri_number;
+            let link = std::sync::Mutex::new(self.link.clone());
+            self.aeri = Some(os::aeri::open(std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Aeri(n, h)))));
+            self.aeri_silent = false;
+        } else if !wanted && self.aeri.take().is_some() && self.st.aeri.take().is_some() {
+            self.dirty |= topic::MEDIA | topic::SOUND;
+        }
+    }
+    /// It does, or nobody knows better yet.
+    pub fn aeri_answers(&self) -> bool {
+        self.aeri.is_some() && !self.aeri_silent
+    }
+    pub fn tell_aeri(&self, what: String) {
+        if let Some(a) = &self.aeri {
+            a.say(what);
+        }
+    }
+    fn aeri_said(&mut self, h: os::aeri::Heard) {
+        use os::aeri::Heard;
+        let new = match h {
+            Heard::State(mut s) => {
+                self.aeri_silent = false;
+                let turning = matches!(&self.grab, crate::input::Grab::Slide(Slide::Aeri, ..)) || self.aeri_turned.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+                if let Some(own) = self.st.aeri.as_ref().filter(|_| turning) {
+                    s.volume = own.volume;
+                }
+                Some(s)
+            }
+            // The line stays when it has given up, so that nobody tries again before the card is opened anew.
+            Heard::Lost | Heard::GaveUp => {
+                self.aeri_silent = true;
+                None
+            }
+        };
+        if new != self.st.aeri {
+            self.st.aeri = new;
+            self.dirty |= topic::MEDIA | topic::SOUND | if self.st.volume_of.is_some() { topic::PILL } else { 0 };
+        }
+        // The wheel was turned before anything was known.
+        if self.player_steps != 0 && (self.aeri_silent || self.st.aeri_volume().is_some()) {
+            let steps = std::mem::take(&mut self.player_steps);
+            self.player_volume(steps);
         }
     }
     /// Another song may be playing, or its words may be wanted now.
@@ -627,6 +689,7 @@ impl App {
             self.after(Tick::Second, 1000);
         }
         self.follow_words(home, playing);
+        self.follow_aeri();
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
@@ -687,6 +750,7 @@ impl App {
             Tick::Mixer => {
                 self.player_steps = 0;
                 let _ = self.to.audio.send(audio::Cmd::Watch(self.sees_mixer()));
+                self.follow_aeri();
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -1097,6 +1161,11 @@ impl App {
                     }
                 }
                 self.dirty |= topic::LYRICS | topic::PILL;
+            }
+            Msg::Aeri(n, h) => {
+                if self.aeri.is_some() && n == self.aeri_number {
+                    self.aeri_said(h);
+                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);

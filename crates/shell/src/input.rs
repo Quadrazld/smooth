@@ -538,6 +538,15 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
                 self.dirty |= topic::SOUND;
             }
+            Slide::Aeri => {
+                let v = smooth_core::aeri::step(v);
+                if self.st.aeri_volume().is_some_and(|now| now != v) {
+                    self.st.aeri.iter_mut().for_each(|a| a.volume = Some(v));
+                    self.aeri_turned = Some(Instant::now());
+                    self.tell_aeri(smooth_core::aeri::set_volume(v));
+                    self.dirty |= topic::SOUND | topic::PILL;
+                }
+            }
             Slide::Brightness(m) => {
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;
@@ -651,6 +660,21 @@ impl App {
             // Nobody has looked at the mixer until now.
             let _ = self.to.audio.send(audio::Cmd::Watch(true));
             self.later(Tick::Mixer, 2500);
+        }
+        self.follow_aeri();
+        if self.aeri_answers() {
+            if let Some(now) = self.st.aeri_volume() {
+                self.slide_to(&Slide::Aeri, now + steps as f32 / 100.0);
+                if !home {
+                    self.volume_shown();
+                    self.st.volume_of = Some(smooth_core::song::AERI.into());
+                }
+            } else {
+                // It has not said how loud it is yet.
+                self.player_steps += steps;
+                self.later(Tick::Mixer, 2500);
+            }
+            return;
         }
         let Some((exe, now)) = self.st.player_session().map(|s| (s.exe.clone(), if s.muted { 0.0 } else { s.volume })) else {
             if self.st.sound.sessions.is_empty() {

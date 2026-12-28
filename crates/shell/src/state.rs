@@ -127,6 +127,8 @@ pub enum Slide {
     Volume,
     Brightness(isize),
     App(String),
+    /// The volume Aeri has of its own.
+    Aeri,
     Seek,
     Tint,
     IconSize,
@@ -221,6 +223,8 @@ pub enum Act {
     Mixer,
     Mute,
     MuteApp(String, bool),
+    /// Like the song Aeri plays, or not any more.
+    Like(bool),
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
@@ -435,6 +439,8 @@ pub struct State {
     pub volume_until: Option<Instant>,
     /// Whose volume the pill shows; `None` for that of the computer.
     pub volume_of: Option<String>,
+    /// What Aeri says, while we are connected to it.
+    pub aeri: Option<smooth_core::aeri::Snapshot>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -526,6 +532,7 @@ impl State {
             shot: None,
             volume_until: None,
             volume_of: None,
+            aeri: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -711,6 +718,23 @@ impl State {
         let exe = smooth_core::tasks::media_session(source, windows, &apps, &all)?;
         self.sound.sessions.iter().find(|s| s.exe == exe)
     }
+    /// Is Aeri the player on show, and may we speak to it?
+    pub fn aeri_plays(&self) -> bool {
+        self.cfg.home.aeri && self.track.as_ref().is_some_and(|t| smooth_core::song::player(&t.app) == smooth_core::song::AERI)
+    }
+    /// How loud it is by its own account.
+    pub fn aeri_volume(&self) -> Option<f32> {
+        self.aeri.as_ref().filter(|_| self.aeri_plays())?.volume
+    }
+    /// The program that plays, by its file if the mixer knows it: that has the better picture.
+    pub fn player_file(&self) -> Option<&str> {
+        self.player_session().map(|s| s.exe.as_str()).or(self.track.as_ref().map(|t| t.app.as_str()))
+    }
+    /// Does it like the song on show? Unknown unless it means the same one.
+    pub fn aeri_likes(&self) -> Option<bool> {
+        let t = self.track.as_ref().filter(|_| self.aeri_plays())?;
+        self.aeri.as_ref().filter(|a| a.is(&t.title, &t.artist))?.liked
+    }
     /// The name of a program, as the app it belongs to.
     pub fn program_name(&self, exe: &str) -> String {
         let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
@@ -732,6 +756,37 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_heart_needs_the_same_song_and_the_right_player() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let track = |app: &str, title: &str| {
+            Some(os::media::Track {
+                app: app.into(),
+                title: title.into(),
+                artist: "Artist".into(),
+                cover: None,
+                playing: true,
+                position: 0.0,
+                duration: 0.0,
+                at: Instant::now(),
+                can_next: false,
+                can_prev: false,
+                can_seek: false,
+                sources: 1,
+            })
+        };
+        st.track = track("ytm-rs.exe", "Song");
+        st.aeri = smooth_core::aeri::Snapshot::read(r#"{"title":"Song","artist":"Artist","liked":true,"volume":0.4}"#);
+        assert_eq!((st.aeri_likes(), st.aeri_volume()), (None, None), "off from the start");
+        st.cfg.home.aeri = true;
+        assert_eq!((st.aeri_likes(), st.aeri_volume()), (Some(true), Some(0.4)));
+        st.track = track("ytm-rs.exe", "Next");
+        assert_eq!((st.aeri_likes(), st.aeri_volume()), (None, Some(0.4)));
+        st.track = track("Brave", "Song");
+        assert_eq!((st.aeri_likes(), st.aeri_volume()), (None, None));
+        (st.track, st.aeri) = (track("ytm-rs.exe", "Song"), None);
+        assert_eq!((st.aeri_likes(), st.aeri_volume()), (None, None));
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
