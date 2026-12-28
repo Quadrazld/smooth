@@ -27,6 +27,8 @@ fn tab(st: &State) -> Option<Tab> {
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
+/// Three rows of four months.
+const MONTHS: f32 = 3.0 * 42.0;
 fn weeks(st: &State) -> usize {
     if !st.month {
         return 1;
@@ -85,7 +87,7 @@ fn height(st: &State) -> f32 {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
     if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+        y += 34.0 + if st.months { MONTHS } else { 22.0 + weeks(st) as f32 * 40.0 } + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
     y
 }
@@ -538,9 +540,18 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
     let mut head = a.cut_top(34.0);
-    let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
+    let step = |n: i64| {
+        Act::Day(if st.months {
+            st.day.add_months(n as i32 * 12)
+        } else if st.month {
+            st.day.add_months(n as i32)
+        } else {
+            st.day.add(n * 7)
+        })
+    };
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
+    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::APPS, "Bütün aylar", Act::Months).role = Role::Toggle(st.months);
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
@@ -554,6 +565,24 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     ui.text(&title, t.cut_left(w), 14.0, 600, c.text);
     ui.text(&number, t, 13.0, 400, c.dim);
 
+    if st.months {
+        for row in 0..3 {
+            for (i, r) in a.cut_top(MONTHS / 3.0).inset(0.0, 2.0).columns(4, 6.0).into_iter().enumerate() {
+                let m = row * 4 + i as i32 + 1;
+                let d = st.day.add_months(m - st.day.m as i32);
+                let on = m == st.day.m as i32;
+                ui.p.fill(r, 12.0, if on { c.accent } else { c.card });
+                if !on && (d.y, d.m) == (today.y, today.m) {
+                    ui.p.stroke(r, 12.0, 1.5, c.accent);
+                }
+                let name = format!("{} ({m})", capital(smooth_core::i18n::month(m as u8)));
+                ui.center(&name, r, 13.0, if on { 600 } else { 400 }, if on { c.on_accent } else { c.text });
+                ui.spot(r, &name, 12.0, Act::InMonth(d)).role = Role::Radio(on);
+            }
+        }
+        a.cut_top(8.0);
+        return agenda(ui, a);
+    }
     let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
@@ -585,6 +614,12 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         }
     }
     a.cut_top(8.0);
+    agenda(ui, a);
+}
+/// What is on the chosen day.
+fn agenda(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
     let list = st.agenda(st.day);
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);

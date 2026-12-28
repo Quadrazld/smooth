@@ -53,6 +53,14 @@ impl Source {
             Source::Altinkaynak => "altinkaynak.com",
         }
     }
+    /// Where they are asked for.
+    pub fn host(self) -> &'static str {
+        crate::traffic::host(match self {
+            Source::Market => MARKET[0],
+            Source::Tcmb => TCMB,
+            Source::Altinkaynak => ALTINKAYNAK[0],
+        })
+    }
     /// Where its last prices are kept.
     pub fn file(self) -> &'static str {
         match self {

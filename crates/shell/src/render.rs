@@ -89,6 +89,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "months" => {
+            st.months = true;
+            What::Home
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -141,6 +145,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 _ => What::Clips,
             }
+        }
+        "privacy" | "privacy-below" => {
+            use smooth_core::traffic::Why;
+            let now = smooth_platform::util::now();
+            for (why, host, ago, times, answered) in
+                [(Why::Weather, "api.open-meteo.com", 900, 14, true), (Why::Rates, "finans.truncgil.com", 240, 31, true), (Why::Lyrics, "lrclib.net", 60, 9, false)]
+            {
+                let s = st.asked_online.entry(why).or_default();
+                (0..times).for_each(|_| s.sent(host, now - ago));
+                if answered {
+                    s.heard(host);
+                }
+            }
+            st.cfg.bar.order.push(Island::Rates);
+            (st.cfg.lyrics.on, st.cfg.lyrics.apps) = (true, vec!["spotify".into()]);
+            st.now = smooth_platform::util::local_now();
+            What::Settings(Page::Privacy)
         }
         "about" => {
             st.update = new_version(true);

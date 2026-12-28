@@ -1159,6 +1159,10 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                if self.panel() == Some(&What::Settings(Page::Privacy)) {
+                    self.st.asked_online = smooth_platform::web::log();
+                    self.dirty |= topic::VIEW;
+                }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Off => self.look_off(),
@@ -2552,6 +2556,7 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
+                self.st.months = false;
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
@@ -2581,6 +2586,7 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                self.st.asked_online = smooth_platform::web::log();
                 let c = &self.st.cfg;
                 for (f, t) in [
                     (Field::Name, &c.general.name),

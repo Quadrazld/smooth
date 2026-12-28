@@ -11,6 +11,7 @@ use smooth_core::rates::{self, Rates};
 use smooth_core::removal::Remove;
 use smooth_core::song::Song;
 use smooth_core::stash::{is_shot, Picture, StashKind};
+use smooth_core::traffic::Why;
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -343,14 +344,14 @@ pub fn weather(link: &Link, t: &Town) {
         t.lat, t.lon
     );
     let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    thread("weather", move || link.send(Msg::Weather(os::web::get(Why::Weather, &url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.
     let lang = smooth_core::i18n::language_code().split('-').next().unwrap_or("en");
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
-    thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+    thread("towns", move || link.send(Msg::Towns(os::web::get(Why::Weather, &url).map(|j| feeds::towns(&j)).unwrap_or_default())));
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
@@ -362,7 +363,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         let mut all = vec![];
         for u in &urls {
             let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get(u) {
+            let text = match os::web::get(Why::Calendars, u) {
                 Ok(t) if t.contains("BEGIN:VCALENDAR") => {
                     let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
                     t
@@ -385,7 +386,7 @@ pub fn github(link: &Link, user: &str) {
     let url = format!("https://github.com/users/{user}/contributions");
     let link = link.clone();
     thread("github", move || {
-        if let Ok(t) = os::web::get(&url) {
+        if let Ok(t) = os::web::get(Why::Github, &url) {
             link.send(Msg::Github(feeds::contributions(&t)));
         }
     });
@@ -398,7 +399,7 @@ pub fn pair(link: &Link, at: smooth_core::hue::Lan) {
 pub fn rates(link: &Link, from: rates::Source) {
     let link = link.clone();
     thread("rates", move || {
-        let new = from.ask(|u| os::web::get(u).ok());
+        let new = from.ask(|u| os::web::get(Why::Rates, u).ok());
         if new.is_some() {
             // To have something to show after the next start, whether anybody answers by then or not.
             let _ = smooth_core::store::save(&os::util::data_dir().join(from.file()), &new);
@@ -425,7 +426,7 @@ fn words(s: &Song, guesses: &[Song]) -> Option<Kept> {
     if !old.stale(now) {
         return Some(old);
     }
-    let ask = |url: &str| match os::web::get(url) {
+    let ask = |url: &str| match os::web::get(Why::Lyrics, url) {
         Ok(t) => Ok(Some(t)),
         Err(e) if os::web::missing(&e) => Ok(None),
         Err(e) => Err(e),
@@ -565,7 +566,7 @@ fn fetched(url: &str) -> String {
     if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
         return k.2.clone();
     }
-    let text = os::web::get(url).unwrap_or_default();
+    let text = os::web::get(Why::Limits, url).unwrap_or_default();
     // Nobody wants the old ones any more, whatever address they are from.
     kept.retain(|k| k.0 != url && k.1.elapsed().as_secs() < 290);
     kept.push((url.into(), Instant::now(), text.clone()));

@@ -6,6 +6,7 @@ use crate::{guard, win};
 use smooth_core::i18n::tr;
 use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
 use smooth_core::store;
+use smooth_core::traffic::Why;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
 use std::os::windows::process::CommandExt;
@@ -57,7 +58,7 @@ pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
         let path = format!("repos/{REPO}/releases/latest");
-        let text = match web::get(&format!("https://api.github.com/{path}")) {
+        let text = match web::get(Why::Update, &format!("https://api.github.com/{path}")) {
             Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
             r => r.map(Some),
         };
@@ -85,7 +86,7 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
             link.send(Msg::Fetched(p as f32 / 100.0));
         }
     };
-    let b = match web::fetch(&r.url, LARGEST as usize, part) {
+    let b = match web::fetch(Why::Update, &r.url, LARGEST as usize, part) {
         Err(e) if web::missing(&e) => {
             let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
             gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?

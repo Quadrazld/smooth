@@ -235,6 +235,9 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    Months,
+    /// All of the month that day is in.
+    InMonth(Date),
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -563,6 +566,8 @@ pub struct State {
     pub rates: Option<smooth_core::rates::Rates>,
     /// On the way, or the last try was in vain.
     pub rates_asked: bool,
+    /// What was asked for online, as it was when the settings last looked.
+    pub asked_online: smooth_core::traffic::Log,
     pub rates_failed: bool,
     /// The devices whose battery is known.
     pub gauges: Vec<smooth_core::battery::Gauge>,
@@ -577,6 +582,8 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    /// The twelve months are there to choose from, in place of the days.
+    pub months: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -664,6 +671,7 @@ impl State {
             github: vec![],
             rates: None,
             rates_asked: false,
+            asked_online: Default::default(),
             rates_failed: false,
             gauges: vec![],
             off: None,
@@ -675,6 +683,7 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            months: false,
             drafts: Default::default(),
             field: None,
             results: vec![],

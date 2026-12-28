@@ -4,7 +4,7 @@ use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
-use smooth_core::date::minutes;
+use smooth_core::date::{minutes, Date};
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
@@ -167,6 +167,16 @@ impl List<'_, '_, '_> {
                 s.detail = title.into();
             }
         }
+    }
+    /// Something that connects: whether it is on, and when it last did.
+    fn link(&mut self, title: &str, sub: &str, on: bool, last: Option<(String, String, bool)>) {
+        let Some(q) = self.row(title, sub, 128.0) else { return };
+        let (ui, c) = (&self.ui, self.ui.c);
+        let r = rect(q.right() - 128.0, q.y, 128.0, q.h);
+        let state = if on { ("Açık", c.good) } else { ("Kapalı", c.faint) };
+        let Some((time, more, fine)) = last else { return ui.right(state.0, r, 12.5, 600, state.1) };
+        ui.right(&time, rect(r.x, r.y + 9.0, r.w, 20.0), 12.5, 600, if on { c.text } else { c.dim });
+        ui.right(&more, rect(r.x, r.y + 29.0, r.w, 18.0), 12.0, 400, if fine { c.faint } else { c.warn });
     }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
@@ -595,12 +605,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note("Siz açmadıkça hiçbir şey internete çıkmaz: hava durumu (Open-Meteo), eklediğiniz takvim adresleri, GitHub'daki herkese açık katkılar. Web aramaları tarayıcınızda açılır.");
-            l.note("Yeni sürüme yalnızca siz düğmeye basınca bakılır; isterseniz arada kendisi de bakar. Kişisel bilgi gitmez, GitHub yalnızca IP adresinizi ve Smooth'un sürümünü görür.");
-            l.note("Kurlar adasını çubuğa eklerseniz dolar, euro ve gram altın fiyatları finans.truncgil.com adresinden alınır. Ada kapalıyken istek yapılmaz.");
-            l.note("Şarkı sözlerini açarsanız çalan şarkının adı, sanatçısı ve süresi lrclib.net adresine, orada yoksa unison.betterlyrics.org adresine sorulur. Yalnızca seçtiğiniz uygulamalar için; tarayıcı seçiliyse 15 dakikaya kadar her video sorulur. Kapalıyken istek yapılmaz.");
-            l.note("Philips Hue köprüsüyle yalnızca Işıklar paneli açıkken ve eşleştirirken konuşulur. Bağlantı ev ağınızda kalır, internete çıkmaz. Govee ışıkları için de böyle, onlar kapalıyken hiç aranmaz.");
-            l.note("Discord adası bu bilgisayardaki Discord uygulamasıyla konuşur. İnternete yalnızca yetki alırken ve haftada bir yenilerken çıkar, o da discord.com adresine. Ada kapalıyken bağlantı yoktur.");
+            traffic(l);
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -621,6 +626,44 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
     }
+}
+
+/// Everything that Smooth connects to, with the last time it did.
+fn traffic(l: &mut List) {
+    use smooth_core::traffic::{home, online, Shown};
+    let st = l.ui.st;
+    let on = |i| st.shows(i);
+    let shown = Shown { rates: on(Island::Rates), limits: on(Island::Ai), battery: on(Island::Battery), lights: on(Island::Lights), discord: on(Island::Discord) };
+    l.note("Yalnızca açtıkların bağlanır. Saatler Smooth'un gerçekten yaptığı bağlantılardır, son açılıştan beri tutulur ve diske yazılmaz.");
+    for r in online(&st.cfg, shown, &st.asked_online) {
+        let last = r.last.as_ref().map(|s| {
+            let at = smooth_platform::util::to_local(s.at);
+            let day = Date::of(at);
+            let time = st.clock(minutes(at));
+            let time = if day == st.today() { time } else { format!("{} {time}", smooth_core::i18n::short_date(day)) };
+            (
+                time,
+                if !r.on {
+                    format!("kapalı · {} kez", s.times)
+                } else if s.answered {
+                    format!("{} kez", s.times)
+                } else {
+                    "yanıt gelmedi".into()
+                },
+                s.answered,
+            )
+        });
+        l.link(r.name, &format!("{} · {}", r.to, r.often), r.on, last);
+    }
+    l.section("Evden dışarı çıkmayanlar");
+    for r in home(&st.cfg, shown) {
+        l.link(r.name, &format!("{} · {}", r.to, r.often), r.on, None);
+    }
+    l.section("Ne gönderilir");
+    l.note("Hava durumu: şehrin konumu. Kurlar: hiçbir şey. GitHub: yazdığın kullanıcı adı. Takvimler: yalnızca eklediğin adres.");
+    l.note("Şarkı sözleri: çalan şarkının adı, sanatçısı ve süresi, yalnızca seçtiğin uygulamalar için. Tarayıcı seçiliyse 15 dakikaya kadar her video sorulur.");
+    l.note("Discord: yalnızca verdiğin izin yenilenir. Yeni sürüm: Smooth'un sürüm numarası. Bağlandığın her site ayrıca IP adresini görür.");
+    l.note("Web aramaları tarayıcında açılır, bu listede yer almaz. Diğer programların bağlantıları da burada görünmez.");
 }
 
 /// Limits from anywhere, in the format of `usage::own`.

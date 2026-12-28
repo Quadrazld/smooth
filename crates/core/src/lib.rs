@@ -32,6 +32,7 @@ pub mod store;
 pub mod tasks;
 pub mod tint;
 pub mod toast;
+pub mod traffic;
 pub mod tray_menu;
 pub mod usage;
 

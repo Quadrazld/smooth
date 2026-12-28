@@ -1,5 +1,8 @@
 //! Fetching documents, and new versions of the program.
+use smooth_core::traffic::{host, Log, Why};
+use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Networking::WinHttp::*;
@@ -24,8 +27,32 @@ impl Drop for Handle {
 
 const LIMIT: usize = 8 << 20;
 
-pub fn get(url: &str) -> Result<String> {
-    fetch(url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+/// All that was asked for since the start. It is only for the settings and never written down.
+static LOG: Mutex<Log> = Mutex::new(BTreeMap::new());
+pub fn log() -> Log {
+    LOG.lock().map(|l| l.clone()).unwrap_or_default()
+}
+fn sent(why: Why, host: &str) {
+    if let Ok(mut l) = LOG.lock() {
+        l.entry(why).or_default().sent(host, crate::util::now());
+    }
+}
+fn heard(why: Why, host: &str) {
+    if let Ok(mut l) = LOG.lock() {
+        l.entry(why).or_default().heard(host);
+    }
+}
+/// The host that has answered in the end, which another one may have named.
+unsafe fn answered_by(r: &Handle) -> String {
+    let mut b = [0u16; 2048];
+    let mut n = size_of_val(&b) as u32;
+    let got = WinHttpQueryOption(r.0, WINHTTP_OPTION_URL, Some(b.as_mut_ptr() as _), &mut n).is_ok();
+    let url = String::from_utf16_lossy(&b[..if got { (n as usize / 2).min(b.len()) } else { 0 }]);
+    host(url.trim_end_matches('\0')).to_owned()
+}
+
+pub fn get(why: Why, url: &str) -> Result<String> {
+    fetch(why, url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
@@ -35,8 +62,8 @@ fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
 
-/// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+/// Not more than about `limit` bytes. `why` is shown in the settings. `so_far` hears how many there are.
+pub fn fetch(why: Why, url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -59,8 +86,10 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        sent(why, &host.to_string_lossy());
         WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
+        heard(why, &answered_by(&r));
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
         if code != 200 {
@@ -95,8 +124,10 @@ pub fn discord_tokens(form: &str) -> Result<(u32, String)> {
         WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&never.to_ne_bytes()))?;
         let head: Vec<u16> = "Content-Type: application/x-www-form-urlencoded\r\n".encode_utf16().collect();
         let n = form.len() as u32;
+        sent(Why::Discord, "discord.com");
         WinHttpSendRequest(r.0, Some(&head), Some(form.as_ptr() as _), n, n, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
+        heard(Why::Discord, "discord.com");
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
         let mut out = vec![];
@@ -151,8 +182,9 @@ mod tests {
     }
     #[test]
     fn only_https_is_fetched() {
-        assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
-        assert!(fetch("", 10, |_| {}).is_err());
+        assert!(fetch(Why::Weather, "http://example.com/a", 10, |_| {}).is_err());
+        assert!(fetch(Why::Weather, "", 10, |_| {}).is_err());
+        assert!(log().is_empty(), "nothing was sent");
     }
     /// Goes online: `cargo test -p smooth-platform -- --ignored discord_says_no`.
     #[test]

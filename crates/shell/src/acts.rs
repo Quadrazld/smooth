@@ -279,7 +279,18 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
-                self.st.month ^= true;
+                // From the months it leads back to the days.
+                if !std::mem::take(&mut self.st.months) {
+                    self.st.month ^= true;
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::Months => {
+                self.st.months ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::InMonth(d) => {
+                (self.st.day, self.st.month, self.st.months) = (d, true, false);
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {

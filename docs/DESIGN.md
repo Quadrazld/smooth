@@ -195,6 +195,9 @@ reaches it), whether the pointer called it back, whether something of it is open
   apart by where they are plugged in. The last island of the main screen cannot be switched off, and a panel whose island is not on the bar floats.
 - The numbers are only what the settings show, the same as in the settings of Windows: the place among the active paths of `QueryDisplayConfig`. The name
   `DISPLAY2` can belong to another.
+- What goes online is listed under *Gizlilik* in the settings (`core/traffic.rs`). Every request goes through `platform/web.rs` and has to say what it is for
+  (`Why`), so a new one cannot be left out. The times and hosts there are those of the requests that were made, not of a plan. They are kept in memory only, and
+  of an address only the host, as the rest can be a key.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away.
