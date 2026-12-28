@@ -3,6 +3,25 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.100
+
+[fursonek/smooth](https://github.com/fursonek/smooth) 0.6.0 üzerine kurulu kişisel bir sürüm. Yeni bölümlerin yazıları yalnızca Türkçedir.
+
+### Yeni
+
+- Işıklar adası: Philips Hue oda, bölge ve ışıklarını aç, kapat, kıs. Köprüyle yalnızca ev ağında konuşur.
+- Pil adası: kulaklık, fare ve telefonun şarjı, azalınca bir uyarı.
+- Kurlar adası: dolar, euro ve gram altın.
+- Çalan şarkının sözleri, müzikle birlikte akar. Spotify ve tarayıcıda da çalışır.
+- Aeri için beğeni düğmesi ve kendi sesi. Müzik adasında önceki, sonraki ve oynat düğmeleri.
+- Oynatıcı kartında çalan uygulamanın kendi sesi.
+- Her ekranda farklı adalar, istenirse kenara yaslı.
+- Panellerin köşesinde, paneli çubuğa indiren küçük bir ok.
+
+### Farklı
+
+- Bu sürüm kendini güncellemez ve yeni sürüm aramaz. Yenisi çıkınca buradan indirilir.
+
 ## 0.6.0
 
 ### New

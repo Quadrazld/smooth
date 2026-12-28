@@ -1,7 +1,11 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/Quadrazld/smooth/releases/latest/download/smooth.exe">Windows x64 için indir</a> · <a href="https://github.com/Quadrazld/smooth/releases/latest">Bütün dosyalar</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+
+> **Bu, [fursonek/smooth](https://github.com/fursonek/smooth) projesinin kişisel bir sürümü.** Üzerine Philips Hue ışıkları, cihaz pilleri, döviz ve gram altın,
+> şarkı sözleri, Aeri desteği ve ekran başına adalar eklendi. Yeni bölümlerin yazıları Türkçe. Kendini güncellemez.
+> This is a personal version of the project linked above, with additions in Turkish. It does not update itself.
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -119,7 +123,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/Quadrazld/smooth/releases/latest). It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -135,9 +139,8 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+**Updates** do not come from inside in this version, since a release of the original would take its additions away. To update, download the new
+`smooth.exe`, run it with `--quit` and then with `--install`. Your settings stay.
 
 ## What it costs
 
@@ -157,13 +160,10 @@ time at rest comes from reading the load for the islands every two seconds, and 
 
 ## Privacy
 
-There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
-day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
-else talks to the network only once you switch it on:
+There is no telemetry and no account. Smooth talks to the network only for what you switch on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Exchange rates and gold | nothing about you or your computer, to [Truncgil](https://finans.truncgil.com), while the *Kurlar* island is on the bar |

@@ -233,7 +233,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         // In the margin over the page, so no page has to make room for it.
         let a = ui.p.area();
         let r = smooth_core::rect(a.right() - 54.0, 1.0, 36.0, 17.0);
-        ui.p.icon(g::DOWN, r, 10.0, ui.c.dim);
+        let top = ui.st.cfg.bar.edge == smooth_core::config::Edge::Top;
+        ui.p.icon(if top { g::UP } else { g::DOWN }, r, 10.0, ui.c.dim);
         ui.spot(r, "Küçült", 8.5, Act::Close).tip = Some("Küçült".into());
     }
 }

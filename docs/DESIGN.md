@@ -308,6 +308,8 @@ process means nothing. An app counts as gone when its entry is, and only then do
 
 ## Updating
 
+In this copy it is off (`UPDATES` in `core/release.rs`): a release of the original would take the place of what was added here. What follows is how it works if it is on.
+
 `shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
 version once. It never installs anything by itself.
 
