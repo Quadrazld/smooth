@@ -165,7 +165,8 @@ time at rest comes from reading the load for the islands every two seconds, and 
 
 ## Privacy
 
-There is no telemetry and no account. Smooth talks to the network only for what you switch on:
+There is no telemetry and no account. Smooth talks to the network only for what you switch on. *Settings → Privacy* lists each of these with its
+address and when it last connected:
 
 | | |
 |---|---|

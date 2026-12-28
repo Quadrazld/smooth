@@ -3,6 +3,25 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.0.0
+
+Orijinal 0.6.0'ın üstüne eklenen adalar, sözler, ışıklar ve düzeltmelerle bu artık kendi başına bir sürüm, numarası da öyle.
+
+### Yeni
+
+- Saat ve tarih adası: saat üstte, altında "Pzt 28 Aralık". Ayarlar > Çubuk'tan açılır, kapalı gelir.
+- Takvimde ayın kaçıncı ay olduğu yazar. "Bütün aylar" düğmesi 12 ayı numarasıyla gösterir, tıklanan aya geçer.
+- Ağ etkinliği: Ayarlar > Gizlilik'te hangi özelliğin hangi adrese ne sıklıkla bağlandığı ve en son ne zaman bağlandığı.
+- Müzik adası da sürüklenebilir.
+
+### Farklı
+
+- Sürüklenen ada, arasına bırakıldığı gruba katılır: sol, orta ya da sağ.
+
+### Düzeltilen
+
+- Sağa ya da sola yaslanan adaların ortadakilerin altında kalması.
+
 ## 0.6.107
 
 ### Farklı
