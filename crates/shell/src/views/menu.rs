@@ -165,13 +165,40 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Voice => {
-            let mut v = vec![bad(g::SIGN_OUT, "Kanaldan ayrıl", Act::DiscordSwitch(smooth_core::discord::Switch::Leave)), None];
+            use smooth_core::discord::Switch;
+            let mut v = vec![];
+            if let Some(room) = &st.voice.room {
+                let here = |d: &&smooth_core::discord::Door| room.door.as_ref().is_none_or(|h| !h.is(d));
+                v.extend(st.cfg.discord.rooms.iter().filter(here).map(|d| i(g::VOLUME[3], &format!("{} odasına geç", d.name), Act::DiscordSwitch(Switch::Join(d.clone())))));
+                v.extend([bad(g::SIGN_OUT, "Kanaldan ayrıl", Act::DiscordSwitch(Switch::Leave)), None]);
+            }
             v.extend(items(st, monitor, &Menu::Bar));
             v
         }
         Menu::People => {
             let rest = st.voice.room.iter().flat_map(|r| &r.rest);
             rest.filter_map(|p| i(if p.hushed { g::MUTE } else { g::PERSON }, &p.name, Act::Open(What::Menu(Menu::Person(p.who.clone()?)))).into()).collect()
+        }
+        Menu::Payments => {
+            let title = Item { glyph: QUESTION, label: "Hangisini erteleyeceksin?".into(), act: Act::None, bad: false, pic: None };
+            let mut all: Vec<_> = st.payments.iter().filter(|p| !p.paid && p.due() <= st.today().add(smooth_core::payments::SOON)).collect();
+            all.sort_by_key(|p| p.due());
+            // The oldest are the most urgent, and nobody has more than that.
+            let lines = all.iter().take(12).map(|p| i(g::CALENDAR, &format!("{} · {}", p.name, smooth_core::i18n::short_date(p.due())), Act::Open(What::Menu(Menu::Payment(p.name.clone(), p.day)))));
+            let mut v = vec![Some(title)];
+            v.extend(lines);
+            v
+        }
+        Menu::Payment(name, day) => {
+            let title = |s: &str| Some(Item { glyph: QUESTION, label: s.into(), act: Act::None, bad: false, pic: None });
+            let Some(p) = st.payments.iter().find(|p| p.name == *name && p.day == *day && !p.paid) else { return vec![title("Bu ödeme bitti")] };
+            let mut v = vec![title(&format!("{name}: ne zaman ödeyeceksin?"))];
+            // Two weeks are enough to wait for money, and fit on any screen.
+            v.extend((1..=14).map(|n| st.today().add(n)).map(|d| i(if p.due() == d { g::CHECK } else { NONE }, &smooth_core::i18n::long_date(d), Act::PaymentLater(name.clone(), *day, Some(d)))));
+            if p.later.is_some() {
+                v.extend([None, i(g::RESTART, "Ertelemeyi kaldır", Act::PaymentLater(name.clone(), *day, None))]);
+            }
+            v
         }
         Menu::Battery | Menu::Rates => {
             let (name, act) = if *m == Menu::Rates { ("Fiyatları yenile", Act::AskRates) } else { ("Şarjları kontrol et", Act::AskBatteries) };

@@ -21,6 +21,7 @@ pub mod jumplist;
 pub mod layout;
 pub mod looks;
 pub mod lyrics;
+pub mod payments;
 pub mod quickadd;
 pub mod rates;
 pub mod release;

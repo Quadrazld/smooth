@@ -91,7 +91,7 @@ fn distance(s: u16) -> Option<(u32, u32)> {
     }
 }
 
-fn inflate(from: &[u8], most: usize) -> Option<Vec<u8>> {
+pub(crate) fn inflate(from: &[u8], most: usize) -> Option<Vec<u8>> {
     let mut b = Bits { from, held: 0, n: 0 };
     let mut out: Vec<u8> = vec![];
     loop {

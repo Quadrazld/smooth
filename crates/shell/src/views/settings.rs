@@ -224,7 +224,7 @@ fn island_sub(i: Island) -> &'static str {
         Island::Rates => "Serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayıp seç",
         Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
         Island::Lights => "Philips Hue ve Govee. Yalnızca paneli açıkken bağlanır",
-        Island::Discord => "Ses kanalındayken görünür. Hesaplar sayfasından yetkilendir",
+        Island::Discord => "Ses kanalındayken ya da oda düğmesi varsa görünür. Ayarı Hesaplar'da",
         _ => "",
     }
 }
@@ -284,7 +284,27 @@ fn discord(l: &mut List) {
     l.toggle("Ayrılanları bildir", "", cfg.leaves, |c| c.discord.leaves ^= true);
     l.toggle("Kendi katılışımı bildir", "", cfg.own, |c| c.discord.own ^= true);
     l.pick("Bildirim süresi", "", picks!(cfg.seconds, discord.seconds; "2 sn" => 2, "4 sn" => 4, "6 sn" => 6, "10 sn" => 10));
-    l.note("Yalnızca bu bilgisayardaki Discord uygulamasıyla konuşulur; adadaki butonlar yalnızca mikrofonunu ve sesini açıp kapatır. Dikkat: butonla kapattıysan Smooth kapanınca Discord eski haline, yani açığa dönebilir. Client Secret gerekmez. Yetkiyi silince buradan gider, Discord'da Ayarlar > Yetkili Uygulamalar'dan da kaldırabilirsin.");
+    // Those chosen from another server come first, and stay until they are switched off.
+    let gone = cfg.rooms.iter().filter(|d| !v.doors.iter().any(|x| x.is(d)));
+    let doors: Vec<_> = gone.chain(&v.doors).cloned().collect();
+    if doors.is_empty() {
+        l.row("Odaya katılma düğmeleri", "Bir ses kanalına gir, o sunucunun odaları burada çıkar", 0.0);
+    } else {
+        l.note("Odaya katılma düğmeleri: ses kanalında değilken adada görünür, tıklayınca o odaya girersin. En çok 8 oda. Başka sunucunun odaları için o sunucuda bir ses kanalına gir.");
+        for d in doors {
+            let on = cfg.rooms.iter().any(|x| x.is(&d));
+            let name = d.name.clone();
+            let turn = move |c: &mut Config| {
+                if on {
+                    c.discord.rooms.retain(|x| !x.is(&d));
+                } else if c.discord.rooms.len() < smooth_core::discord::Door::MOST {
+                    c.discord.rooms.push(d.clone());
+                }
+            };
+            l.switch(&name, "Adada katılma düğmesi", on, Act::Set(Rc::new(turn)));
+        }
+    }
+    l.note("Yalnızca bu bilgisayardaki Discord uygulamasıyla konuşulur. Dikkat: butonla kapattıysan Smooth kapanınca Discord eski haline, yani açığa dönebilir. Client Secret gerekmez. Yetkiyi silince buradan gider, Discord'da Ayarlar > Yetkili Uygulamalar'dan da kaldırabilirsin.");
 }
 
 fn rows(l: &mut List, p: Page) {
@@ -355,8 +375,7 @@ fn rows(l: &mut List, p: Page) {
             // One bar needs no choice of screens.
             let screen = st.chosen_screen();
             if st.displays.len() > 1 {
-                let mut all: Vec<_> = st.displays.iter().map(|s| s.1.number).collect();
-                all.sort_unstable();
+                let all: Vec<_> = st.displays.iter().map(|s| s.1.number).collect();
                 for line in all.chunks(4) {
                     let items: Vec<_> = line.iter().map(|n| (crate::views::screen_name(st, *n), *n == screen.number, Act::Screen(*n))).collect();
                     l.tabs(&items);
@@ -578,6 +597,19 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+            l.section("Ödemeler");
+            let said = match st.payments_said {
+                "" if cfg.feeds.payments.is_empty() => "Excel dosyasının tam yolu. İlk sayfada Ödeme, Tarih, Durum sütunları olmalı".to_string(),
+                "" => format!("{} ödeme takvimde, {} tanesi ödenmedi", st.payments.len(), st.payments.iter().filter(|p| !p.paid).count()),
+                e => e.to_string(),
+            };
+            l.field("Ödeme tablosu", &said, Field::Payments, "C:\\...\\Ödemeler.xlsx");
+            if !cfg.feeds.payments.is_empty() && st.payments_said.is_empty() {
+                l.button("Tabloyu aç", "Excel'de Ödendi yapıp kaydedince hatırlatma da biter", "Aç", Act::Url(cfg.feeds.payments.clone()));
+            }
+            if !cfg.feeds.payments.is_empty() {
+                l.button("Hatırlatma nasıl görünür", "Bildirim çıkar, saatin yanındaki işaret yanıp söner. Ses yok", "Dene", Act::PaymentsTry);
+            }
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
             l.section("Philips Hue");

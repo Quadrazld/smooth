@@ -89,6 +89,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "payments-soon" | "payments-due" | "payments-lit" => {
+            use smooth_core::payments::Notice;
+            st.payments_due = Some(Notice { urgent: name != "payments-soon", ..Notice::example(st.today()) });
+            st.payments_lit = name == "payments-lit";
+            What::Island(Island::Status)
+        }
+        "payments" | "menu-payment" | "menu-payments" => {
+            use smooth_core::payments::Payment;
+            let today = st.today();
+            let of = |name: &str, days, paid| Payment { name: name.into(), day: today.add(days), paid, note: String::new(), later: None };
+            st.payments = vec![of("Ev Kirası", -1, true), of("Kart", 0, false), of("Sigorta", 0, true), of("Dükkan Kirası", 2, false)];
+            st.payments[1].later = Some(today.add(6));
+            match name {
+                "menu-payment" => What::Menu(Menu::Payment("Kart".into(), today)),
+                "menu-payments" => What::Menu(Menu::Payments),
+                _ => What::Home,
+            }
+        }
         "months" => {
             st.months = true;
             What::Home
@@ -230,6 +248,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "fog" | "fog-panel" => {
+            use smooth_core::feeds::Sky;
+            if let Some(w) = &mut st.weather {
+                w.sky = Sky::Fog;
+                w.hours.iter_mut().step_by(4).for_each(|h| h.2 = Sky::Fog);
+                w.days[1].3 = Sky::Fog;
+            }
+            if name == "fog" {
+                What::Island(Island::Status)
+            } else {
+                What::Weather
+            }
+        }
         "clock" => What::Island(Island::Clock),
         "rates" => What::Island(Island::Rates),
         "battery" => What::Island(Island::Battery),
@@ -245,7 +276,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Island(Island::Battery)
         }
         "discord" | "discord-muted" | "discord-deaf" | "discord-usual" | "discord-two" | "discord-four" | "discord-crowd" | "discord-wide" | "discord-long" | "discord-call" | "discord-news"
-        | "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => {
+        | "discord-doors" | "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => {
             talk(st, name);
             match name {
                 "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => What::Settings(Page::Feeds),
@@ -370,7 +401,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         // The settings of the bar with more than one screen, and what those say of themselves.
         "screens" | "number" => {
             use smooth_core::config::{Screen, Seated};
-            (st.main, st.displays) = (1, vec![(1, Screen { key: "G27Q2", number: 1, main: true }), (2, Screen { key: "ASUS VG249Q1A", number: 2, main: false })]);
+            (st.main, st.displays) = (1, vec![(2, Screen { key: "ASUS VG249Q1A", number: 2, main: false }), (1, Screen { key: "G27Q2", number: 1, main: true })]);
             st.cfg.bar.put(st.main_screen(), Island::Status, Seated::Right);
             if name == "number" {
                 What::Number(1)
@@ -417,6 +448,7 @@ fn talk(st: &mut State, how: &str) {
     let v = &mut st.voice;
     let long = how == "discord-long";
     v.room = Some(Room {
+        door: None,
         server: (how != "discord-call").then(|| {
             if matches!(how, "discord-usual" | "discord-wide") {
                 "Kahve Molası Sunucu".into()
@@ -469,11 +501,18 @@ fn talk(st: &mut State, how: &str) {
             v.notes.push(Move::Came, n, Instant::now(), Duration::from_secs(60));
         }
     }
+    if matches!(how, "discord-doors" | "discord-linked") {
+        let named = |(i, n): (u64, &str)| smooth_core::discord::Door::new(&(20_000_000_000_000_000 + i).to_string(), n);
+        let all: Vec<_> = [(1, "Şömine"), (2, "Oyun"), (3, "Müzik"), (4, "Sessiz oda")].into_iter().filter_map(named).collect();
+        st.cfg.discord.rooms.clone_from(&all);
+        v.inside = vec![(all[0].clone(), vec!["Ali".into(), "Veli".into()]), (all[3].clone(), vec!["Can".into()])];
+        (v.room, v.doors) = (None, all);
+    }
     st.cfg.discord.client_id = if how == "discord-new" { "".into() } else { "192741864418312192".into() };
     v.saved = how == "discord-linked";
     v.status = match how {
         "discord-asks" => Some(Status::Asking),
-        "discord-linked" => Some(Status::Linked),
+        "discord-linked" | "discord-doors" => Some(Status::Linked),
         "discord-trouble" => Some(Status::Trouble(Why::Denied)),
         _ => None,
     };

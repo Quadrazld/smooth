@@ -61,6 +61,8 @@ pub enum Msg {
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
+    /// Of which file, when that was written, and what is in it or wrong with it.
+    Payments(String, Option<std::time::SystemTime>, Result<Vec<smooth_core::payments::Payment>, &'static str>),
     Github(Vec<(Date, u8, u32)>),
     /// From whom, and what.
     Rates(rates::Source, Option<Rates>),
@@ -376,6 +378,37 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         }
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(all));
+    });
+}
+/// What has to be paid. Nothing comes of it while the file is as it was.
+pub fn payments(link: &Link, path: String, seen: Option<std::time::SystemTime>) {
+    use smooth_core::payments;
+    use std::io::Read;
+    let link = link.clone();
+    thread("payments", move || {
+        let file = std::path::Path::new(&path);
+        let fits = file.is_absolute() && file.extension().is_some_and(|e| e.eq_ignore_ascii_case("xlsx"));
+        let found = if !fits {
+            (None, Err("Bir Excel dosyasının (.xlsx) tam yolu olmalı"))
+        } else {
+            match std::fs::metadata(file) {
+                Ok(m) if m.is_file() && m.len() <= payments::LARGEST => {
+                    let at = m.modified().ok();
+                    if at.is_some() && at == seen {
+                        return;
+                    }
+                    let mut all = vec![];
+                    let read = std::fs::File::open(file).and_then(|f| f.take(payments::LARGEST).read_to_end(&mut all));
+                    match read {
+                        Ok(_) => (at, payments::read(&all).ok_or("İlk sayfada Ödeme, Tarih ve Durum sütunları bulunamadı")),
+                        Err(_) => (None, Err("Dosya şu an okunamıyor, az sonra yeniden denenecek")),
+                    }
+                }
+                Ok(_) => (None, Err("Bu dosya çok büyük ya da bir dosya değil")),
+                Err(_) => (None, Err("Dosya bulunamadı")),
+            }
+        };
+        link.send(Msg::Payments(path, found.0, found.1));
     });
 }
 fn hash(s: &str) -> u64 {

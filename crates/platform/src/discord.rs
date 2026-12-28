@@ -2,7 +2,7 @@
 //!
 //! What is said is decided in `core/discord.rs`. One thread waits for the pipe and for us at the same time, and sleeps until either has something.
 use crate::{vault, web, Post};
-use smooth_core::discord::{self as talk, granted, Do, Frames, Goal, NoGrant, Proof, Status, Switch, Talk, Then, Tokens, Why, SLOW};
+use smooth_core::discord::{self as talk, granted, Do, Door, Frames, Goal, NoGrant, Proof, Status, Switch, Talk, Then, Tokens, Why, SLOW};
 use smooth_core::store::write_atomic;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,7 @@ enum Order {
     Try,
     Switch(Switch),
     People(bool),
+    Watch(Vec<Door>),
     Leave,
 }
 struct Owned(HANDLE);
@@ -79,6 +80,10 @@ impl Line {
     pub fn show_people(&self, on: bool) {
         self.order(Order::People(on));
     }
+    /// The channels one can go to.
+    pub fn watch(&self, doors: Vec<Door>) {
+        self.order(Order::Watch(doors));
+    }
     pub fn switch(&self, s: Switch) {
         self.order(Order::Switch(s));
     }
@@ -114,7 +119,7 @@ struct World {
 fn open_in(world: World, client: &str, with: With, file: PathBuf, keep: Keep, post: Post<Heard>) -> Option<Line> {
     let (tx, rx) = channel();
     let wake = Arc::new(Owned(unsafe { CreateEventW(None, false, false, None) }.ok()?));
-    let mut s = Serve { world, client: client.into(), file, post, rx, wake: wake.clone(), keep, people: false };
+    let mut s = Serve { world, client: client.into(), file, post, rx, wake: wake.clone(), keep, people: false, doors: vec![] };
     std::thread::Builder::new().name("discord".into()).spawn(move || s.run(with)).ok()?;
     Some(Line { tx, wake })
 }
@@ -143,6 +148,7 @@ struct Serve {
     wake: Arc<Owned>,
     keep: Keep,
     people: bool,
+    doors: Vec<Door>,
 }
 enum End {
     /// We did.
@@ -212,6 +218,7 @@ impl Serve {
                 // There is nobody to switch anything.
                 Ok(Order::Switch(_)) => {}
                 Ok(Order::People(on)) => self.people = on,
+                Ok(Order::Watch(d)) => self.doors = d,
                 Ok(Order::Try) => tries = 0,
                 Err(RecvTimeoutError::Timeout) => tries += 1,
                 Ok(Order::Leave) | Err(RecvTimeoutError::Disconnected) => return,
@@ -222,6 +229,7 @@ impl Serve {
     fn talk(&mut self, mut p: Pipe, goal: Goal, tokens: &mut Option<Tokens>) -> End {
         let (mut t, hello) = Talk::new(&self.client, goal);
         t.show_people(self.people);
+        t.watch(self.doors.clone());
         let mut frames = Frames::default();
         let mut todo = VecDeque::from([Do::Say(hello)]);
         let (mut heard, mut good) = (Instant::now(), false);
@@ -294,6 +302,10 @@ impl Serve {
                         Ok(Order::People(on)) => {
                             self.people = on;
                             todo.extend(t.show_people(on));
+                        }
+                        Ok(Order::Watch(d)) => {
+                            self.doors.clone_from(&d);
+                            todo.extend(t.watch(d));
                         }
                         Err(std::sync::mpsc::TryRecvError::Empty) => break,
                         Ok(Order::Leave) | Err(_) => return End::Left,
@@ -533,7 +545,12 @@ mod tests {
         t.status(Status::Asking);
         t.until(Heard::Saved);
         t.status(Status::Linked);
-        t.until(Heard::Said(talk::Heard::Room(Some(Room { channel: "Genel".into(), link: talk::Link::channel(None, "199737254929760257"), ..Default::default() }))));
+        t.until(Heard::Said(talk::Heard::Room(Some(Room {
+            door: talk::Door::new("199737254929760257", "Genel"),
+            channel: "Genel".into(),
+            link: talk::Link::channel(None, "199737254929760257"),
+            ..Default::default()
+        }))));
         let on_disk = std::fs::read(&t.file).unwrap();
         assert!(kept(&t.file).is_some_and(|t| t.client == APP) && !String::from_utf8_lossy(&on_disk).contains("access"));
         t.line = None;

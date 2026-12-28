@@ -61,10 +61,25 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = height(st, i);
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
+}
+/// The voice channel has two lines and is next to the pill for most, so it is as high.
+pub fn at_rest(i: Island) -> f32 {
+    if matches!(i, Island::Pill | Island::Discord) {
+        PILL_H
+    } else {
+        H
+    }
+}
+pub fn height(st: &State, i: Island) -> f32 {
+    if i == Island::Pill {
+        pill_height(st)
+    } else {
+        at_rest(i)
+    }
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
@@ -144,6 +159,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
                         To::Home => Act::Open(What::Home),
+                        To::Payments => Act::PaymentsSeen,
                     },
                 )
             }
@@ -236,11 +252,24 @@ pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
         Sky::Clear if day => "☀️",
         Sky::Clear => "🌙",
         Sky::Partly if day => "⛅",
-        Sky::Partly | Sky::Cloudy => "☁️",
-        Sky::Fog => "🌫️",
+        Sky::Partly | Sky::Cloudy | Sky::Fog => "☁️",
         Sky::Rain => "🌧️",
         Sky::Snow => "🌨️",
         Sky::Storm => "⛈️",
+    }
+}
+/// The one Windows has for fog is a white square, so fog is a cloud that lies on lines.
+pub fn sky(ui: &Ui, s: Sky, day: bool, r: Rect, size: f32, align: smooth_compose::Align) {
+    let (glyph, fog) = (sky_glyph(s, day), s == Sky::Fog);
+    let up = if fog { size * 0.17 } else { 0.0 };
+    ui.p.text(glyph, rect(r.x, r.y - up, r.w, r.h), Ui::style(size, 400, ui.c.text, align));
+    if fog {
+        let w = ui.p.measure(glyph, size, 400);
+        let x = if align == smooth_compose::Align::Left { r.x + w / 2.0 } else { r.cx() };
+        for (down, half) in [(0.47, 0.36), (0.68, 0.24)] {
+            let y = r.cy() + size * down;
+            ui.p.line((x - w * half, y), (x + w * half, y), (size * 0.09).max(1.2), ui.c.dim);
+        }
     }
 }
 pub fn degrees(st: &State, t: f32) -> String {
@@ -330,10 +359,11 @@ fn batteries(f: &mut Flow, st: &State) {
     }
     f.gap(7.0);
 }
-/// The voice channel at Discord, with a button each for the microphone and for all sound. Outside of one the island has no width and is not there.
+/// The voice channel at Discord, with a button each for the microphone and for all sound. Outside of one there are the channels that were
+/// chosen to go to, and without any the island has no width and is not there.
 fn voice(f: &mut Flow, st: &State) {
     use smooth_core::discord::Switch;
-    let Some(room) = &st.voice.room else { return };
+    let Some(room) = &st.voice.room else { return doors(f, st) };
     // Room for the twenty letters names usually have at most, and for one of those with what they did.
     const MOST: f32 = 180.0;
     const NEWS: f32 = 270.0;
@@ -355,8 +385,8 @@ fn voice(f: &mut Flow, st: &State) {
         match (&news, &room.server) {
             (Some(n), _) => ui.text(n, q, 13.0, 600, c.text),
             (None, Some(server)) => {
-                ui.text(server, rect(q.x, q.y + 4.0, q.w, 14.0), 10.5, 400, c.dim);
-                ui.text(&room.channel, rect(q.x, q.y + 17.0, q.w, 18.0), 13.0, 600, c.text);
+                ui.text(server, rect(q.x, q.cy() - 16.5, q.w, 14.0), 10.5, 400, c.dim);
+                ui.text(&room.channel, rect(q.x, q.cy() - 2.5, q.w, 18.0), 13.0, 600, c.text);
             }
             _ => ui.text(&room.channel, q, 13.0, 600, c.text),
         }
@@ -387,6 +417,67 @@ fn voice(f: &mut Flow, st: &State) {
         });
     }
     f.gap(6.0);
+}
+/// Where one can go, two above each other. Only while Discord would hear it.
+fn doors(f: &mut Flow, st: &State) {
+    const MOST: f32 = 110.0;
+    const SIGN: f32 = 16.0;
+    const ROW: f32 = 18.0;
+    const COUNT: f32 = 18.0;
+    let all = &st.cfg.discord.rooms;
+    if all.is_empty() || st.voice.status != Some(smooth_core::discord::Status::Linked) {
+        return;
+    }
+    f.gap(10.0);
+    for (n, pair) in all.chunks(2).enumerate() {
+        f.gap(if n > 0 { 10.0 } else { 0.0 });
+        let w = pair.iter().map(|d| f.sh.measure(&d.name, 12.0, 600, None).0.ceil() + 1.0).fold(0.0, f32::max).min(MOST);
+        let people = |d: &smooth_core::discord::Door| st.voice.inside.iter().find(|i| i.0.is(d)).map_or(&[][..], |i| &i.1);
+        let count = if pair.iter().any(|d| !people(d).is_empty()) { COUNT } else { 0.0 };
+        f.add(SIGN + w + count, |ui, r| {
+            let top = r.cy() - if all.len() == 1 { ROW / 2.0 } else { ROW };
+            for (i, d) in pair.iter().enumerate() {
+                let q = rect(r.x, top + i as f32 * ROW, r.w, ROW);
+                let inside = people(d);
+                let some = !inside.is_empty();
+                let mut said = format!("{} odasına katıl", d.name);
+                if some {
+                    said += &format!(". İçeride: {}", inside.iter().take(8).map(String::as_str).collect::<Vec<_>>().join(", "));
+                    if inside.len() > 8 {
+                        said += &format!(" ve {} kişi daha", inside.len() - 8);
+                    }
+                    ui.text(&inside.len().to_string(), rect(q.right() - COUNT + 5.0, q.y, COUNT - 5.0, ROW), 12.0, 600, ui.c.good);
+                }
+                let s = ui.spot(rect(q.x - 4.0, q.y, q.w + 8.0, q.h), &said, 7.0, Act::DiscordSwitch(smooth_core::discord::Switch::Join(d.clone())));
+                s.alt = Act::Open(What::Menu(Menu::Bar));
+                s.tip = Some(said);
+                ui.p.icon(g::VOLUME[3], rect(q.x - 1.0, q.y, 13.0, q.h), 12.0, if some { ui.c.good } else { ui.c.dim });
+                ui.text(&d.name, rect(q.x + SIGN, q.y, w, ROW), 12.0, 600, ui.c.text);
+            }
+        });
+    }
+    f.gap(10.0);
+}
+/// Stays until it is clicked or everything is paid. Its width is the same lit or not, so nothing next to it moves.
+fn payments(f: &mut Flow, n: &smooth_core::payments::Notice, lit: bool) {
+    let said = format!("{} ödeme", n.count);
+    let w = f.sh.measure(&said, 12.5, 700, None).0.ceil() + 1.0;
+    f.gap(3.0);
+    f.add(w + 36.0, |ui, r| {
+        let c = ui.c;
+        let col = if n.urgent { c.bad } else { c.warn };
+        let q = r.inset(0.0, 7.0);
+        ui.p.fill(q, q.h / 2.0, if lit { col } else { col.alpha(0.22) });
+        ui.p.stroke(q, q.h / 2.0, 1.2, col);
+        let on = if lit { smooth_core::color::rgb(0x141418) } else { c.text };
+        ui.p.icon(g::BELL, rect(q.x + 9.0, q.y, 14.0, q.h), 13.0, on);
+        ui.text(&said, rect(q.x + 27.0, q.y, w, q.h), 12.5, 700, on);
+        let s = ui.spot(q, &said, q.h / 2.0, Act::PaymentsSeen);
+        s.alt = Act::Open(What::Menu(Menu::Payments));
+        s.detail = format!("{}. {}", n.title, n.body);
+        s.tip = Some(format!("{}. Sağ tık: ertele", n.body));
+    });
+    f.gap(3.0);
 }
 /// There is no such glyph, so it gets the line of the microphone.
 fn no_ears(ui: &Ui, r: Rect, size: f32, col: Color) {
@@ -513,9 +604,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
+            if let Some(n) = &st.payments_due {
+                payments(f, n, st.payments_lit);
+            }
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+                    let wide = f.sh.measure(sky_glyph(w.sky, w.day), 14.0, 400, None).0.ceil() + 1.0;
+                    f.add(wide, |ui, r| sky(ui, w.sky, w.day, r, 14.0, smooth_compose::Align::Left));
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });

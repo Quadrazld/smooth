@@ -13,6 +13,7 @@ use smooth_core::agents::{Agent, Phase};
 use smooth_core::battery::{Heard, Held, Kind, Reading, Warned};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Screen, Seat, Theme};
+use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::jumplist::{self, Entry, Section};
@@ -40,6 +41,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
+    /// The table of payments may have changed.
+    Payments,
+    /// The sign of the payments catches the eye.
+    Blink,
     Second,
     Stats,
     /// Something the pill shows has run out.
@@ -267,6 +272,14 @@ pub struct App {
     discord_shown: bool,
     discord_runs: bool,
     discord_people: bool,
+    /// When the table of payments was written that we know, and what was said of it last.
+    payments_seen: Option<std::time::SystemTime>,
+    payments_told: smooth_core::payments::Told,
+    /// Somebody wants to see how it looks.
+    payments_trial: bool,
+    /// So many times more the sign changes.
+    payments_blinks: u32,
+    discord_doors: Vec<smooth_core::discord::Door>,
     /// Who speaks was shown just now, so the next change waits here.
     discord_next: Option<smooth_core::discord::Room>,
     discord_drawn: Instant,
@@ -440,6 +453,11 @@ impl App {
             discord_shown: false,
             discord_runs: false,
             discord_people: false,
+            payments_seen: None,
+            payments_told: store::load(&file("payments.json")),
+            payments_trial: false,
+            payments_blinks: 0,
+            discord_doors: vec![],
             discord_next: None,
             discord_drawn: Instant::now(),
             aeri: None,
@@ -503,7 +521,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Payments, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -714,6 +732,10 @@ impl App {
         };
         let people = self.st.cfg.discord.people;
         if let Some(d) = &self.discord {
+            if self.discord_doors != self.st.cfg.discord.rooms {
+                self.discord_doors.clone_from(&self.st.cfg.discord.rooms);
+                d.watch(self.discord_doors.clone());
+            }
             if self.discord_people != people {
                 self.discord_people = people;
                 d.show_people(people);
@@ -727,7 +749,10 @@ impl App {
         self.discord_runs = false;
         self.discord = os::discord::open(&id, with, file(DISCORD_KEY), self.discord_keep.clone(), post);
         self.discord_people = people;
+        self.discord_doors.clone_from(&self.st.cfg.discord.rooms);
+        self.st.voice.inside.clear();
         if let Some(d) = &self.discord {
+            d.watch(self.discord_doors.clone());
             d.show_people(people);
         } else {
             (self.discord_asks, self.discord_over) = (false, true);
@@ -769,11 +794,24 @@ impl App {
             Heard::Said(Said::Status(s)) => {
                 self.st.voice.status = Some(s);
                 if s == Status::Linked {
+                    // A new line says it anew, but not that there is nobody.
+                    self.st.voice.inside.clear();
                     self.discord_asks = false;
                     self.follow_discord();
                 }
             }
             Heard::Said(Said::Refused) => self.say("Discord izin vermedi", "Butonlar için Ayarlar'dan yetkiyi silip yeniden yetkilendir"),
+            Heard::Said(Said::NoEntry) => self.say("Discord odayı değiştirmedi", "Oda dolu ya da silinmiş olabilir, ya da girme iznin yok"),
+            Heard::Said(Said::Inside(all)) => self.st.voice.inside = all,
+            Heard::Said(Said::Doors(all)) => {
+                // They may have another name by now.
+                let named = |d: &smooth_core::discord::Door| all.iter().find(|n| n.is(d) && n.name != d.name).cloned();
+                if self.st.cfg.discord.rooms.iter().any(|d| named(d).is_some()) {
+                    let new = self.st.cfg.discord.rooms.iter().map(|d| named(d).unwrap_or_else(|| d.clone())).collect::<Vec<_>>();
+                    self.set(|c| c.discord.rooms = new);
+                }
+                self.st.voice.doors = all;
+            }
             Heard::Said(Said::Room(None)) => self.no_voice(),
             Heard::Said(Said::Room(Some(r))) => {
                 let soon = self.discord_drawn + VOICES;
@@ -806,6 +844,7 @@ impl App {
     pub fn leave_discord(&mut self) {
         (self.discord, self.discord_asks, self.discord_over) = (None, false, false);
         (self.st.voice.status, self.st.voice.said) = (None, "");
+        self.st.voice.doors.clear();
         self.no_voice();
     }
     pub fn ask_discord(&mut self) {
@@ -1170,6 +1209,7 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                self.remind_payments();
                 if self.panel() == Some(&What::Settings(Page::Privacy)) {
                     self.st.asked_online = smooth_platform::web::log();
                     self.dirty |= topic::VIEW;
@@ -1310,6 +1350,21 @@ impl App {
                 if !urls.is_empty() {
                     jobs::calendars(&self.link, urls);
                     self.after(Tick::Calendars, 30 * 60_000);
+                }
+            }
+            Tick::Blink => {
+                self.payments_blinks = self.payments_blinks.saturating_sub(1);
+                self.st.payments_lit = self.payments_blinks % 2 == 1;
+                if self.payments_blinks > 0 {
+                    self.after(Tick::Blink, 500);
+                }
+                self.dirty |= topic::PAYMENTS;
+            }
+            Tick::Payments => {
+                let path = self.st.cfg.feeds.payments.clone();
+                if !path.is_empty() {
+                    jobs::payments(&self.link, path, self.payments_seen);
+                    self.after(Tick::Payments, 5 * 60_000);
                 }
             }
             Tick::Github => {
@@ -1851,6 +1906,24 @@ impl App {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
             }
+            Msg::Payments(path, at, all) if path == st.cfg.feeds.payments => {
+                self.payments_seen = at;
+                match all {
+                    Ok(v) => {
+                        (st.payments, st.payments_said) = (v, "");
+                        let left = smooth_core::payments::put_off(&mut st.payments, &self.payments_told.later);
+                        if left != self.payments_told.later {
+                            self.payments_told.later = left;
+                            let _ = store::save(&file("payments.json"), &self.payments_told);
+                        }
+                    }
+                    // What was known stays: Excel takes the file away for a moment while it saves.
+                    Err(e) => st.payments_said = e,
+                }
+                self.dirty |= topic::AGENDA | topic::VIEW;
+                self.remind_payments();
+            }
+            Msg::Payments(..) => {}
             Msg::Github(v) => {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
@@ -2042,7 +2115,9 @@ impl App {
         let names: Vec<&str> = self.screens.iter().map(|s| s.m.name.as_str()).collect();
         let (numbers, keys) = (screen_numbers(&names, &order), screen_keys(&found));
         let key = |name: &str| order.iter().position(|o| o == name).map(|i| keys[i].as_str()).filter(|k| !k.is_empty()).map_or_else(|| keep(name), keep);
-        let now: Vec<_> = self.screens.iter().zip(numbers).map(|(s, number)| (s.m.id, Screen { key: key(&s.m.name), number, main: s.m.id == self.st.main })).collect();
+        let mut now: Vec<_> = self.screens.iter().zip(numbers).map(|(s, number)| (s.m.id, Screen { key: key(&s.m.name), number, main: s.m.id == self.st.main })).collect();
+        // From left to right, as they stand on the desk.
+        now.sort_by_key(|n| self.screens.iter().find(|s| s.m.id == n.0).map(|s| (s.m.x, s.m.y)));
         if now == self.st.displays {
             return false;
         }
@@ -2578,6 +2653,7 @@ impl App {
                 self.st.months = false;
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                self.later(Tick::Payments, 0);
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
@@ -2614,6 +2690,7 @@ impl App {
                     (Field::Hue, &c.hue.address),
                     (Field::Govee, &c.govee.addresses),
                     (Field::Discord, &c.discord.client_id),
+                    (Field::Payments, &c.feeds.payments),
                 ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
@@ -2799,6 +2876,92 @@ impl App {
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.dirty |= topic::NOTES;
         }
+    }
+    /// What is due has a sign on the bar until somebody clicks it or has paid. A message says it once, only while somebody is there to see it.
+    fn remind_payments(&mut self) {
+        use smooth_core::payments::{notice, Round};
+        if self.payments_trial {
+            return;
+        }
+        let today = self.st.today();
+        let minute = smooth_core::date::minutes(self.st.now);
+        let round = Round::at(minute);
+        let due = round.and_then(|r| notice(&self.st.payments, today, r, &self.payments_told.seen));
+        if due != self.st.payments_due {
+            self.st.payments_due = due;
+            self.dirty |= topic::PAYMENTS;
+        }
+        let (Some(round), Some(due)) = (round, &self.st.payments_due) else { return };
+        let urgent = due.urgent;
+        if self.game || util::idle_seconds() > 60 {
+            return;
+        }
+        if urgent && minute % 20 == 0 {
+            self.blink_payments();
+        }
+        if self.st.toast.is_some() {
+            return;
+        }
+        if let Some(n) = notice(&self.st.payments, today, round, &self.payments_told.said) {
+            self.payments_told.said = round.key(today);
+            let _ = store::save(&file("payments.json"), &self.payments_told);
+            self.say_payments(&n);
+        }
+    }
+    fn say_payments(&mut self, n: &smooth_core::payments::Notice) {
+        self.say(&n.title, &n.body);
+        if let Some(t) = &mut self.st.toast {
+            t.to = To::Payments;
+            t.until += Duration::from_secs(10);
+        }
+        if n.urgent {
+            self.blink_payments();
+        }
+    }
+    fn blink_payments(&mut self) {
+        if self.st.look.animations {
+            self.payments_blinks = 24;
+            self.later(Tick::Blink, 0);
+        }
+    }
+    pub fn put_off_payment(&mut self, name: String, day: Date, to: Option<Date>) {
+        let mut list = self.payments_told.later.clone();
+        list.retain(|l| l.name != name || l.day != day);
+        let said = to.map(|t| (format!("{name} ertelendi"), format!("{} günü yeniden hatırlatırım", smooth_core::i18n::long_date(t))));
+        list.extend(to.map(|to| smooth_core::payments::Later { name, day, to }));
+        self.payments_told.later = smooth_core::payments::put_off(&mut self.st.payments, &list);
+        let _ = store::save(&file("payments.json"), &self.payments_told);
+        self.dirty |= topic::AGENDA | topic::VIEW;
+        self.payments_trial = false;
+        self.remind_payments();
+        if let Some((title, body)) = said {
+            self.say(&title, &body);
+        }
+    }
+    /// The same as when something is due, with what is, or else with an example.
+    pub fn try_payments(&mut self) {
+        use smooth_core::payments::{notice, Notice, Round};
+        let today = self.st.today();
+        let n = notice(&self.st.payments, today, Round::FIRST, "").filter(|n| n.urgent).unwrap_or_else(|| Notice::example(today));
+        self.payments_trial = true;
+        self.st.payments_due = Some(n.clone());
+        self.say_payments(&n);
+        self.dirty |= topic::PAYMENTS;
+    }
+    /// The user has looked. Returns the day to show.
+    pub fn saw_payments(&mut self) -> Option<Date> {
+        let day = self.st.payments_due.take().map(|n| n.day);
+        (self.payments_blinks, self.st.payments_lit) = (0, false);
+        self.cancel(Tick::Blink);
+        // A trial changes nothing about the real ones.
+        if !std::mem::take(&mut self.payments_trial) {
+            if let Some(r) = smooth_core::payments::Round::at(smooth_core::date::minutes(self.st.now)) {
+                self.payments_told.seen = r.key(self.st.today());
+                let _ = store::save(&file("payments.json"), &self.payments_told);
+            }
+        }
+        self.dirty |= topic::PAYMENTS;
+        day
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
@@ -3197,6 +3360,11 @@ impl App {
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
+        }
+        if was.feeds.payments != now.feeds.payments {
+            self.st.payments.clear();
+            (self.st.payments_said, self.payments_seen) = ("", None);
+            self.later(Tick::Payments, 0);
         }
         if now.reads_notifications() != self.to.notes.is_some() {
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));

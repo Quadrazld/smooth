@@ -319,9 +319,45 @@ pub fn loudness(v: f32) -> u16 {
     }
 }
 
+/// A voice channel one can go to.
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Door {
+    id: String,
+    pub name: String,
+}
+impl Door {
+    /// That many can be chosen.
+    pub const MOST: usize = 8;
+    pub fn new(s: &str, name: &str) -> Option<Door> {
+        Some(Door { id: id(s)?.into(), name: clean(name) }).filter(|d| !d.name.is_empty())
+    }
+    /// The same channel, whatever it is called.
+    pub fn is(&self, d: &Door) -> bool {
+        self.id == d.id
+    }
+    /// What of a list from a file makes sense.
+    pub fn sound(all: &[Door]) -> Vec<Door> {
+        let mut v: Vec<Door> = vec![];
+        for d in all.iter().filter_map(|d| Door::new(&d.id, &d.name)) {
+            if v.len() < Door::MOST && !v.iter().any(|x| x.is(&d)) {
+                v.push(d);
+            }
+        }
+        v
+    }
+}
+impl std::fmt::Debug for Door {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Door")
+    }
+}
+
 /// The voice channel one is in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Room {
+    /// Itself.
+    pub door: Option<Door>,
     /// None for a call between friends.
     pub server: Option<String>,
     pub channel: String,
@@ -378,6 +414,8 @@ pub enum Switch {
     Ears,
     /// Out of the channel.
     Leave,
+    /// Into one, out of any other.
+    Join(Door),
     /// Somebody else, and only for us.
     Volume(Who, u16),
     Hush(Who, bool),
@@ -386,6 +424,12 @@ pub enum Switch {
 pub enum Heard {
     /// We may not switch anything.
     Refused,
+    /// It did not let us into a channel, or out of one.
+    NoEntry,
+    /// The voice channels of the server.
+    Doors(Vec<Door>),
+    /// Who is in those one can go to.
+    Inside(Vec<(Door, Vec<String>)>),
     Status(Status),
     Room(Option<Room>),
     /// Somebody came, or left.
@@ -565,6 +609,19 @@ impl Place {
         }
     }
 }
+/// The channels one can go to. While one is in none, Discord says when somebody comes to them or leaves. It does not say to which, so
+/// then all of them are looked at again. In a channel nobody listens to the others: their people could not be told from ours.
+#[derive(Default)]
+struct Watch {
+    doors: Vec<Door>,
+    on: bool,
+    inside: Vec<(Door, Vec<String>)>,
+    /// Questions without an answer yet, and whether something has happened since they were asked.
+    looks: Vec<(u32, Door)>,
+    again: bool,
+    /// Refused ones among these do no harm.
+    quiet: Vec<u32>,
+}
 pub struct Talk {
     client: String,
     goal: Goal,
@@ -573,6 +630,8 @@ pub struct Talk {
     me: Option<String>,
     place: Option<Place>,
     servers: HashMap<String, String>,
+    /// The server whose channels were asked for last.
+    doors_of: Option<String>,
     muted: bool,
     deaf: bool,
     told: Option<Room>,
@@ -582,6 +641,7 @@ pub struct Talk {
     /// The last two questions to hear of that. If they are refused, the rest works all the same.
     extra: [u32; 2],
     asked: Option<Asked>,
+    watch: Watch,
 }
 impl Talk {
     /// And the first thing to say.
@@ -594,6 +654,7 @@ impl Talk {
             me: None,
             place: None,
             servers: HashMap::new(),
+            doors_of: None,
             muted: false,
             deaf: false,
             told: None,
@@ -601,6 +662,7 @@ impl Talk {
             people: false,
             extra: [0; 2],
             asked: None,
+            watch: Watch::default(),
         };
         (t, frame(Op::Handshake, json!({"v": 1, "client_id": client}).to_string().as_bytes()))
     }
@@ -648,7 +710,16 @@ impl Talk {
         if cmd == "SET_USER_VOICE_SETTINGS" {
             return self.turned(nonce, (evt != "ERROR").then_some(data));
         }
+        if let Some(n) = nonce {
+            if let Some(i) = self.watch.looks.iter().position(|l| l.0 == n) {
+                let door = self.watch.looks.swap_remove(i).1;
+                return self.looked(door, (evt != "ERROR").then_some(data));
+            }
+        }
         if evt == "ERROR" {
+            if nonce.is_some_and(|n| self.watch.quiet.contains(&n)) {
+                return vec![];
+            }
             if nonce.is_some_and(|n: u32| self.extra.contains(&n)) {
                 return vec![];
             }
@@ -736,7 +807,8 @@ impl Talk {
                 _ => Talk::stop(Why::Ended),
             },
             (Stage::In, "SUBSCRIBE" | "GET_SELECTED_VOICE_CHANNEL") if code == 4006 => Talk::stop(Why::Scope),
-            (Stage::In, "SET_VOICE_SETTINGS" | "SELECT_VOICE_CHANNEL") => vec![Do::Tell(Heard::Refused)],
+            (Stage::In, "SET_VOICE_SETTINGS") => vec![Do::Tell(Heard::Refused)],
+            (Stage::In, "SELECT_VOICE_CHANNEL") => vec![Do::Tell(Heard::NoEntry)],
             // Without a name it is still a channel.
             (Stage::In, "GET_CHANNEL") => {
                 if let Some(p) = &mut self.place {
@@ -761,11 +833,19 @@ impl Talk {
                     all
                 }
                 // If one has come in the meantime, that was after this answer.
-                None => vec![],
+                None => self.watch_on(),
             },
             // The event says so as well, but which of the two comes first is not written anywhere.
             ("SELECT_VOICE_CHANNEL", _) if data.is_null() => self.leave(),
+            ("SELECT_VOICE_CHANNEL", _) => id_in(data, "id").map(|c| self.go(c, true)).unwrap_or_default(),
             ("GET_CHANNEL", _) => self.listed(data),
+            ("GET_CHANNELS", _) => {
+                /// The kind of channel that is for talking.
+                const VOICE: i64 = 2;
+                let all = data.get("channels").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+                let voice = all.iter().filter(|c| c.get("type").and_then(Value::as_i64) == Some(VOICE));
+                vec![Do::Tell(Heard::Doors(voice.filter_map(|c| Door::new(id_in(c, "id")?, text(c, "name")?)).take(LISTED * 2).collect()))]
+            }
             ("GET_GUILD", _) => {
                 if let (Some(id), Some(name)) = (id_in(data, "id"), text(data, "name")) {
                     if self.servers.len() >= SERVERS {
@@ -812,6 +892,9 @@ impl Talk {
             Switch::Mic if self.deaf => json!({"mute": false, "deaf": false}),
             Switch::Mic => json!({"mute": !self.muted}),
             Switch::Ears => json!({"deaf": !self.deaf}),
+            // The click is the user's word for leaving the other one, which Discord wants.
+            Switch::Join(d) if self.place.as_ref().is_none_or(|p| p.id != d.id) => return vec![self.cmd("SELECT_VOICE_CHANNEL", None, json!({"channel_id": d.id, "force": true}))],
+            Switch::Join(_) => return vec![],
             Switch::Leave if self.place.is_none() => return vec![],
             Switch::Leave => return vec![self.cmd("SELECT_VOICE_CHANNEL", None, json!({"channel_id": null}))],
             Switch::Volume(..) | Switch::Hush(..) => {
@@ -899,6 +982,79 @@ impl Talk {
         all.extend(self.tell());
         all
     }
+    /// Which channels one can go to.
+    pub fn watch(&mut self, doors: Vec<Door>) -> Vec<Do> {
+        if self.watch.doors == doors {
+            return vec![];
+        }
+        let was = self.watch.on;
+        let mut all = self.watch_off();
+        self.watch.doors = doors;
+        if was || self.stage == Stage::In && self.place.is_none() {
+            all.extend(self.watch_on());
+        }
+        all
+    }
+    fn watch_on(&mut self) -> Vec<Do> {
+        if self.watch.on || self.place.is_some() || self.watch.doors.is_empty() {
+            return vec![];
+        }
+        self.watch.on = true;
+        let mut all = self.watching(true);
+        all.extend(self.look());
+        all
+    }
+    fn watch_off(&mut self) -> Vec<Do> {
+        if !std::mem::take(&mut self.watch.on) {
+            return vec![];
+        }
+        self.watch.again = false;
+        self.watching(false)
+    }
+    fn watching(&mut self, on: bool) -> Vec<Do> {
+        self.watch.quiet.clear();
+        let ids: Vec<String> = self.watch.doors.iter().map(|d| d.id.clone()).collect();
+        let mut all = vec![];
+        for id in ids {
+            for e in [VOICE[0], VOICE[2]] {
+                all.push(self.cmd(if on { "SUBSCRIBE" } else { "UNSUBSCRIBE" }, Some(e), json!({"channel_id": id})));
+                self.watch.quiet.push(self.nonce);
+            }
+        }
+        all
+    }
+    /// Asks who is there, once more when all have answered if it was asked already.
+    fn look(&mut self) -> Vec<Do> {
+        if !self.watch.looks.is_empty() {
+            self.watch.again = true;
+            return vec![];
+        }
+        self.watch.again = false;
+        let doors = self.watch.doors.clone();
+        let ask = |d: Door| {
+            let say = self.cmd("GET_CHANNEL", None, json!({"channel_id": d.id}));
+            self.watch.looks.push((self.nonce, d));
+            say
+        };
+        doors.into_iter().map(ask).collect()
+    }
+    fn looked(&mut self, door: Door, data: Option<&Value>) -> Vec<Do> {
+        let states = data.and_then(|d| d.get("voice_states")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let names: Vec<String> = states.iter().filter_map(|s| person(s).map(|p| p.1)).take(PEOPLE).collect();
+        let mut inside: Vec<_> = self.watch.inside.iter().filter(|(d, _)| !d.is(&door) && self.watch.doors.iter().any(|x| x.is(d))).cloned().collect();
+        if !names.is_empty() && self.watch.doors.iter().any(|d| d.is(&door)) {
+            inside.push((door, names));
+        }
+        let mut all = vec![];
+        if inside.len() != self.watch.inside.len() || inside.iter().any(|x| !self.watch.inside.contains(x)) {
+            self.watch.inside.clone_from(&inside);
+            all.push(Do::Tell(Heard::Inside(inside)));
+        }
+        if self.watch.looks.is_empty() && self.watch.again && self.watch.on {
+            all.extend(self.look());
+        }
+        all
+    }
     fn go(&mut self, channel: &str, fresh: bool) -> Vec<Do> {
         if self.place.as_ref().is_some_and(|p| p.id == channel) {
             return vec![];
@@ -906,6 +1062,7 @@ impl Talk {
         self.asked = None;
         // The old one stays on show until the new one is known.
         let mut all = self.place.take().map(|p| self.follow(false, &p.id)).unwrap_or_default();
+        all.extend(self.watch_off());
         self.place = Some(Place { id: channel.into(), fresh, ..Default::default() });
         // First listen, then look, so that nobody is missed in between.
         all.extend(self.follow(true, channel));
@@ -917,6 +1074,7 @@ impl Talk {
         let Some(p) = self.place.take() else { return vec![] };
         let mut all = self.follow(false, &p.id);
         all.extend(self.tell());
+        all.extend(self.watch_on());
         all
     }
     /// Who and what is in the channel.
@@ -941,13 +1099,21 @@ impl Talk {
             all.push(Do::Tell(Heard::Moved { name: String::new(), came: true, own: true }));
         }
         let ask = p.server.clone().filter(|s| !self.servers.contains_key(s));
+        let doors = p.server.clone().filter(|s| self.doors_of.as_ref() != Some(s));
         all.extend(ask.map(|s| self.cmd("GET_GUILD", None, json!({"guild_id": s}))));
+        if let Some(s) = doors {
+            all.push(self.cmd("GET_CHANNELS", None, json!({"guild_id": s})));
+            self.doors_of = Some(s);
+        }
         all.extend(self.tell());
         all
     }
     fn moved(&mut self, evt: &str, data: &Value) -> Vec<Do> {
         let Some((id, name)) = person(data) else { return vec![] };
         let own = Some(id) == self.me.as_deref();
+        if self.place.is_none() && self.watch.on {
+            return self.look();
+        }
         let Some(p) = &mut self.place else { return vec![] };
         if own {
             p.silenced = evt != VOICE[2] && silenced(data);
@@ -1003,6 +1169,7 @@ impl Talk {
         };
         let faces = |p: &Place| if self.people { p.seats.iter().filter_map(|s| face(p, s)).collect() } else { vec![] };
         let room = self.place.as_ref().filter(|p| p.people.is_some()).map(|p| Room {
+            door: Door::new(&p.id, &p.name),
             server: p.server.as_ref().and_then(|s| self.servers.get(s)).cloned(),
             channel: if !p.name.is_empty() {
                 p.name.clone()
@@ -1347,12 +1514,13 @@ mod tests {
             [
                 r#"Moved { name: "", came: true, own: true }"#,
                 &format!("GET_GUILD - {SERVER}"),
-                r#"Room(Some(Room { server: None, channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#
+                &format!("GET_CHANNELS - {SERVER}"),
+                r#"Room(Some(Room { door: Some(Door), server: None, channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#
             ]
         );
         assert_eq!(
             answer(&mut t, "GET_GUILD", json!({"id": SERVER, "name": "Sunucu"})),
-            [r#"Room(Some(Room { server: Some("Sunucu"), channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#]
+            [r#"Room(Some(Room { door: Some(Door), server: Some("Sunucu"), channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#]
         );
         assert_eq!(event(&mut t, "VOICE_STATE_CREATE", who(1, "Ali")), [""; 0]);
         assert_eq!(event(&mut t, "VOICE_CHANNEL_SELECT", json!({"channel_id": ROOM})), [""; 0], "the same again");
@@ -1374,7 +1542,10 @@ mod tests {
         assert_eq!((all[0].as_str(), all[6].as_str(), all.len()), (&*format!("UNSUBSCRIBE VOICE_STATE_CREATE {ROOM}"), &*format!("GET_CHANNEL - {other}"), 7));
         assert_eq!(answer(&mut t, "GET_CHANNEL", channel(vec![])), [""; 0]);
         let all = answer(&mut t, "GET_CHANNEL", json!({"id": other, "guild_id": SERVER, "name": "Oyun"}));
-        assert_eq!(all[1], r#"Room(Some(Room { server: Some("Sunucu"), channel: "Oyun", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#);
+        assert_eq!(
+            all[1],
+            r#"Room(Some(Room { door: Some(Door), server: Some("Sunucu"), channel: "Oyun", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#
+        );
     }
     #[test]
     fn people_come_change_and_go() {
@@ -1443,13 +1614,63 @@ mod tests {
         assert_eq!(faces(&t), "0");
     }
     #[test]
+    fn sees_who_is_in_a_channel_from_outside() {
+        let mut t = talking();
+        let (a, b) = (Door::new("199737254929760258", "A").unwrap(), Door::new("199737254929760259", "B").unwrap());
+        assert!(t.watch(vec![a.clone(), b.clone()]).is_empty(), "not while in another one");
+        let said = |all: &[Do]| -> Vec<(String, String)> {
+            let one = |d: &Do| if let Do::Say(b) = d { serde_json::from_slice::<Value>(&b[8..]).ok() } else { None };
+            all.iter().filter_map(one).map(|v| (v["cmd"].as_str().unwrap().into(), v["nonce"].as_str().unwrap().into())).collect()
+        };
+        let asked = |all: &[Do]| said(all).into_iter().filter(|s| s.0 == "GET_CHANNEL").map(|s| s.1).collect::<Vec<_>>();
+        let hear = |t: &mut Talk, nonce: &str, evt: &str, names: &[&str]| {
+            let all: Vec<Value> = names.iter().enumerate().map(|(i, n)| who(i as u64 + 1, n)).collect();
+            t.message(&json!({"cmd": "GET_CHANNEL", "evt": evt, "nonce": nonce, "data": {"voice_states": all, "code": 4006}}), 0)
+        };
+        let inside = |all: &[Do]| all.iter().find_map(|d| if let Do::Tell(Heard::Inside(v)) = d { Some(v.clone()) } else { None });
+        let out = t.leave();
+        assert_eq!(said(&out).iter().filter(|s| s.0 == "SUBSCRIBE").count(), 4);
+        let q = asked(&out);
+        assert_eq!(q.len(), 2);
+        assert_eq!(inside(&hear(&mut t, &q[0], "", &["Ali", "Veli"])), Some(vec![(a.clone(), vec!["Ali".into(), "Veli".into()])]));
+        // Something happens while the other answer is on its way: then once more, and only once.
+        assert!(t.moved("VOICE_STATE_CREATE", &who(3, "Can")).is_empty() && t.moved("VOICE_STATE_DELETE", &who(3, "Can")).is_empty());
+        let q = asked(&hear(&mut t, &q[1], "ERROR", &[]));
+        assert_eq!(q.len(), 2);
+        assert!(hear(&mut t, &q[0], "", &["Ali", "Veli"]).is_empty(), "nothing new");
+        assert_eq!(inside(&hear(&mut t, &q[1], "", &["Can"])).unwrap().len(), 2);
+        let q = asked(&t.moved("VOICE_STATE_DELETE", &who(3, "Can")));
+        assert_eq!(inside(&hear(&mut t, &q[0], "", &[])), Some(vec![(b, vec!["Can".into()])]));
+        // In a channel it does not listen to them any more, and an answer that is late asks nothing.
+        assert_eq!(said(&t.go("199737254929760258", true)).iter().filter(|s| s.0 == "UNSUBSCRIBE").count(), 4);
+        assert!(asked(&hear(&mut t, &q[1], "", &[])).is_empty());
+    }
+    #[test]
+    fn goes_where_it_is_told_to() {
+        let mut t = talking();
+        let all = json!({"channels": [{"id": "199737254929760258", "name": "Şömine", "type": 2}, {"id": "199737254929760259", "name": "yazı", "type": 0}, {"id": "x", "name": "a", "type": 2}, {"id": "199737254929760260", "type": 2}]});
+        let doors = t.news("GET_CHANNELS", "", &all).into_iter().find_map(|d| if let Do::Tell(Heard::Doors(v)) = d { Some(v) } else { None }).unwrap();
+        let there = Door::new("199737254929760258", "Şömine").unwrap();
+        assert_eq!(doors, std::slice::from_ref(&there));
+        let Some(Do::Say(b)) = t.switch(Switch::Join(there.clone())).pop() else { panic!() };
+        let v: Value = serde_json::from_slice(&b[8..]).unwrap();
+        assert_eq!((&v["cmd"], &v["args"]), (&json!("SELECT_VOICE_CHANNEL"), &json!({"channel_id": "199737254929760258", "force": true})));
+        // Whether the answer comes first or the event, we are there once.
+        assert!(!t.news("SELECT_VOICE_CHANNEL", "", &json!({"id": "199737254929760258"})).is_empty());
+        assert!(event(&mut t, "VOICE_CHANNEL_SELECT", json!({"channel_id": "199737254929760258"})).is_empty());
+        assert!(t.switch(Switch::Join(there.clone())).is_empty(), "there already");
+        assert_eq!(format!("{there:?}"), "Door");
+        let bad = Door { id: "12".into(), name: "a".into() };
+        assert_eq!(Door::sound(&[bad, there.clone(), there.clone()]), [there]);
+    }
+    #[test]
     fn leaves_when_told_to() {
         let mut t = talking();
         let Some(Do::Say(b)) = t.switch(Switch::Leave).pop() else { panic!() };
         let v: Value = serde_json::from_slice(&b[8..]).unwrap();
         assert_eq!((&v["cmd"], &v["args"]), (&json!("SELECT_VOICE_CHANNEL"), &json!({"channel_id": null})));
         assert!(t.place.is_some(), "not before Discord says so");
-        assert_eq!(error(&mut t, "SELECT_VOICE_CHANNEL", 5000), ["Refused"]);
+        assert_eq!(error(&mut t, "SELECT_VOICE_CHANNEL", 5000), ["NoEntry"]);
         assert!(t.place.is_some());
         assert_eq!(answer(&mut t, "SELECT_VOICE_CHANNEL", Value::Null).last().unwrap(), "Room(None)");
         assert!(event(&mut t, "VOICE_CHANNEL_SELECT", json!({"channel_id": null})).is_empty(), "once is enough");

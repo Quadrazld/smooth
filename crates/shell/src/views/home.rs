@@ -627,6 +627,13 @@ fn agenda(ui: &mut Ui, mut a: Rect) {
     for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
+        if let Some(p) = st.payments.iter().find(|p| own.is_none() && !p.paid && p.name == *title && p.is_on(st.day)) {
+            let menu = Act::Open(What::Menu(Menu::Payment(p.name.clone(), p.day)));
+            let s = ui.spot(r, title, 11.0, menu.clone());
+            s.alt = menu;
+            s.detail.clone_from(place);
+            s.tip = Some("Ertelemek için tıkla".into());
+        }
         let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
         let past = if all_day { st.day < today } else { *end.max(start) < st.now };
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });

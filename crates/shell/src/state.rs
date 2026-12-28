@@ -75,6 +75,10 @@ pub enum Menu {
     Battery,
     /// Of the island of prices.
     Rates,
+    /// All that is due.
+    Payments,
+    /// One of them, by its name and its day in the table.
+    Payment(String, Date),
     /// Of the island of the voice channel.
     Voice,
     /// Somebody in the voice channel.
@@ -133,6 +137,8 @@ pub enum Field {
     Govee,
     /// The number of the application at Discord.
     Discord,
+    /// The file with what has to be paid.
+    Payments,
     /// A file or address with limits.
     Limits,
     Name,
@@ -242,6 +248,11 @@ pub enum Act {
     NotesClear,
     CopyCode,
     Day(Date),
+    /// Show what is due; that was enough then.
+    PaymentsSeen,
+    PaymentsTry,
+    /// What the table calls it, its day there, and when it will be paid instead.
+    PaymentLater(String, Date, Option<Date>),
     Month,
     Months,
     /// All of the month that day is in.
@@ -365,6 +376,10 @@ pub struct Voice {
     /// Said once, for the settings.
     pub said: &'static str,
     pub room: Option<smooth_core::discord::Room>,
+    /// The channels for talking of the server one was in last.
+    pub doors: Vec<smooth_core::discord::Door>,
+    /// Who is in those one can go to, where there is anybody.
+    pub inside: Vec<(smooth_core::discord::Door, Vec<String>)>,
     pub notes: smooth_core::discord::Notes,
 }
 
@@ -427,6 +442,8 @@ pub enum To {
     Sender,
     /// Our own panel.
     Home,
+    /// There as well, at the day of the first one.
+    Payments,
     /// A thread of T3 Code.
     Thread(String),
     Update,
@@ -497,7 +514,14 @@ pub enum Pill {
 pub struct State {
     pub cfg: Config,
     /// The screens with a bar, with what the system calls them. The main one is `main`.
+    /// From left to right.
     pub displays: Vec<(isize, Screen)>,
+    /// From the table of the user, and what is wrong with that.
+    pub payments: Vec<smooth_core::payments::Payment>,
+    pub payments_said: &'static str,
+    /// What is due and was not looked at yet, and whether its sign is lit just now.
+    pub payments_due: Option<smooth_core::payments::Notice>,
+    pub payments_lit: bool,
     /// The number of the one the settings are about, and of none if it has not been chosen.
     pub screen_tab: u32,
     /// How far the settings were dragged from the middle, until the program ends.
@@ -663,6 +687,10 @@ impl State {
             volume_until: None,
             volume_of: None,
             displays: vec![],
+            payments: vec![],
+            payments_said: "",
+            payments_due: None,
+            payments_lit: false,
             screen_tab: 0,
             sheet_by: (0.0, 0.0),
             lamps: Lamps::default(),
@@ -860,6 +888,8 @@ impl State {
             .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
             .collect();
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
+        let today = self.today();
+        v.extend(self.payments.iter().filter(|p| p.is_on(day)).map(|p| (a, b, p.name.clone(), p.said(day, today), None)));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }

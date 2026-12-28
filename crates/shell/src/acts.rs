@@ -274,6 +274,17 @@ impl App {
                 }
             }
 
+            Act::PaymentsTry => self.try_payments(),
+            Act::PaymentLater(name, day, to) => self.put_off_payment(name, day, to),
+            Act::PaymentsSeen => {
+                let day = self.saw_payments();
+                self.dismiss(0);
+                self.open(What::Home, Some(at.monitor), None);
+                if let Some(d) = day {
+                    self.st.day = d;
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Act::Day(d) => {
                 self.st.day = d;
                 self.dirty |= topic::VIEW;
@@ -727,7 +738,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::Hue | Field::Govee | Field::Discord => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Hue | Field::Govee | Field::Discord | Field::Payments => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -749,6 +760,13 @@ impl App {
                 if !self.st.lamps.govee_odd && self.st.cfg.govee.addresses != t {
                     // Whoever types where they are wants them.
                     self.set(|c| (c.govee.on, c.govee.addresses) = (c.govee.on || !t.is_empty(), t));
+                }
+            }
+            Field::Payments => {
+                // Explorer puts them around what it copies.
+                let t = t.trim_matches('"').to_string();
+                if self.st.cfg.feeds.payments != t {
+                    self.set(|c| c.feeds.payments = t);
                 }
             }
             Field::Discord => {

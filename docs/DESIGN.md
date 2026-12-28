@@ -375,12 +375,25 @@ lamp (`hue::spread`), as not every bridge takes a colour for a room; Govee gets 
 
 ## The voice channel
 
+Payments come from a table of Excel the user keeps (`core/payments.rs`), whose path is in the settings; without one nothing is read. Its first page needs the columns
+Ödeme, Tarih and Durum. It is only read, never written, and nothing of it leaves the computer. The time of the file is looked at every five minutes and when the home panel
+opens; what is paid is what Excel says. What is late, due today or tomorrow is said from nine in the morning, and
+what is late or due today again at noon, three, six and nine in the evening, only while
+somebody is at the computer and no game runs. As a message is soon gone, there is a sign next to the clock until it is clicked or all is paid; if something is late or due today it blinks for twelve seconds when
+it comes and every twenty minutes, by a timer that is off otherwise, and never makes a sound. The settings can show it at once.
+A payment can be put off to a day of the next two weeks, by a right click on the sign or a click on it in the calendar (`Later`). Until that day nothing
+is said of it. Only Smooth knows of it; the table stays as it is, and once it says that it is paid, the new day is forgotten.
+
 The Discord island shows the server, the channel and the microphone while one is in a voice channel, and for a moment who came. Outside of one it has no width and is not there, like the tray without icons.
 All of it comes from Discord's own local RPC (`core/discord.rs` decides what is said, `platform/discord.rs` carries it), through the pipe `discord-ipc-0` to `-9`. No other way is used. The only things ever changed there are our own microphone and sound, by the two buttons on the island, and how loud we hear somebody, by the menu of their name.
 The percentage is that of Discord's own slider, which is not the number RPC has; the curve between the two was measured, as Discord does not give it.
 What is set from here is heard at once and Discord tells it when asked, but its own slider was seen to stay where it was. What is set there comes here.
 That menu can also silence them, for us alone. The slider asks for one change at a time and then only for the last that was wanted. RPC has nothing to silence, move or remove somebody for all: that takes a bot on the server.
 A right click elsewhere on the island has the way out of the channel, for oneself. The island goes when Discord says that we have left, not before.
+Up to eight channels can be chosen in the settings to go to with a click (`Door`). Outside of any channel the island shows them, as long as there is a line to Discord;
+inside of one they are in the menu. Which there are is asked with `GET_CHANNELS` once for each server one is in, so somebody has to have been in a channel of it.
+While one is in none, their number of people is shown (`Watch`). Discord says when somebody comes to one of them or leaves, but not to which, so then all are asked
+for once more, and nothing is asked in between. The click says `force`, which Discord wants when one is in another channel already.
 Those without a place on the island are in the list behind its number.
 They show what Discord answers, not what was clicked. Discord ties such a change to the program that made it: other programs cannot change voice settings meanwhile, and when Smooth goes, they fall back to what they were before.
 
@@ -488,6 +501,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 
 | | |
 |---|---|
+| `payments.json` | which reminder of payments was said last, which was looked at, and what was put off |
 | `config.toml` | settings; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `discord.bin` | what lets Smooth in at Discord, encrypted; of no use on another computer |

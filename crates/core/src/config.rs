@@ -521,6 +521,8 @@ pub struct Games {
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
+    /// A table of Excel with what has to be paid. See `payments`.
+    pub payments: String,
     pub clipboard: bool,
 }
 
@@ -537,10 +539,12 @@ pub struct DiscordCfg {
     pub seconds: u64,
     /// Who is there, and who speaks.
     pub people: bool,
+    /// Those one can go to with a click.
+    pub rooms: Vec<crate::discord::Door>,
 }
 impl Default for DiscordCfg {
     fn default() -> Self {
-        DiscordCfg { client_id: String::new(), joins: true, leaves: false, own: false, seconds: 4, people: true }
+        DiscordCfg { client_id: String::new(), joins: true, leaves: false, own: false, seconds: 4, people: true, rooms: vec![] }
     }
 }
 
@@ -709,7 +713,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], payments: String::new(), clipboard: true }
     }
 }
 
@@ -808,6 +812,7 @@ impl Config {
         self.discord.seconds = self.discord.seconds.clamp(2, 30);
         // Whatever else was put here, such as the secret next to it on Discord's page, is not kept.
         self.discord.client_id = crate::discord::id(&self.discord.client_id).unwrap_or("").to_owned();
+        self.discord.rooms = crate::discord::Door::sound(&self.discord.rooms);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -1097,13 +1102,16 @@ mod tests {
         let c = Config::default();
         assert!(
             !c.bar.shows(&[MAIN, SIDE], Island::Discord)
-                && c.discord == DiscordCfg { joins: true, seconds: 4, ..DiscordCfg { client_id: "".into(), joins: false, leaves: false, own: false, seconds: 0, people: true } }
+                && c.discord == DiscordCfg { joins: true, seconds: 4, ..DiscordCfg { client_id: "".into(), joins: false, leaves: false, own: false, seconds: 0, people: true, rooms: vec![] } }
         );
         let c = Config::parse("[bar]\norder = [\"discord\", \"pill\"]\n[discord]\nclient_id = \" 192741864418312192 \"\nseconds = 900\nleaves = true");
         assert!(c.bar.shows(&[MAIN, SIDE], Island::Discord) && c.discord.leaves);
         assert_eq!((c.discord.client_id.as_str(), c.discord.seconds), ("192741864418312192", 30));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         // The secret, pasted into the wrong field.
+        let c = Config::parse("[[discord.rooms]]\nid = \"199737254929760258\"\nname = \"Şömine\"\n[[discord.rooms]]\nid = \"../x\"\nname = \"a\"");
+        assert_eq!(c.discord.rooms.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Şömine"]);
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()).discord, c.discord);
         assert_eq!(Config::parse("[discord]\nclient_id = \"nTfK3sPzQ8wVb1Xy7uLm2RcA9eHd5GjO\"").discord.client_id, "");
     }
     #[test]

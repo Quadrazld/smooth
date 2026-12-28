@@ -49,6 +49,7 @@ pub mod topic {
     pub const LYRICS: u32 = 1 << 26;
     pub const LAMPS: u32 = 1 << 27;
     pub const VOICE: u32 = 1 << 28;
+    pub const PAYMENTS: u32 = 1 << 29;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -83,7 +84,7 @@ pub fn topics(w: &What) -> u32 {
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Clock) => CLOCK,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Status) => PAYMENTS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop | I::Lights) => 0,
         What::Widget(I::Lights) => LAMPS | VIEW,

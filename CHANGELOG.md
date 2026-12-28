@@ -3,6 +3,24 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.2.0
+
+### Yeni
+
+- Discord'da odaya katılma düğmeleri: seçtiğin en çok 8 oda, hiçbir odada değilken adada durur, tıklayınca girersin. İçeride kaç kişi olduğu yazar, üstüne gelince isimleri görünür. Bir odadayken adaya sağ tıklayınca öbürüne geçilir. Odalar Ayarlar > Hava durumu, hesaplar > Discord'da seçilir.
+- Ödeme hatırlatıcısı: Ödeme, Tarih ve Durum sütunları olan bir Excel tablosunu okur. Ödemeler takvimde görünür, bir gün önce ve ödeme günü hatırlatılır, ödenmeyen bir ödeme başka güne ertelenebilir. Tablo yalnızca okunur ve bilgisayardan çıkmaz. Yolu Ayarlar > Hava durumu, hesaplar > Ödemeler'e yazılmadıkça kapalıdır.
+
+### Farklı
+
+- Discord adası müzik adasıyla aynı boyda.
+- Ayarlarda ekranlar masadaki gibi soldan sağa sıralanır.
+- Sisli havanın simgesi beyaz bir kare yerine altında sis olan bir bulut.
+
+### Bilinen
+
+- Odadaki kişi sayısı yalnızca sen hiçbir odada değilken görünür.
+- Ödeme işareti "Saat ve durum" adasındadır; o ada kapalıysa yalnızca bildirim gelir.
+
 ## 1.1.0
 
 ### Yeni
