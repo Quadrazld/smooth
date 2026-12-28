@@ -600,9 +600,26 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Battery => return batteries(f, st),
         Island::Discord => return voice(f, st),
-        Island::Lights => return f.add(H, |ui, r| ui.p.icon(g::LAMP, r, 18.0, c.text)),
+        Island::Lights => {
+            let level = st.lamps.dial.filter(|d| d.moved).and_then(|d| d.percent());
+            return f.add(H, |ui, r| {
+                let Some(level) = level else { return ui.p.icon(g::LAMP, r, 18.0, c.text) };
+                // It fills up like a glass.
+                let high = r.h * level as f32 / 100.0;
+                ui.p.clip(rect(r.x, r.bottom() - high, r.w, high));
+                ui.p.circle(r.cx(), r.cy(), r.h / 2.0, c.accent.alpha(0.85));
+                ui.p.unclip();
+                ui.p.icon(g::LAMP, rect(r.x, r.y + 5.0, r.w, 14.0), 12.0, c.text);
+                ui.center(&level.to_string(), rect(r.x, r.y + 18.0, r.w, 16.0), 13.0, 700, c.text);
+            });
+        }
         Island::Diary => return f.add(H, |ui, r| ui.p.icon(g::ADD, r, 17.0, c.text)),
-        Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::ShowDesktop => {
+            return f.add(H, |ui, r| match st.sky {
+                Some(s) => heaven(ui, r, &s),
+                None => ui.p.icon(g::SCREEN, r, 18.0, c.text),
+            })
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -1268,6 +1285,39 @@ pub fn code(ui: &mut Ui) {
     let b = a.cut_bottom(38.0);
     let (gl, l) = if k.copied { (g::CHECK, tr("Copied")) } else { (g::COPY, tr("Copy")) };
     ui.button(b, Some(gl), l, if k.copied { Kind::Normal } else { Kind::Primary }, Act::CopyCode);
+}
+
+/// The moon comes up from below and the sun leaves above, as they are pulled, and the other way round.
+fn heaven(ui: &mut Ui, r: Rect, s: &smooth_core::night::Sky) {
+    let up = s.up;
+    let air = smooth_core::color::rgb(0x4f9be8).mix(smooth_core::color::rgb(0x1a1f4b), up);
+    ui.p.circle(r.cx(), r.cy(), r.h / 2.0, air);
+    // They get smaller towards the edge, so that nothing sticks out of the button.
+    let fits = |y: f32, big: f32| ((r.h / 2.0 - 1.0 - (y - r.cy()).abs()) / big).clamp(0.0, 1.0);
+    for (x, y, big) in [(-11.0, -6.0, 1.1), (14.0, -6.0, 0.9), (13.0, 3.0, 1.0), (-7.0, -13.0, 0.8)] {
+        ui.p.circle(r.cx() + x, r.cy() + y, big, Color::WHITE.alpha(0.85 * up * up));
+    }
+    let sun = r.cy() - up * r.h;
+    let k = fits(sun, 11.4);
+    if k > 0.0 {
+        let col = smooth_core::color::rgb(0xffd65c);
+        ui.p.circle(r.cx(), sun, 6.0 * k, col);
+        for i in 0..8 {
+            let a = i as f32 * std::f32::consts::FRAC_PI_4;
+            ui.p.circle(r.cx() + 10.0 * k * a.cos(), sun + 10.0 * k * a.sin(), 1.4 * k, col);
+        }
+    }
+    // Once it is up there is room for when it ends.
+    let until = s.until.filter(|_| up == 1.0).map(|m| ui.st.clock(m));
+    let moon = r.cy() + (1.0 - up) * r.h - if until.is_some() { 6.0 } else { 0.0 };
+    let k = fits(moon, 8.0);
+    if k > 0.0 {
+        ui.p.circle(r.cx(), moon, 8.0 * k, smooth_core::color::rgb(0xf6ecc4));
+        ui.p.circle(r.cx() + 4.0 * k, moon - 2.5 * k, 6.8 * k, air);
+    }
+    if let Some(t) = until {
+        ui.center(&t, rect(r.x, r.y + 22.0, r.w, 13.0), 10.5, 700, Color::WHITE);
+    }
 }
 
 #[cfg(test)]

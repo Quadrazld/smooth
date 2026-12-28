@@ -609,6 +609,8 @@ pub struct GoveeCfg {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LightsCfg {
+    /// The card whose lights the button on the bar turns; empty for all of them.
+    pub dial: String,
     pub cards: Vec<Card>,
 }
 /// A room, a zone or a light of Govee; `hue::ALL` is the card for all of them.
@@ -630,6 +632,13 @@ impl LightsCfg {
             } else if self.cards.len() < Self::MOST {
                 self.cards.push(Card { id: id.into(), name: name.into(), hidden: false });
             }
+        }
+    }
+    pub fn dialled(&self) -> &str {
+        if self.dial.is_empty() {
+            crate::hue::ALL
+        } else {
+            &self.dial
         }
     }
     pub fn first(&mut self, id: &str) {
@@ -1245,6 +1254,7 @@ mod tests {
     #[test]
     fn rooms_are_learned_and_can_go_first_or_away() {
         let mut l = LightsCfg::default();
+        assert_eq!(l.dialled(), crate::hue::ALL);
         l.learn([("all", "Tüm"), ("a", "Salon"), ("b", "Oda")].into_iter());
         l.first("b");
         l.first("yok");

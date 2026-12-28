@@ -382,6 +382,10 @@ impl App {
                 self.st.lamps.open = if self.st.lamps.open.as_ref() == Some(&id) { None } else { Some(id) };
                 self.dirty |= topic::LAMPS;
             }
+            Act::LightDial(id) => {
+                self.set(|c| c.lights.dial = id);
+                self.dirty |= topic::LAMPS;
+            }
             Act::LightTints(t) => {
                 let k = &mut self.st.lamps;
                 k.tints = if k.tints.as_ref() == Some(&t) { None } else { Some(t) };

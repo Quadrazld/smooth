@@ -41,6 +41,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
+    /// The button of the lights goes back to what it was.
+    Dial,
+    /// So does the one that shows the desktop.
+    Sky,
     /// The table of payments may have changed.
     Payments,
     /// The sign of the payments catches the eye.
@@ -581,7 +585,7 @@ impl App {
     }
     /// The bridge is asked only while the panel of the lights is open.
     fn follow_hue(&mut self) {
-        let open = self.visible && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights));
+        let open = self.visible && (self.st.lamps.dial.is_some() || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights)));
         if !open {
             self.st.lamps.tints = None;
             // What was asked for last is still sent.
@@ -607,7 +611,7 @@ impl App {
     }
     /// The same for the lights of Govee, which are looked for each time.
     fn follow_govee(&mut self) {
-        let open = self.visible && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights));
+        let open = self.visible && (self.st.lamps.dial.is_some() || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights)));
         if !open || !self.st.cfg.govee.on {
             if self.govee.take().is_some() {
                 (self.st.lamps.govee, self.st.lamps.govee_taken, self.st.lamps.govee_stopped) = (None, false, false);
@@ -626,8 +630,12 @@ impl App {
                 if self.st.lamps.govee.as_ref() == Some(&new) {
                     return;
                 }
+                let more = self.st.lamps.govee.as_ref().map_or(0, |h| h.groups.len()) < new.groups.len();
                 self.st.lamps.govee = Some(new);
                 self.learn_lights();
+                if more {
+                    self.dial_heard();
+                }
             }
             os::govee::Heard::Taken => self.st.lamps.govee_taken = true,
             os::govee::Heard::Stopped => self.st.lamps.govee_stopped = true,
@@ -662,8 +670,12 @@ impl App {
             Heard::Home(mut new) => {
                 self.keep_turned(self.st.lamps.home.clone(), &mut new);
                 if self.st.lamps.home.as_ref() != Some(&new) || self.st.lamps.trouble.is_some() {
-                    (self.st.lamps.home, self.st.lamps.trouble) = (Some(new), None);
+                    self.st.lamps.trouble = None;
+                    let more = self.st.lamps.home.replace(new).is_none();
                     self.learn_lights();
+                    if more {
+                        self.dial_heard();
+                    }
                     self.dirty |= topic::LAMPS;
                 }
             }
@@ -674,6 +686,33 @@ impl App {
                 self.st.lamps.trouble = Some(t);
                 self.dirty |= topic::LAMPS;
             }
+        }
+    }
+    /// More lights have answered while their button is pulled: those follow as well, if they are among the chosen.
+    fn dial_heard(&mut self) {
+        let Some(mut d) = self.st.lamps.dial else { return };
+        let id = self.st.cfg.lights.dialled();
+        let one = || self.st.lamps.groups().next().filter(|_| id == smooth_core::hue::ALL).map(|g| (g.on, g.level));
+        let Some((on, level)) = self.st.lamps.state(&smooth_core::hue::Target::Group(id.into())).or_else(one) else { return };
+        d.learn(on, level);
+        self.st.lamps.dial = Some(d);
+        self.dial_says();
+    }
+    pub fn dial_says(&mut self) {
+        let t = smooth_core::hue::Target::Group(self.st.cfg.lights.dialled().into());
+        let on = self.st.lamps.state(&t).is_some_and(|s| s.0);
+        if let Some(c) = self.st.lamps.dial.and_then(|d| d.says(on)) {
+            self.light(t, c);
+        }
+        self.dirty |= topic::LAMPS;
+    }
+    /// The button of the lights is pressed. They are asked at once, as they have to say how bright they are before it can be turned.
+    pub fn dial_starts(&mut self) {
+        if self.st.lamps.paired || self.st.cfg.govee.on {
+            self.cancel(Tick::Dial);
+            self.st.lamps.dial = Some(Default::default());
+            self.dial_heard();
+            self.dirty |= topic::LAMPS;
         }
     }
     /// Change a light or a group; it shows at once.
@@ -1479,6 +1518,14 @@ impl App {
                     crate::update::look(&self.link);
                     self.after(Tick::Update, LOOK);
                 }
+            }
+            Tick::Sky => {
+                self.st.sky = None;
+                self.dirty |= topic::LAMPS;
+            }
+            Tick::Dial => {
+                self.st.lamps.dial = None;
+                self.dirty |= topic::LAMPS;
             }
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),

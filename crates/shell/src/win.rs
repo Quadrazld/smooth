@@ -127,10 +127,18 @@ pub enum Pointer {
     Hand,
     /// Over an edge that can be dragged up and down.
     UpDown,
+    /// Not to be seen while something is turned with it.
+    Gone,
 }
 pub fn pointer(p: Pointer) {
     if POINTER.replace(p) != p {
         show_pointer();
+    }
+}
+/// Put the pointer there, so that it never gets to the edge of the screen.
+pub fn put_pointer(x: i32, y: i32) {
+    unsafe {
+        let _ = SetCursorPos(x, y);
     }
 }
 fn show_pointer() {
@@ -139,6 +147,10 @@ fn show_pointer() {
         Pointer::Text => IDC_IBEAM,
         Pointer::Hand => IDC_HAND,
         Pointer::UpDown => IDC_SIZENS,
+        Pointer::Gone => {
+            unsafe { SetCursor(None) };
+            return;
+        }
     };
     unsafe {
         if let Ok(c) = LoadCursorW(None, shape) {

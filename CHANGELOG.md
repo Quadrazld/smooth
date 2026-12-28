@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.4.1
+
+### Yeni
+
+- Işıklar düğmesi basılı tutulup yukarı çekilince ışıklar açılır, aşağı çekilince kısılır. Hangi odanın ayarlanacağı ışık panelinde, adının yanındaki lamba simgesinden seçilir; seçilmezse hepsi ayarlanır. Düğme mavi dolar ve yüzde sayısını gösterir, en altta ışıklar söner.
+- Masaüstünü göster düğmesi yukarı çekilince Windows'un gece ışığı açılır, aşağı çekilince kapanır. Çekerken güneş batıp ay doğar, altında gece ışığının kendiliğinden kapanacağı saat yazar.
+
 ## 1.4.0
 
 ### Yeni

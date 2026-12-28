@@ -293,6 +293,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "lights" => What::Island(Island::Lights),
+        "sky-0" | "sky-30" | "sky-60" | "sky-100" => {
+            let up = name[4..].parse::<f32>().unwrap_or(0.0) / 100.0;
+            st.sky = Some(smooth_core::night::Sky { up, on: up > 0.5, until: Some(480) });
+            What::Island(Island::ShowDesktop)
+        }
+        "lights-35" | "lights-90" => {
+            let mut d = smooth_core::hue::Dial::default();
+            d.learn(true, Some(if name == "lights-35" { 0.34 } else { 0.89 }));
+            d.pull(smooth_core::hue::Dial::LONG / 100.0);
+            st.lamps.dial = Some(d);
+            What::Island(Island::Lights)
+        }
         "lights-panel" | "lights-open" | "lights-lost" | "lights-stranger" | "lights-new" | "lights-both" | "lights-tints" | "lights-govee" | "lights-none" | "lights-stopped" | "lights-taken"
         | "hue" | "hue-pairing" | "hue-paired" => {
             shine(st, name);

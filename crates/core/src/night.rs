@@ -1,0 +1,182 @@
+//! The night light of Windows. There is no door for it that Microsoft describes, only the two values its own switch writes, so whatever does
+//! not look exactly as known is left alone.
+
+const HEAD: [u8; 10] = [0x43, 0x42, 1, 0, 0x0a, 2, 1, 0, 0x2a, 6];
+const BODY: [u8; 3] = [0x2a, 0x2b, 0x0e];
+const START: [u8; 4] = [0x43, 0x42, 1, 0];
+const ON: [u8; 2] = [0x10, 0];
+/// It was somebody, not the time.
+const BY_HAND: [u8; 3] = [0xd0, 0x0a, 2];
+const WHEN: [u8; 2] = [0xc6, 0x14];
+/// Seconds from the beginning of 1601 to that of 1970.
+const EPOCH: u64 = 11_644_473_600;
+
+fn number(b: &mut &[u8]) -> Option<u64> {
+    let n = b.iter().take(9).position(|x| x & 0x80 == 0)?;
+    let v = b[..=n].iter().rev().fold(0, |v, x| v << 7 | (x & 0x7f) as u64);
+    *b = &b[n + 1..];
+    Some(v)
+}
+fn put(out: &mut Vec<u8>, mut v: u64) {
+    while v > 0x7f {
+        out.push(v as u8 | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+/// When it was written, and what is in it.
+fn open(b: &[u8]) -> Option<(u64, &[u8])> {
+    let mut b = b.strip_prefix(&HEAD)?;
+    let at = number(&mut b)?;
+    let b = b.strip_prefix(&BODY)?;
+    let (n, b) = b.split_first()?;
+    // What is behind the end is three times nothing.
+    let (body, rest) = b.split_at_checked(*n as usize)?;
+    (rest.iter().all(|x| *x == 0) && rest.len() == 3).then_some(())?;
+    Some((at, body.strip_prefix(&START)?))
+}
+/// Whether it is on.
+pub fn on(state: &[u8]) -> Option<bool> {
+    let (_, b) = open(state)?;
+    let (on, b) = b.strip_prefix(&ON).map_or((false, b), |b| (true, b));
+    let mut b = b.strip_prefix(&BY_HAND).unwrap_or(b).strip_prefix(&WHEN)?;
+    number(&mut b)?;
+    (b == [0]).then_some(on)
+}
+/// What to write to have it on or off; `now` in seconds since 1970. `None` if what is there is not understood.
+pub fn turned(state: &[u8], to: bool, now: u64) -> Option<Vec<u8>> {
+    on(state)?;
+    let mut body = START.to_vec();
+    if to {
+        body.extend(ON);
+    }
+    body.extend(BY_HAND);
+    body.extend(WHEN);
+    put(&mut body, (now + EPOCH) * 10_000_000);
+    body.push(0);
+    let mut out = HEAD.to_vec();
+    // Windows only looks at what is newer.
+    put(&mut out, now.max(open(state)?.0 + 1));
+    out.extend(BODY);
+    out.push(body.len() as u8);
+    out.extend(body);
+    out.extend([0; 3]);
+    Some(out)
+}
+/// When it goes off by itself, in minutes after midnight. `None` without a plan.
+pub fn ends(settings: &[u8]) -> Option<i64> {
+    let (_, b) = open(settings)?;
+    let b = b.strip_prefix(&[2, 1])?;
+    let (typed, mut b) = b.strip_prefix(&[0xc2, 0x0a, 0]).map_or((false, b), |b| (true, b));
+    let time = |b: &mut &[u8], mark: u8| -> Option<i64> {
+        *b = b.strip_prefix(&[0xca, mark])?;
+        let mut part = |kind: u8, most: u8| match b.strip_prefix(&[kind]) {
+            Some(r) => {
+                let (v, r) = r.split_first().filter(|x| *x.0 < most)?;
+                *b = r;
+                Some(*v as i64)
+            }
+            None => Some(0),
+        };
+        let t = part(0x0e, 24)? * 60 + part(0x2e, 60)?;
+        *b = b.strip_prefix(&[0])?;
+        Some(t)
+    };
+    time(&mut b, 0x14)?;
+    let end = time(&mut b, 0x1e)?;
+    if typed {
+        return Some(end);
+    }
+    if let Some(r) = b.strip_prefix(&[0xcf, 0x28]) {
+        b = r;
+        number(&mut b)?;
+    }
+    let (set, rise) = (time(&mut b, 0x32)?, time(&mut b, 0x3c)?);
+    // Nobody knows where the sun is, so the hours count that were typed.
+    Some(if (set, rise) == (0, 0) { end } else { rise })
+}
+
+/// The sky behind a button that is pulled up for the night and down for the day.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sky {
+    /// 0 is day, 1 is night.
+    pub up: f32,
+    pub on: bool,
+    /// When it ends by itself.
+    pub until: Option<i64>,
+}
+impl Sky {
+    /// From day to night, in units of the interface.
+    pub const LONG: f32 = 70.0;
+    pub fn new(on: bool, until: Option<i64>) -> Sky {
+        Sky { up: on as u8 as f32, on, until }
+    }
+    /// Pulled up by `dy`: whether it was switched by that. Around the middle nothing changes, or the whole screen would flicker.
+    pub fn pull(&mut self, dy: f32) -> bool {
+        self.up = (self.up + dy / Self::LONG).clamp(0.0, 1.0);
+        let on = if self.on { self.up > 0.3 } else { self.up >= 0.7 };
+        std::mem::replace(&mut self.on, on) != on
+    }
+    /// Let go: it goes where it is nearer to what is so.
+    pub fn rest(&mut self) {
+        self.up = self.on as u8 as f32;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(s: &str) -> Vec<u8> {
+        s.split(' ').map(|x| u8::from_str_radix(x, 16).unwrap()).collect()
+    }
+    const OFF: &str = "43 42 01 00 0a 02 01 00 2a 06 dc ab cb d9 06 2a 2b 0e 13 43 42 01 00 d0 0a 02 c6 14 88 ff c2 92 b3 e2 e5 ee 01 00 00 00 00";
+    const BY_TIME: &str = "43 42 01 00 0a 02 01 00 2a 06 ae 81 d2 a9 06 2a 2b 0e 10 43 42 01 00 c6 14 e6 fd 92 d6 a9 91 81 ed 01 00 00 00 00";
+    const LIT: &str = "43 42 01 00 0a 02 01 00 2a 06 ae 81 d2 a9 06 2a 2b 0e 15 43 42 01 00 10 00 d0 0a 02 c6 14 e6 fd 92 d6 a9 91 81 ed 01 00 00 00 00";
+
+    #[test]
+    fn reads_and_turns_the_night_light() {
+        assert_eq!([OFF, BY_TIME, LIT].map(|s| on(&hex(s))), [Some(false), Some(false), Some(true)]);
+        let now = 1_798_500_000;
+        let lit = turned(&hex(OFF), true, now).unwrap();
+        assert_eq!((lit.len(), on(&lit), open(&lit).unwrap().0), (43, Some(true), now));
+        let off = turned(&lit, false, now).unwrap();
+        assert_eq!((off.len(), on(&off), open(&off).unwrap().0), (41, Some(false), now + 1), "always newer than what is there");
+        let (_, mut b) = open(&hex(OFF)).map(|(t, b)| (t, b[5..].to_vec())).unwrap();
+        b.pop();
+        let mut again = vec![];
+        put(&mut again, number(&mut b.as_slice()).unwrap());
+        assert_eq!(again, b);
+    }
+    #[test]
+    fn what_looks_different_is_left_alone() {
+        let whole = hex(LIT);
+        for n in 0..whole.len() {
+            assert_eq!(turned(&whole[..n], true, 9), None);
+            let mut odd = whole.clone();
+            odd.insert(n, 0x55);
+            // Within a number nobody can tell.
+            assert!(turned(&odd, false, 9).is_none() || (10..16).contains(&n) || (30..40).contains(&n), "{n}");
+        }
+        assert_eq!((on(&[0xff; 90]), ends(&[0xff; 90]), ends(&whole)), (None, None, None));
+    }
+    #[test]
+    fn knows_when_the_night_ends() {
+        let typed =
+            "43 42 01 00 0a 02 01 00 2a 06 97 e8 de d7 06 2a 2b 0e 26 43 42 01 00 02 01 c2 0a 00 ca 14 0e 01 00 ca 1e 0e 08 00 cf 28 90 41 ca 32 0e 12 2e 05 00 ca 3c 0e 07 2e 03 00 00 00 00 00";
+        assert_eq!(ends(&hex(typed)), Some(8 * 60));
+        let sun = typed.replace("0e 26", "0e 23").replace(" c2 0a 00", "");
+        assert_eq!(ends(&hex(&sun)), Some(7 * 60 + 3));
+        let none = typed.replace("0e 26", "0e 24").replace(" 02 01 c2", " c2");
+        assert_eq!(ends(&hex(&none)), None);
+    }
+    #[test]
+    fn a_pull_switches_once() {
+        let mut s = Sky::new(false, None);
+        assert!(!s.pull(40.0) && s.pull(20.0) && !s.pull(-20.0) && !s.pull(500.0));
+        assert!(s.on && s.up == 1.0 && !s.pull(-30.0));
+        s.rest();
+        assert_eq!(s.up, 1.0);
+        assert!(s.pull(-60.0) && !s.on);
+    }
+}

@@ -91,10 +91,10 @@ fn bind(p: Ports) -> Option<UdpSocket> {
     }
     Some(socket)
 }
-/// The fake ones are all on this computer.
+/// The fake ones are all on this computer: 127.0.0.2 stands for 192.168.0.2, and so on.
 fn lan(from: SocketAddr, p: Ports) -> Option<Lan> {
     match from.ip() {
-        IpAddr::V4(a) if p.group.is_loopback() => a.is_loopback().then(|| Lan::read("192.168.0.1"))?,
+        IpAddr::V4(a) if p.group.is_loopback() => a.is_loopback().then(|| Lan::read(&format!("192.168.0.{}", a.octets()[3])))?,
         IpAddr::V4(a) => Lan::read(&a.to_string()),
         IpAddr::V6(_) => None,
     }
@@ -149,7 +149,10 @@ fn call(s: &UdpSocket, p: Ports, typed: &[Lan]) {
 }
 fn home(at: Lan, p: Ports) -> Ipv4Addr {
     if p.group.is_loopback() {
-        Ipv4Addr::LOCALHOST
+        match at.ip().octets() {
+            [192, 168, 0, n] => Ipv4Addr::new(127, 0, 0, n),
+            _ => Ipv4Addr::LOCALHOST,
+        }
     } else {
         at.ip()
     }

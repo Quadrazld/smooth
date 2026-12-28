@@ -299,6 +299,8 @@ pub enum Act {
     /// Show the lights of a group, or not any more.
     LightGroup(String),
     /// Show the colours to choose from for one of them, or not any more.
+    /// From now on the button on the bar turns these lights: a group, or all.
+    LightDial(String),
     LightTints(smooth_core::hue::Target),
     LightTint(smooth_core::hue::Target, smooth_core::tint::Tint),
     HuePair,
@@ -373,6 +375,8 @@ pub struct Lamps {
     pub govee_odd: bool,
     /// The group whose lights are shown.
     pub open: Option<String>,
+    /// Their button on the bar is being pulled up or down, or was a moment ago.
+    pub dial: Option<smooth_core::hue::Dial>,
 }
 
 impl Lamps {
@@ -594,6 +598,8 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// The button that shows the desktop is pulled for the night light, or was a moment ago.
+    pub sky: Option<smooth_core::night::Sky>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -707,6 +713,7 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            sky: None,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),

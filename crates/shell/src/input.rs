@@ -36,6 +36,10 @@ pub enum Grab {
     },
     /// The player is pulled sideways, from here, to turn to another song.
     Swipe(f32),
+    /// The button of the lights is pulled up or down. The pointer stays where it was pressed, as there is no room below it.
+    Dial(i32, i32),
+    /// So is the one that shows the desktop, for the night light.
+    Sky(i32, i32),
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
@@ -161,6 +165,32 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (Slot::Bar(Island::Lights), None) if far > APP_DRAG && (y - py).abs() > (x - px).abs() && self.st.lamps.dial.is_some() => {
+                        let place = *place;
+                        self.hide_tip();
+                        self.squeeze(n, Slot::Bar(Island::Lights), false);
+                        self.feel(n, Slot::Bar(Island::Lights), place, None);
+                        win::pointer(win::Pointer::Gone);
+                        self.cancel(Tick::Dial);
+                        self.grab = Grab::Dial(sx, sy);
+                    }
+                    (Slot::Bar(Island::ShowDesktop), None) if far > APP_DRAG && (y - py).abs() > (x - px).abs() => {
+                        let place = *place;
+                        self.hide_tip();
+                        self.squeeze(n, Slot::Bar(Island::ShowDesktop), false);
+                        self.feel(n, Slot::Bar(Island::ShowDesktop), place, None);
+                        // Where Windows keeps it differently its own switch is all there is.
+                        let Some(sky) = smooth_platform::night::look() else {
+                            self.grab = Grab::None;
+                            let at = At { monitor: self.screens[n].m.id, slot: Slot::Bar(Island::ShowDesktop), from: rect(x, y, 0.0, 0.0), x, y };
+                            return self.act(Act::Url("ms-settings:nightlight".into()), at);
+                        };
+                        win::pointer(win::Pointer::Gone);
+                        self.cancel(Tick::Sky);
+                        self.st.sky = Some(sky);
+                        self.dirty |= topic::LAMPS;
+                        self.grab = Grab::Sky(sx, sy);
+                    }
                     (slot, None) if far > ISLAND_DRAG && (x - px).abs() > (y - py).abs() && self.swipes(n, *slot, *px, *py, since.elapsed()) => {
                         let (slot, place, px) = (*slot, *place, *px);
                         self.hide_tip();
@@ -230,6 +260,24 @@ impl App {
                 let up = if self.st.cfg.bar.edge == smooth_core::config::Edge::Top { y - py } else { py - y };
                 self.set(|c| c.home.words = was + up);
                 self.dirty |= topic::VIEW;
+            }
+            Grab::Dial(px, py) | Grab::Sky(px, py) => {
+                let (px, py) = (*px, *py);
+                let night = matches!(self.grab, Grab::Sky(..));
+                // Where it is now, not where it was: some of what is still to come is from before it was put back.
+                let now = if self.run.hands_off { (sx, sy) } else { util::cursor() };
+                if self.run.hands_off {
+                    self.grab = if night { Grab::Sky(sx, sy) } else { Grab::Dial(sx, sy) };
+                } else if now != (px, py) {
+                    win::put_pointer(px, py);
+                }
+                let up = (py - now.1) as f32 / self.screens[n].scale;
+                if night {
+                    return self.pull_sky(up);
+                }
+                if up != 0.0 && self.st.lamps.dial.as_mut().is_some_and(|d| d.pull(up)) {
+                    self.dial_says();
+                }
             }
             Grab::Swipe(px) => {
                 let dx = x - *px;
@@ -515,6 +563,11 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
+                if button == Button::Left && slot == Slot::Bar(Island::Lights) {
+                    self.dial_starts();
+                    // If it is only a click.
+                    self.after(Tick::Dial, 5000);
+                }
                 Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take, since: Instant::now() }
             }
         };
@@ -612,6 +665,8 @@ impl App {
             Grab::Sticker(_, _, true) => self.drop_sticker(),
             Grab::Stretch(_, _, false) => self.act(Act::Stretch, At { monitor, slot: Slot::Bar(Island::Pill), from: rect(x, y, 0.0, 0.0), x, y }),
             Grab::Stretch(..) => self.st.stretching = false,
+            Grab::Dial(..) => self.dial_ends(),
+            Grab::Sky(..) => self.sky_ends(),
             Grab::Swipe(px) => {
                 self.swiped();
                 let cmd = self.turn(x - px);
@@ -659,6 +714,8 @@ impl App {
             Grab::Sticker(_, _, true) => self.drop_sticker(),
             Grab::Stretch(..) => self.st.stretching = false,
             Grab::Swipe(..) => self.swiped(),
+            Grab::Dial(..) => self.dial_ends(),
+            Grab::Sky(..) => self.sky_ends(),
             Grab::Text(..) | Grab::Bar(..) | Grab::Sheet { .. } | Grab::Sticker(..) => {}
         }
     }
@@ -788,6 +845,25 @@ impl App {
         let there = self.st.track.as_ref().is_some_and(|t| if dx < 0.0 { t.can_next } else { t.can_prev });
         self.shown.pulled = Some((self.screens[n].m.id, smooth_core::song::Turn::gives(dx, there)));
         self.dirty |= topic::VIEW;
+    }
+    /// The level can still be read for a moment, and lights that are slow to answer still hear of it.
+    fn dial_ends(&mut self) {
+        win::pointer(win::Pointer::Arrow);
+        self.after(Tick::Dial, 1800);
+        self.dirty |= topic::LAMPS;
+    }
+    fn pull_sky(&mut self, up: f32) {
+        let Some(sky) = self.st.sky.as_mut().filter(|_| up != 0.0) else { return };
+        if sky.pull(up) && !smooth_platform::night::turn(sky.on) {
+            self.st.sky = None;
+        }
+        self.dirty |= topic::LAMPS;
+    }
+    fn sky_ends(&mut self) {
+        win::pointer(win::Pointer::Arrow);
+        self.st.sky.iter_mut().for_each(|s| s.rest());
+        self.after(Tick::Sky, 2200);
+        self.dirty |= topic::LAMPS;
     }
     fn swiped(&mut self) {
         self.shown.pulled = None;

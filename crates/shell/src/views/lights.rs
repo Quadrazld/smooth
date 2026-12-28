@@ -182,6 +182,18 @@ fn lamp(ui: &mut Ui, r: Rect, name: &str, about: &str, l: &Lamp) {
         s.role = Role::Toggle(open);
         s.tip = Some("Renk".into());
     }
+    if let Target::Group(id) = t {
+        // Which of them the button on the bar turns.
+        let r = top.cut_right(34.0).center(30.0, 30.0);
+        let chosen = ui.st.cfg.lights.dialled() == id;
+        if chosen {
+            ui.p.circle(r.cx(), r.cy(), 11.0, c.accent.alpha(0.85));
+        }
+        ui.p.icon(g::LAMP, r, 13.0, if chosen { c.text } else { c.faint });
+        let s = ui.spot(r, &format!("{name}, çubuktaki düğmeyle ayarla"), 15.0, Act::LightDial(id.clone()));
+        s.role = Role::Radio(chosen);
+        s.tip = Some(if chosen { "Çubuktaki düğme bunu ayarlıyor" } else { "Çubuktaki düğme bunu ayarlasın" }.into());
+    }
     let col = if there { c.text } else { c.faint };
     if about.is_empty() {
         ui.text(name, top, 13.0, 400, col);

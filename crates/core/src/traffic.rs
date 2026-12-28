@@ -118,8 +118,8 @@ pub fn home(c: &Config, shown: Shown) -> Vec<Row> {
     let row = |name, to: &str, often, on| Row { name, to: to.into(), often, on, last: None };
     let hue = c.hue.address.trim();
     vec![
-        row("Philips Hue", if hue.is_empty() { "köprün" } else { hue }, "Işıklar paneli açıkken", shown.lights && !hue.is_empty()),
-        row("Govee", "ev ağındaki ışıklar", "Işıklar paneli açıkken", shown.lights && c.govee.on),
+        row("Philips Hue", if hue.is_empty() { "köprün" } else { hue }, "ışıklar ayarlanırken", shown.lights && !hue.is_empty()),
+        row("Govee", "ev ağındaki ışıklar", "ışıklar ayarlanırken", shown.lights && c.govee.on),
         row("Discord uygulaması", "bu bilgisayar", "ada açıkken", shown.discord && !c.discord.client_id.is_empty()),
         row("Aeri", "bu bilgisayar", "müzik çalarken", c.home.aeri),
         row("Logitech G HUB", "bu bilgisayar", "5 dakikada bir", shown.battery),

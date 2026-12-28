@@ -372,7 +372,19 @@ is no picture or too large is dropped, and what could not be had is not asked fo
 Shuffle and repeat of all other players go by way of Windows, if they let it (`Track::shuffle`, `Track::repeat`). Windows knows of no queue, so the
 songs to come are there only with Aeri.
 
+## Night light
+
+The button that shows the desktop can be pulled up for the night light of Windows and down to end it (`Grab::Sky`, `night::Sky`); a click is still the desktop. The moon comes up as the sun leaves, and it is switched
+near either end only, so nothing flickers in the middle. Nothing is watched: it is read when the button is pulled. When it ends is up to the plan in the settings of Windows, and is only shown.
+
+Windows has no door for this. Smooth writes the value that Windows' own switch writes (`core/night.rs`), and only if what is there looks exactly as known. If not, the page of the settings opens instead.
+With `SMOOTH_TEST` it is another key.
+
 ## Lights
+
+The button of the lights can be pulled up and down to turn them (`Grab::Dial`, `hue::Dial`): all, or the one card that was chosen for it in the panel (`lights.dial`). If that one is away nothing is turned. Pressing it opens the lines to the lights, as nobody
+knows how bright they are before; what was pulled until they answer is added then. There is no room below the button, so the pointer is put back where it was
+pressed after every move and is not to be seen meanwhile. The button fills up with the level and goes back to the lamp shortly after, and the lines close.
 
 The lights of Philips Hue are asked of their bridge, over version 2 of its own interface (`core/hue.rs`, `platform/hue.rs`), and only while their panel is open: the rooms and zones once,
 the state of the lights every four seconds and a moment after each change. Closing the panel sends what was last asked for, and then the line is gone.

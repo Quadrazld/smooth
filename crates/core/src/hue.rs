@@ -423,9 +423,66 @@ pub fn each<'a>(groups: impl Iterator<Item = &'a Group>, c: Change) -> Vec<(Targ
     parts(groups).into_iter().filter_map(|g| Some((Target::Group(g.id.clone()), own(g)?))).collect()
 }
 
+/// All lights turned up or down by pulling at their button. How bright they are is only heard a moment after that began.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Dial {
+    level: Option<f32>,
+    turned: f32,
+    /// Somebody has pulled at it: until then nothing is said to anybody.
+    pub moved: bool,
+}
+impl Dial {
+    /// From one end to the other, in units of the interface.
+    pub const LONG: f32 = 200.0;
+    /// Pulled up by `dy`. Whether there is another level to be told.
+    pub fn pull(&mut self, dy: f32) -> bool {
+        self.moved = true;
+        let was = self.percent();
+        let by = dy / Self::LONG;
+        match &mut self.level {
+            Some(l) => *l = (*l + by).clamp(0.0, 1.0),
+            None => self.turned = (self.turned + by).clamp(-1.0, 1.0),
+        }
+        self.percent() != was
+    }
+    /// How bright they are. Only what is heard first counts, from then on they follow.
+    pub fn learn(&mut self, on: bool, level: Option<f32>) {
+        if self.level.is_none() {
+            let now = if on { level.unwrap_or(1.0) } else { 0.0 };
+            self.level = Some((now + self.turned).clamp(0.0, 1.0));
+        }
+    }
+    pub fn percent(&self) -> Option<u32> {
+        self.level.map(|l| (l * 100.0).round() as u32)
+    }
+    /// What they have to be told, by whether they are lit now. At the very bottom they go out, and come back from there.
+    pub fn says(&self, on: bool) -> Option<Change> {
+        let p = self.percent().filter(|_| self.moved)?;
+        Some(if p == 0 { Change::On(false) } else { Change::Level(p as f32 / 100.0, !on) })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dial_turns_from_where_the_lights_are() {
+        let mut d = Dial::default();
+        assert!(!d.pull(20.0) && d.percent().is_none() && d.says(true).is_none(), "nobody knows yet how bright they are");
+        d.learn(true, Some(0.35));
+        d.learn(true, Some(0.9));
+        assert_eq!((d.percent(), d.says(true)), (Some(45), Some(Change::Level(0.45, false))));
+        assert!(d.pull(500.0) && !d.pull(500.0) && d.pull(-20.0), "it does not go past the end");
+        assert_eq!(d.percent(), Some(90));
+        d.pull(-1000.0);
+        assert_eq!((d.percent(), d.says(true)), (Some(0), Some(Change::On(false))));
+        let mut off = Dial::default();
+        off.learn(false, Some(0.8));
+        assert_eq!((off.percent(), off.says(false)), (Some(0), None), "nothing is said before somebody pulls");
+        off.pull(20.0);
+        assert_eq!(off.says(false), Some(Change::Level(0.1, true)), "a level alone does not light them");
+    }
 
     /// Made up after the public descriptions of the API, with fields we do not look at.
     fn home() -> ([Vec<Value>; 2], [Vec<Value>; 3]) {
