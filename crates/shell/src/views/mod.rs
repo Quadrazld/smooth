@@ -13,7 +13,7 @@ pub mod welcome;
 pub mod widgets;
 
 use crate::state::*;
-use crate::ui::{Ctx, Ui};
+use crate::ui::{g, Ctx, Ui};
 use smooth_compose::painter::Shared;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
@@ -229,6 +229,18 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
     }
+    if folds(w) {
+        // In the margin over the page, so no page has to make room for it.
+        let a = ui.p.area();
+        let r = smooth_core::rect(a.right() - 54.0, 1.0, 36.0, 17.0);
+        ui.p.icon(g::DOWN, r, 10.0, ui.c.dim);
+        ui.spot(r, "Küçült", 8.5, Act::Close).tip = Some("Küçült".into());
+    }
+}
+
+/// Whether it has an arrow in the corner that puts it back into the bar. The others have a cross, or go by themselves.
+fn folds(w: &What) -> bool {
+    matches!(w, What::Home | What::Start | What::Clips | What::Quick(_) | What::Widget(_) | What::Weather)
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
