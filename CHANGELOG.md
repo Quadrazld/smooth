@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.107
+
+### Farklı
+
+- Pil adasındaki piller dikey ve simgelerle aynı boyda, ada daha dar. Çubuklar %50 ve üstünde yeşil, altında turuncu, %25 ve altında kırmızı.
+- Kulaklığın mikrofonu tuşundan kapatılınca kırmızı mikrofon, kulaklık simgesinin yanında değil yerinde çıkar.
+
+### Bilinen
+
+- Arctis Nova 4 mute tuşunu bilgisayara bildirmiyor (gerçek cihazda denendi), o yüzden onda mikrofon simgesi çıkmaz.
+
 ## 0.6.106
 
 ### Yeni
