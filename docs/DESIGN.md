@@ -297,7 +297,7 @@ comes forward instead. A message never puts a window away, as a click on the ico
 ## Words of songs
 
 What is playing comes from Windows, whichever program plays it. `core/song.rs` makes a song of it, without “(Official Video)” and “- Topic”, and
-`core/lyrics.rs` asks LRCLIB first, then Unison, and reads what they answer: LRC from the one, mostly TTML from the other. The recording whose
+`core/lyrics.rs` asks Unison first, as its TTML mostly has the times of single words, then LRCLIB, which has more songs but only lines (LRC). The recording whose
 length is closest counts, up to eight seconds away: so far the lines of recordings with the same name nearly always came at the same time when we compared them.
 Further off only the words are taken, without their times. Spotify hangs things on the title, such as the film a song is from, so it is looked for without them as well,
 unless they make it another recording. Each song has a file, also if nobody has its words; that is asked again after three days, or at once when `Kept::WAY` has gone up.
@@ -317,8 +317,9 @@ again. Dark letters have no light around them; with the calm style they do not r
 
 The times of single words come from Aeri: it keeps what it found for each video in `%APPDATA%\ytm-rs\data\lyrics_cache`, and tells which video it plays. While it is the
 player, and only if “Aeri” is on, that one file is read (`core/gzip.rs`, `read_aeri`), never written, and nobody else has to be asked. The delay set by hand
-does not apply to these words. If they are not there after some twenty seconds, and with all other players, there are only the times of the lines, and the words light up
-quickly one after the other, as they do in Aeri then; nothing pretends to know more.
+does not apply to these words. If they are not there after some twenty seconds, and with all other players, those of
+Unison are used. Where nobody has more than the times of the lines, the words share the time of theirs by length, at most 0.13 s for a letter (`guessed`); that is a guess, and may be
+off where a word is held.
 
 All browsers count as one player, and Windows does not say whether a video is a song. So outside Aeri only what lasts up to fifteen minutes is asked about. Spotify
 may leave the length out, and shortens it a second after the song has begun, by some seconds; words that were found by the first length stay.

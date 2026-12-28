@@ -923,7 +923,7 @@ fn sung(st: &State, sh: &Shared) -> Option<(Vec<String>, lyrics::Part)> {
     let mut p = l.shown(sung_at(st), |t| rows(t).chunks(2).map(|p| p.iter().map(|r| lyrics::letters(r)).sum()).collect())?;
     let rows = rows(&l.lines[p.line].text).chunks(2).nth(p.part).unwrap_or_default().to_vec();
     if p.letters.is_empty() {
-        p.letters = lyrics::quick(&rows);
+        p.letters = lyrics::guessed(&rows, p.pace);
     }
     Some((rows, p))
 }

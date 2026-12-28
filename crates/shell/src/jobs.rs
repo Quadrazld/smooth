@@ -495,8 +495,10 @@ fn words(s: &Song, guesses: &[Song]) -> Option<Kept> {
         // Words without times are better than none.
         Err(_) => return old.lyrics.is_some().then_some(old),
     };
+    // A delay set by hand was for the lines of before.
+    let better = found.as_ref().is_some_and(Lyrics::by_word);
     let found = found.or(old.lyrics);
-    let new = Kept { way: Kept::WAY, title: s.title.clone(), artist: s.artist.clone(), seconds: s.seconds, at: now, late: old.late, lyrics: found };
+    let new = Kept { way: Kept::WAY, title: s.title.clone(), artist: s.artist.clone(), seconds: s.seconds, at: now, late: if better { 0 } else { old.late }, lyrics: found };
     // What somebody else may still know is asked for again next time.
     if everybody {
         let _ = smooth_core::store::save(&path, &new);

@@ -176,7 +176,7 @@ address and when it last connected:
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Exchange rates and gold | nothing about you or your computer, to the source chosen in its panel ([Truncgil](https://finans.truncgil.com), [TCMB](https://www.tcmb.gov.tr) or [Altınkaynak](https://www.altinkaynak.com)), while the *Kurlar* island is on the bar. The last prices are kept on this computer |
-| Song lyrics | artist, title and length of the song that is playing, to [LRCLIB](https://lrclib.net) and, if it does not have them, to [Unison](https://unison.betterlyrics.org); only for the players you choose. In a browser that is every video of up to 15 minutes With Aeri, the words it keeps on this computer are read first, and then nobody is asked |
+| Song lyrics | artist, title and length of the song that is playing, to [Unison](https://unison.betterlyrics.org) and, if it does not have them, to [LRCLIB](https://lrclib.net); only for the players you choose. In a browser that is every video of up to 15 minutes With Aeri, the words it keeps on this computer are read first, and then nobody is asked |
 | Philips Hue | what you do to your lights, to the bridge in your own network whose address you type, while the panel of the *Işıklar* island is open; nothing beyond it |
 | Discord | nothing about you; only the permission you gave is fetched and renewed once a week at discord.com, while the *Discord* island is on. The rest is talk with the Discord program on this computer |
 | New versions | the version you have, to GitHub, when you press the button or switch it on |

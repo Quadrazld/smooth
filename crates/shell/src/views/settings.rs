@@ -421,7 +421,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
             l.section("Şarkı sözleri");
-            l.toggle("Çalan şarkının sözlerini göster", "Şarkının adını, sanatçısını ve süresini LRCLIB'e sorar; onda yoksa Unison'a", cfg.lyrics.on, |c| c.lyrics.on ^= true);
+            l.toggle("Çalan şarkının sözlerini göster", "Şarkının adını, sanatçısını ve süresini Unison'a sorar; onda yoksa LRCLIB'e", cfg.lyrics.on, |c| c.lyrics.on ^= true);
             if cfg.lyrics.on {
                 l.toggle("Söylenen satır çubukta da görünsün", "Şarkı çalarken, ortadaki adada", cfg.lyrics.pill, |c| c.lyrics.pill ^= true);
                 for (key, name) in players(st) {

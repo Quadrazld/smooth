@@ -3,6 +3,20 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.2.1
+
+### Yeni
+
+- Şarkı sözlerindeki dalga Spotify'da ve öbür oynatıcılarda da satır boyunca yayılır. Unison'da kelime zamanı olan şarkılarda kelimeler tam söylendikçe parlar.
+
+### Farklı
+
+- Sözler önce Unison'a, onda yoksa LRCLIB'e sorulur. Daha önce çalınan şarkıların sözleri bir kez yeniden aranır.
+
+### Bilinen
+
+- Kelime zamanı bulunmayan şarkılarda dalga tahminidir, uzatılan kelimelerde şarkıcıdan biraz ayrılabilir.
+
 ## 1.2.0
 
 ### Yeni

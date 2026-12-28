@@ -11,12 +11,12 @@ pub struct Line {
     pub at: u32,
     /// Empty where nobody sings.
     pub text: String,
-    /// When its words are sung, if that is known. It is not kept: it comes from a file as it is.
-    #[serde(skip)]
+    /// When its words are sung, if that is known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beats: Vec<Beat>,
 }
 /// So many letters, spaces not counted, that are sung in one go. In milliseconds of the song.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Beat {
     pub at: u32,
     pub time: u32,
@@ -43,8 +43,8 @@ pub struct Letter {
 /// How long a letter is in the air at least, and which part of that it rises.
 const FLOAT: f32 = 0.9;
 pub const CREST: f32 = 0.4;
-/// Without the times of the words each begins so long after the one before: not as it is sung, only to be nice to look at.
-const APART: f32 = 0.05;
+/// Without the times of the words, so long for a letter, or less if the line is over sooner: about as most people sing. A guess.
+const PACE: f64 = 0.13;
 
 /// The letters of a word that is sung from `at` on, for `time` seconds.
 fn wave(at: f32, time: f32, n: usize) -> impl Iterator<Item = Letter> {
@@ -68,6 +68,8 @@ pub struct Part {
     /// When this began to be sung, in seconds of the song.
     pub began: f64,
     pub letters: Vec<Letter>,
+    /// Seconds for a letter, for when nobody knows more than that.
+    pub pace: f32,
     /// How long until it shows something else.
     pub left: Option<f64>,
 }
@@ -191,20 +193,44 @@ fn clock(s: &str) -> Option<u32> {
     (all < 36_000.0).then_some((all * 1000.0).round() as u32)
 }
 
-/// Reads the lines of TTML, the subtitles Unison keeps. The times of single words are left out.
+/// Reads TTML, the subtitles Unison keeps, with the times of the words where it has them.
 pub fn ttml(text: &str) -> Vec<Line> {
     /// A silence longer than this is a break.
     const BREAK: u32 = 5000;
+    /// The line being read. The choir behind the singer has words of its own at the same time, which count only if there is nothing else.
+    #[derive(Default)]
+    struct Open {
+        at: u32,
+        end: Option<u32>,
+        words: String,
+        choir: String,
+        beats: Vec<Beat>,
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum In {
+        Song,
+        Choir,
+        /// Something that is not sung.
+        Aside,
+    }
     // The head has translations, in tags of the same names.
     let mut rest = text.find("<body").map_or("", |i| &text[i..]);
     let mut out: Vec<Line> = vec![];
     let mut ended = None::<u32>;
-    // The line being read: when it begins and ends, its words, and how deep in something that is not sung.
-    let mut line = None::<(u32, Option<u32>, String)>;
-    let mut aside = 0u32;
+    let mut line = None::<Open>;
+    // The spans around what is read, with their times.
+    let mut spans: Vec<(In, Option<(u32, u32)>)> = vec![];
     while let Some(i) = rest.find('<') {
-        if let Some((_, _, words)) = line.as_mut().filter(|_| aside == 0) {
-            words.push_str(&plain(&rest[..i]));
+        let (place, time) = spans.last().copied().unwrap_or((In::Song, None));
+        if let Some(l) = line.as_mut().filter(|_| place != In::Aside) {
+            let said = plain(&rest[..i]);
+            l.choir.push_str(&said);
+            if place == In::Song {
+                l.words.push_str(&said);
+                if let Some((at, end)) = time.filter(|_| letters(&said) > 0) {
+                    l.beats.push(Beat { at, time: end.saturating_sub(at).min(60_000), letters: letters(&said) });
+                }
+            }
         }
         let Some(e) = rest[i..].find('>') else { break };
         let tag = &rest[i + 1..i + e];
@@ -212,25 +238,46 @@ pub fn ttml(text: &str) -> Vec<Line> {
         let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
         match name {
             "p" if !tag.ends_with('/') => {
-                line = attr(tag, "begin").and_then(clock).map(|b| (b, attr(tag, "end").and_then(clock), String::new()));
-                aside = 0;
+                line = attr(tag, "begin").and_then(clock).map(|at| Open { at, end: attr(tag, "end").and_then(clock), ..Default::default() });
+                spans.clear();
             }
             "span" if tag.ends_with('/') => {}
-            "span" if aside > 0 => aside += 1,
-            "span" if attr(tag, "ttm:role").is_some_and(|r| r == "x-translation" || r == "x-roman") => aside = 1,
-            _ if tag.starts_with("/span") => aside = aside.saturating_sub(1),
+            "span" => {
+                let role = match attr(tag, "ttm:role") {
+                    _ if place == In::Aside => In::Aside,
+                    Some("x-translation" | "x-roman") => In::Aside,
+                    Some("x-bg") => In::Choir,
+                    _ => place,
+                };
+                let time = attr(tag, "begin").and_then(clock).zip(attr(tag, "end").and_then(clock));
+                // No subtitles are nested so deep.
+                if spans.len() < 64 {
+                    spans.push((role, time));
+                }
+            }
+            _ if tag.starts_with("/span") => drop(spans.pop()),
             _ if tag == "/p" => {
-                if let Some((at, end, words)) = line.take().filter(|_| out.len() < MOST) {
-                    if let Some(e) = ended.filter(|e| at.saturating_sub(*e) > BREAK) {
+                if let Some(mut l) = line.take().filter(|_| out.len() < MOST) {
+                    if let Some(e) = ended.filter(|e| l.at.saturating_sub(*e) > BREAK) {
                         out.push(Line::new(e, String::new()));
                     }
-                    out.push(Line::new(at, clean(&words)));
-                    ended = end.filter(|e| *e > at);
+                    let mut words = clean(&l.words);
+                    if words.is_empty() {
+                        words = clean(&l.choir);
+                    }
+                    // Times of only some of the words are of no use, nor are those that jump about.
+                    let ordered = l.beats.windows(2).all(|w| w[0].at <= w[1].at) && l.beats.first().is_none_or(|b| b.at >= l.at);
+                    if !ordered || l.beats.iter().map(|b| b.letters).sum::<usize>() != letters(&words) {
+                        l.beats.clear();
+                    }
+                    out.push(Line { at: l.at, text: words, beats: l.beats });
+                    ended = l.end.filter(|e| *e > l.at);
                 }
             }
             "br" => {
-                if let Some((_, _, words)) = &mut line {
-                    words.push(' ');
+                if let Some(l) = &mut line {
+                    l.words.push(' ');
+                    l.choir.push(' ');
                 }
             }
             _ => {}
@@ -248,6 +295,10 @@ impl Lyrics {
     pub fn plain(text: &str, source: &str) -> Option<Lyrics> {
         let lines: Vec<Line> = text.lines().map(clean).filter(|l| !l.is_empty()).take(MOST).map(|text| Line::new(0, text)).collect();
         (!lines.is_empty()).then(|| Lyrics { lines, source: source.into(), ..Default::default() })
+    }
+    /// Are the times of single words known?
+    pub fn by_word(&self) -> bool {
+        self.lines.iter().any(|l| !l.beats.is_empty())
     }
     pub fn wordless(&self) -> bool {
         self.lines.is_empty()
@@ -315,7 +366,7 @@ impl Lyrics {
             Some(v) => v[first..first + n].to_vec(),
             None => vec![],
         };
-        Some(Part { line: i, part: k, began, letters, left: until.map(|u| (u - seconds).max(0.0)) })
+        Some(Part { line: i, part: k, began, letters, pace: PACE.min(whole * 0.92 / all.max(1) as f64) as f32, left: until.map(|u| (u - seconds).max(0.0)) })
     }
     /// Without times: how many pages of `n` lines.
     pub fn pages(&self, n: usize) -> usize {
@@ -326,9 +377,15 @@ impl Lyrics {
 /// Seconds for a letter, where there is time enough.
 const SLOWEST: f64 = 0.18;
 
-/// The letters of these rows when nobody knows the times of the words.
-pub fn quick(rows: &[String]) -> Vec<Letter> {
-    rows.iter().flat_map(|r| r.split_whitespace()).enumerate().flat_map(|(i, w)| wave(i as f32 * APART, 0.0, letters(w))).collect()
+/// The letters of these rows when nobody knows the times of the words: each word gets time by its length.
+pub fn guessed(rows: &[String], pace: f32) -> Vec<Letter> {
+    let mut before = 0;
+    let word = |w| {
+        let n = letters(w);
+        before += n;
+        wave((before - n) as f32 * pace, n as f32 * pace, n)
+    };
+    rows.iter().flat_map(|r| r.split_whitespace()).flat_map(word).collect()
 }
 
 /// Reads the words Aeri keeps of a song, unpacked. They come from up to nine places; the best of them come first, and those with the times
@@ -520,7 +577,7 @@ pub struct Kept {
 }
 impl Kept {
     /// Goes up whenever more is found than before.
-    pub const WAY: u8 = 1;
+    pub const WAY: u8 = 2;
     /// How long “nobody has them” is believed.
     pub const PATIENCE: i64 = 3 * 86400;
     /// Another try may help.
@@ -528,7 +585,7 @@ impl Kept {
         // A clock that was put back must not keep it for years.
         match &self.lyrics {
             None => self.way < Self::WAY || !(0..Self::PATIENCE).contains(&(now - self.at)),
-            Some(l) => self.way < Self::WAY && !l.timed && !l.wordless(),
+            Some(l) => self.way < Self::WAY && !l.by_word() && !l.wordless(),
         }
     }
 }
@@ -553,18 +610,18 @@ pub fn delay(tenths: i32) -> String {
     format!("{sign}{},{} sn", tenths.abs() / 10, tenths.abs() % 10)
 }
 
-/// Asks until somebody has the words with times. `get` fetches an address: `Ok(None)` if there is no such thing.
+/// Asks until somebody has the words with times. Unison is first, as it often has those of single words. `get` fetches an address: `Ok(None)` if there is no such thing.
 /// `Err` if the search was cut short and found nothing. The flag tells whether everybody could be asked.
 pub fn find<E>(guesses: &[Song], mut get: impl FnMut(&str) -> Result<Option<String>, E>) -> Result<(Option<Lyrics>, bool), E> {
     let mut spare = None::<Lyrics>;
     let mut failed = None;
     for s in guesses {
         type Read = fn(&str, &Song) -> Option<Lyrics>;
-        let asks: [(String, Read); 3] = [(lrclib_get(s), read_lrclib), (lrclib_search(s), read_lrclib), (unison(s), read_unison)];
+        let asks: [(String, Read); 3] = [(unison(s), read_unison), (lrclib_get(s), read_lrclib), (lrclib_search(s), read_lrclib)];
         for (url, read) in asks {
             match get(&url) {
                 Ok(t) => match t.and_then(|t| read(&t, s)) {
-                    Some(l) if l.timed => return Ok((Some(l), true)),
+                    Some(l) if l.timed => return Ok((Some(l), failed.is_none())),
                     // Nobody needs to be asked about a piece without words.
                     Some(l) if l.wordless() && spare.is_none() => return Ok((Some(l), true)),
                     Some(l) if spare.is_none() => spare = Some(l),
@@ -680,8 +737,11 @@ mod tests {
         // One that is held rises as slowly.
         let l = wave(0.0, 10.0, 2).next().unwrap();
         assert!(l.up == 0.0 && l.floats > 10.0);
-        let q = quick(&["ab c".into(), "d".into()]);
-        assert_eq!(q.iter().map(|l| (l.lit * 100.0).round()).collect::<Vec<_>>(), [0.0, 0.0, 5.0, 10.0]);
+        let q = guessed(&["ab c".into(), "d".into()], 0.1);
+        assert_eq!(q.iter().map(|l| (l.lit * 100.0).round()).collect::<Vec<_>>(), [0.0, 10.0, 20.0, 30.0]);
+        // Nobody takes longer than the line, nor half a minute for it.
+        let l = Lyrics::synced(lrc("[00:10.00]a\n[00:12.00]b\n[01:00.00]c"), "x").unwrap();
+        assert!((l.shown(10.5, |_| vec![40]).unwrap().pace - 0.046).abs() < 1e-3 && l.shown(13.0, |_| vec![40]).unwrap().pace == PACE as f32);
         assert_eq!(wave(0.0, 1.0, 0).count(), 0);
     }
 
@@ -720,7 +780,16 @@ mod tests {
     </div></body></tt>"#;
     #[test]
     fn reads_subtitles() {
-        assert_eq!(show(&ttml(TTML)), [(9777, "Rock & roll"), (12500, "So (oh) yes"), (14109, ""), (3_680_500, "Late one")]);
+        assert_eq!(show(&ttml(TTML)), [(9777, "Rock & roll"), (12500, "So yes"), (14109, ""), (3_680_500, "Late one")]);
+        assert!(ttml(TTML).iter().all(|l| l.beats.is_empty()), "only some words have times");
+        let timed = |inside: &str| ttml(&format!("<body><p begin=\"1.0\" end=\"3.0\">{inside}</p>")).remove(0);
+        let l = timed(
+            r#"<span begin="1.0" end="1.5">Rock</span> <span begin="1.5" end="2.0">&amp; ro</span><span ttm:role="x-bg"><span begin="1.2" end="1.4">(oh)</span></span><span begin="2.0" end="3.0">ll</span>"#,
+        );
+        let beat = |at, time, letters| Beat { at, time, letters };
+        assert_eq!((l.text.as_str(), l.beats), ("Rock & roll", vec![beat(1000, 500, 4), beat(1500, 500, 3), beat(2000, 1000, 2)]));
+        assert_eq!(timed(r#"<span ttm:role="x-bg"><span begin="1.2" end="1.4">(oh)</span></span>"#).text, "(oh)", "only the choir");
+        assert!(timed(r#"<span begin="2.0" end="2.5">a</span> <span begin="1.0" end="1.5">b</span>"#).beats.is_empty());
         assert!(ttml("").is_empty() && ttml("<body").is_empty() && ttml("<body><p begin=\"0:01\">x").is_empty());
     }
 
@@ -788,15 +857,18 @@ mod tests {
         let timed = row("Radio", "Bershy", 202.0, "[00:01.00]x", "");
         let plain = row("Radio", "Bershy", 202.0, "", "x");
         let (r, asked) = ask(&s, &[("api/get", Ok(timed.clone()))]);
-        assert!(r.unwrap().0.unwrap().timed && asked == ["get"]);
+        assert!(r.unwrap().0.unwrap().timed && asked == ["lyrics", "get"]);
         // Words without times: perhaps somebody else has them.
         let (r, asked) = ask(&s, &[("api/get", Ok(plain.clone())), ("api/search", Ok(format!("[{timed}]")))]);
-        assert!(r.unwrap().0.unwrap().timed && asked == ["get", "search"]);
+        assert!(r.unwrap().0.unwrap().timed && asked == ["lyrics", "get", "search"]);
         let (r, asked) = ask(&s, &[("api/get", Ok(plain.clone()))]);
         let (l, all) = r.unwrap();
-        assert!(!l.unwrap().timed && all && asked == ["get", "search", "lyrics"]);
+        assert!(!l.unwrap().timed && all && asked == ["lyrics", "get", "search"]);
         let (r, _) = ask(&s, &[]);
         assert_eq!(r, Ok((None, true)));
+        // Whoever has the times of the words is enough.
+        let (r, asked) = ask(&[song("Shape of You", "Ed Sheeran", 3700)], &[("unison", Ok(unison_says("ttml", TTML)))]);
+        assert!(r.unwrap().0.unwrap().timed && asked == ["lyrics"]);
         // Somebody who did not answer may have had them.
         assert_eq!(ask(&s, &[("unison", Err(()))]).0, Err(()));
         let (l, all) = ask(&s, &[("api/get", Ok(plain)), ("unison", Err(()))]).0.unwrap();
@@ -804,7 +876,7 @@ mod tests {
         // The second guess is for when the first leads nowhere.
         let two = [song("Bershy - Radio", "Some label", 202), s[0].clone()];
         let (r, asked) = ask(&two, &[("track_name=Radio&duration", Ok(timed))]);
-        assert!(r.unwrap().0.is_some() && asked == ["get", "search", "lyrics", "get"]);
+        assert!(r.unwrap().0.is_some() && asked == ["lyrics", "get", "search", "lyrics", "get"]);
         assert_eq!(ask(&[], &[]).0, Ok((None, true)));
     }
     #[test]
@@ -812,7 +884,11 @@ mod tests {
         let none = Kept { at: 1000, way: Kept::WAY, ..Default::default() };
         // There are better ways now, for whatever could be better.
         let old = |lyrics| Kept { at: 1000, lyrics, ..Default::default() }.stale(1000);
-        assert!(old(None) && old(Lyrics::plain("a", "")) && !old(Some(Lyrics::default())) && !old(Lyrics::synced(lrc("[00:01.00]a"), "")));
+        assert!(old(None) && old(Lyrics::plain("a", "")) && !old(Some(Lyrics::default())) && old(Lyrics::synced(lrc("[00:01.00]a"), "")));
+        let words = ttml(r#"<body><p begin="1.0"><span begin="1.0" end="2.0">a</span></p>"#);
+        assert!(!old(Lyrics::synced(words.clone(), "")));
+        let kept = Kept { lyrics: Lyrics::synced(words, ""), ..Default::default() };
+        assert_eq!(serde_json::from_str::<Kept>(&serde_json::to_string(&kept).unwrap()).unwrap(), kept);
         assert!(!none.stale(1000) && !none.stale(1000 + Kept::PATIENCE - 1) && none.stale(1000 + Kept::PATIENCE) && none.stale(0));
         let found = Kept { lyrics: Some(Lyrics::default()), ..none };
         assert!(!found.stale(i64::MAX / 2));
