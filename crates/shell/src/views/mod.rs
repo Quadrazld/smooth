@@ -48,6 +48,7 @@ pub mod topic {
     /// Another line of a song, or other words. The pill hears of it as `PILL`, if it shows them.
     pub const LYRICS: u32 = 1 << 26;
     pub const LAMPS: u32 = 1 << 27;
+    pub const VOICE: u32 = 1 << 28;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -91,6 +92,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::Battery) => BATTERIES,
+        What::Island(I::Discord) => VOICE,
         What::Island(I::Rates) | What::Widget(I::Rates) => RATES,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
@@ -108,7 +110,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW | ICONS,
         What::Tip(_) | What::Number(_) => 0,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | LAMPS,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | LAMPS | VOICE,
     }
 }
 

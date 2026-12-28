@@ -359,6 +359,13 @@ impl App {
                 self.pair_hue();
             }
             Act::HueForget => self.forget_hue(),
+            Act::DiscordAsk => {
+                self.commit_field();
+                self.ask_discord();
+            }
+            Act::DiscordForget => self.forget_discord(),
+            // What comes of it Discord says itself.
+            Act::DiscordSwitch(s) => self.switch_discord(s),
             // Only the song the click was meant for; what comes of it Aeri says itself.
             Act::Like(on) => {
                 if self.st.aeri_likes() == Some(!on) {
@@ -691,7 +698,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::Hue => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Hue | Field::Discord => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -705,6 +712,14 @@ impl App {
                 if self.st.cfg.hue.address != t {
                     self.st.lamps.said = "";
                     self.set(|c| c.hue.address = t);
+                }
+            }
+            Field::Discord => {
+                self.st.voice.odd_id = !t.is_empty() && smooth_core::discord::id(&t).is_none();
+                self.dirty |= topic::VOICE;
+                if !self.st.voice.odd_id && self.st.cfg.discord.client_id != t {
+                    self.set(|c| c.discord.client_id = t);
+                    self.leave_discord();
                 }
             }
             Field::Github => {

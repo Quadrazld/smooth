@@ -207,6 +207,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "weather" => What::Weather,
         "rates" => What::Island(Island::Rates),
         "battery" => What::Island(Island::Battery),
+        "discord" | "discord-muted" | "discord-deaf" | "discord-usual" | "discord-two" | "discord-four" | "discord-crowd" | "discord-wide" | "discord-long" | "discord-call" | "discord-news"
+        | "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => {
+            talk(st, name);
+            match name {
+                "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => What::Settings(Page::Feeds),
+                _ => What::Island(Island::Discord),
+            }
+        }
         "lights" => What::Island(Island::Lights),
         "lights-panel" | "lights-open" | "lights-lost" | "lights-stranger" | "lights-new" | "hue" | "hue-pairing" | "hue-paired" => {
             shine(st, name);
@@ -331,6 +339,55 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     }])
 }
 
+fn talk(st: &mut State, how: &str) {
+    use smooth_core::discord::{Face, Move, Room, Status, Why};
+    let v = &mut st.voice;
+    let long = how == "discord-long";
+    v.room = Some(Room {
+        server: (how != "discord-call").then(|| {
+            if matches!(how, "discord-usual" | "discord-wide") {
+                "Kahve Molası Sunucu".into()
+            } else if long {
+                "Perşembe Akşamı Oyun ve Sohbet Topluluğu".into()
+            } else {
+                "Oyun Gecesi".into()
+            }
+        }),
+        channel: if matches!(how, "discord-usual" | "discord-wide") {
+            "Gece Sohbet Odası 24".into()
+        } else if long {
+            "Uzun adlı genel sohbet kanalı 🎮".into()
+        } else {
+            "Genel".into()
+        },
+        muted: matches!(how, "discord-muted" | "discord-long" | "discord-deaf"),
+        deaf: how == "discord-deaf",
+        silenced: false,
+        people: match how {
+            "discord-two" => vec![("Ali", true), ("Sen", false)],
+            "discord-four" | "discord-crowd" => vec![("Ali", true), ("Veli", false), ("Ayşe", false), ("Can", true)],
+            "discord-wide" => vec![("Karanlık Şövalye 34", true), ("Uykucu Kaplumbağa", false), ("Mehmet Can Yılmaz 1", false), ("xX_GeceKuşu_06_Xx", true)],
+            _ => vec![],
+        }
+        .into_iter()
+        .map(|(n, speaks)| Face { name: n.into(), speaks })
+        .collect(),
+        more: if how == "discord-crowd" { 3 } else { 0 },
+    });
+    if how == "discord-news" {
+        for n in ["Ali", "Veli", "Ayşe"] {
+            v.notes.push(Move::Came, n, Instant::now(), Duration::from_secs(60));
+        }
+    }
+    st.cfg.discord.client_id = if how == "discord-new" { "".into() } else { "192741864418312192".into() };
+    v.saved = how == "discord-linked";
+    v.status = match how {
+        "discord-asks" => Some(Status::Asking),
+        "discord-linked" => Some(Status::Linked),
+        "discord-trouble" => Some(Status::Trouble(Why::Denied)),
+        _ => None,
+    };
+}
 /// A home with five lights, or what is said without them.
 fn shine(st: &mut State, how: &str) {
     use smooth_core::hue::{Group, Home, Light};

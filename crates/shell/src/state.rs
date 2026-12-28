@@ -119,6 +119,8 @@ pub enum Field {
     Calendar,
     /// The address of the bridge of Philips Hue.
     Hue,
+    /// The number of the application at Discord.
+    Discord,
     /// A file or address with limits.
     Limits,
     Name,
@@ -246,6 +248,9 @@ pub enum Act {
     LightGroup(String),
     HuePair,
     HueForget,
+    DiscordAsk,
+    DiscordForget,
+    DiscordSwitch(smooth_core::discord::Switch),
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
@@ -300,6 +305,21 @@ pub struct Lamps {
     pub trouble: Option<os::hue::Trouble>,
     /// The group whose lights are shown.
     pub open: Option<String>,
+}
+
+/// The voice channel one is in at Discord.
+#[derive(Clone, Debug, Default)]
+pub struct Voice {
+    /// There is something that lets us in.
+    pub saved: bool,
+    /// While there is a line to it, and why there is none any more.
+    pub status: Option<smooth_core::discord::Status>,
+    /// What was typed is not the number of an application.
+    pub odd_id: bool,
+    /// Said once, for the settings.
+    pub said: &'static str,
+    pub room: Option<smooth_core::discord::Room>,
+    pub notes: smooth_core::discord::Notes,
 }
 
 /// How far the search for the words of a song has come.
@@ -486,6 +506,7 @@ pub struct State {
     /// Whose volume the pill shows; `None` for that of the computer.
     pub volume_of: Option<String>,
     pub lamps: Lamps,
+    pub voice: Voice,
     /// What Aeri says, while we are connected to it.
     pub aeri: Option<smooth_core::aeri::Snapshot>,
     pub tray: Vec<os::tray::Icon>,
@@ -585,6 +606,7 @@ impl State {
             screen_tab: 0,
             sheet_by: (0.0, 0.0),
             lamps: Lamps::default(),
+            voice: Voice::default(),
             aeri: None,
             tray: vec![],
             weather: None,

@@ -81,6 +81,40 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
     }
 }
 
+/// The one thing that is sent rather than fetched: Discord's answer to "may I", to be turned into what lets us in. The address is
+/// written here and cannot be chosen, nor changed by the server. Gives the status and what was said, which is secret: it never goes into an error.
+pub fn discord_tokens(form: &str) -> Result<(u32, String)> {
+    const LIMIT: usize = 64 << 10;
+    unsafe {
+        let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
+        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
+        let c = Handle::new(WinHttpConnect(s.0, w!("discord.com"), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
+        let r = Handle::new(WinHttpOpenRequest(c.0, w!("POST"), w!("/api/oauth2/token"), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        let never = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+        WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&never.to_ne_bytes()))?;
+        let head: Vec<u16> = "Content-Type: application/x-www-form-urlencoded\r\n".encode_utf16().collect();
+        let n = form.len() as u32;
+        WinHttpSendRequest(r.0, Some(&head), Some(form.as_ptr() as _), n, n, 0)?;
+        WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
+        let (mut code, mut n) = (0u32, 4u32);
+        WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
+        let mut out = vec![];
+        let mut b = [0u8; 4096];
+        loop {
+            let mut n = 0;
+            WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)?;
+            if n == 0 {
+                return Ok((code, String::from_utf8_lossy(&out).into_owned()));
+            }
+            out.extend_from_slice(&b[..n as usize]);
+            if out.len() > LIMIT {
+                return Err(E_INVALIDARG.into());
+            }
+        }
+    }
+}
+
 /// What follows the host in a URL, as the path of a request: `:port` is dropped, a missing path
 /// becomes `/` (also before a query), and the `#fragment` is never sent.
 fn request_path(rest: &[u16]) -> Vec<u16> {
@@ -119,5 +153,13 @@ mod tests {
     fn only_https_is_fetched() {
         assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
         assert!(fetch("", 10, |_| {}).is_err());
+    }
+    /// Goes online: `cargo test -p smooth-platform -- --ignored discord_says_no`.
+    #[test]
+    #[ignore]
+    fn discord_says_no_to_nonsense() {
+        let (code, said) = discord_tokens("grant_type=refresh_token&refresh_token=nonsense&client_id=100000000000000000").unwrap();
+        println!("{code} {said}");
+        assert!((400..500).contains(&code) && said.contains("error"));
     }
 }

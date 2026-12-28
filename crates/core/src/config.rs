@@ -211,7 +211,7 @@ macro_rules! islands {
         }
     };
 }
-islands!(Status, Pill, Apps, Memory, Cpu, Disk, Network, Ai, Github, Rates, Battery, Lights, ScreenTime, Wallpaper, Tray, ShowDesktop);
+islands!(Status, Pill, Apps, Memory, Cpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Tray, ShowDesktop);
 
 impl Island {
     /// The pill and the apps are the bar itself; without room for all the rest goes first.
@@ -234,6 +234,7 @@ pub struct Config {
     pub feeds: Feeds,
     pub lyrics: LyricsCfg,
     pub hue: HueCfg,
+    pub discord: DiscordCfg,
     pub ai: Ai,
     /// Lines the user adds to the menus of apps.
     pub actions: Vec<Action>,
@@ -493,6 +494,26 @@ pub struct Feeds {
     pub clipboard: bool,
 }
 
+/// The voice channel. Whether it is wanted at all is whether its island is on a bar; what lets us in is in a file of its own, encrypted.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscordCfg {
+    /// Of the user's own application at Discord. Not a secret.
+    pub client_id: String,
+    /// Say who comes, who leaves, and that oneself has come.
+    pub joins: bool,
+    pub leaves: bool,
+    pub own: bool,
+    pub seconds: u64,
+    /// Who is there, and who speaks.
+    pub people: bool,
+}
+impl Default for DiscordCfg {
+    fn default() -> Self {
+        DiscordCfg { client_id: String::new(), joins: true, leaves: false, own: false, seconds: 4, people: true }
+    }
+}
+
 /// The bridge of Philips Hue. The key to it is not here but in a file of its own, encrypted.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -691,6 +712,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             lyrics: section(&t, "lyrics"),
             hue: section(&t, "hue"),
+            discord: section(&t, "discord"),
             ai: section(&t, "ai"),
             actions: t.get("actions").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.clone().try_into().ok()).collect(),
         };
@@ -729,6 +751,9 @@ impl Config {
         let mut seen = std::collections::HashSet::new();
         self.actions.retain(|a| !a.app.is_empty() && !a.label.is_empty() && !a.run.is_empty() && seen.insert((a.app.to_lowercase(), a.label.clone())));
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.discord.seconds = self.discord.seconds.clamp(2, 30);
+        // Whatever else was put here, such as the secret next to it on Discord's page, is not kept.
+        self.discord.client_id = crate::discord::id(&self.discord.client_id).unwrap_or("").to_owned();
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -971,6 +996,20 @@ mod tests {
         let c = Config::parse("[bar]\norder = [\"pill\"]\nall_screens = true\nother = [\"battery\"]\n[alerts]\nbattery = false");
         assert!(c.bar.shows(&[MAIN, SIDE], Island::Battery) && !c.alerts.battery);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn discord_is_only_there_when_wanted() {
+        let c = Config::default();
+        assert!(
+            !c.bar.shows(&[MAIN, SIDE], Island::Discord)
+                && c.discord == DiscordCfg { joins: true, seconds: 4, ..DiscordCfg { client_id: "".into(), joins: false, leaves: false, own: false, seconds: 0, people: true } }
+        );
+        let c = Config::parse("[bar]\norder = [\"discord\", \"pill\"]\n[discord]\nclient_id = \" 192741864418312192 \"\nseconds = 900\nleaves = true");
+        assert!(c.bar.shows(&[MAIN, SIDE], Island::Discord) && c.discord.leaves);
+        assert_eq!((c.discord.client_id.as_str(), c.discord.seconds), ("192741864418312192", 30));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // The secret, pasted into the wrong field.
+        assert_eq!(Config::parse("[discord]\nclient_id = \"nTfK3sPzQ8wVb1Xy7uLm2RcA9eHd5GjO\"").discord.client_id, "");
     }
     #[test]
     fn nobody_hears_what_is_playing_until_asked_to() {

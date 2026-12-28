@@ -67,6 +67,10 @@ pub enum Tick {
     Hop,
     /// The numbers of the screens go again.
     Numbers,
+    /// What the island of Discord says for a moment is over.
+    Voice,
+    /// Who speaks there now.
+    Voices,
     Switcher,
     Apps,
     Files,
@@ -108,6 +112,9 @@ struct TrayMenu {
 const GIVE_BACK: u32 = 3;
 /// Where the key to the lights is, encrypted by Windows.
 const HUE_KEY: &str = "hue.bin";
+const DISCORD_KEY: &str = "discord.bin";
+/// Who speaks is painted at most this often.
+const VOICES: Duration = Duration::from_millis(200);
 /// For so long what was changed here counts more than what the bridge says.
 const HUE_LATE: Duration = Duration::from_millis(2500);
 /// How long a login code is offered.
@@ -232,6 +239,21 @@ pub struct App {
     hue_number: u32,
     /// What was changed here, and when: what the bridge says of that is late for a moment.
     hue_turned: Vec<(smooth_core::hue::Target, Instant)>,
+    /// The line to Discord, and its number.
+    discord: Option<os::discord::Line>,
+    discord_number: u32,
+    discord_keep: os::discord::Keep,
+    /// The user is being asked by Discord. That goes on without the island, too.
+    discord_asks: bool,
+    /// Trying again would not help until something is changed.
+    discord_over: bool,
+    /// Its island was on a bar, and it had a window.
+    discord_shown: bool,
+    discord_runs: bool,
+    discord_people: bool,
+    /// Who speaks was shown just now, so the next change waits here.
+    discord_next: Option<smooth_core::discord::Room>,
+    discord_drawn: Instant,
     /// The line to Aeri, and the number of it, so that nothing late is heard from the one before.
     aeri: Option<os::aeri::Line>,
     aeri_number: u32,
@@ -328,6 +350,7 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.lamps.paired = file(HUE_KEY).exists();
+        st.voice.saved = file(DISCORD_KEY).exists();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         let to = Services {
@@ -379,6 +402,16 @@ impl App {
             hue: None,
             hue_number: 0,
             hue_turned: vec![],
+            discord: None,
+            discord_number: 0,
+            discord_keep: Default::default(),
+            discord_asks: false,
+            discord_over: false,
+            discord_shown: false,
+            discord_runs: false,
+            discord_people: false,
+            discord_next: None,
+            discord_drawn: Instant::now(),
             aeri: None,
             aeri_number: 0,
             aeri_silent: false,
@@ -581,6 +614,140 @@ impl App {
         self.hue = None;
         self.st.lamps = Lamps { paired: !gone, said: if gone { "Bağlantı kaldırıldı" } else { "Anahtar silinemedi, yeniden dene" }, ..Default::default() };
         self.dirty |= topic::LAMPS;
+    }
+    /// The line to Discord is there while its island is on a bar, or while Discord asks the user. Its thread sleeps until something happens.
+    fn follow_discord(&mut self) {
+        let shown = self.st.shows(Island::Discord);
+        if shown != self.discord_shown {
+            self.discord_shown = shown;
+            if !self.discord_asks {
+                (self.discord_over, self.st.voice.status) = (false, None);
+            }
+        }
+        let wanted = self.discord_asks || shown && self.st.voice.saved && !self.discord_over;
+        let id = smooth_core::discord::id(&self.st.cfg.discord.client_id).map(str::to_owned);
+        let Some(id) = id.filter(|_| wanted) else {
+            if self.discord.take().is_some() {
+                self.st.voice.status = self.st.voice.status.filter(|_| self.discord_over);
+                self.no_voice();
+            }
+            return;
+        };
+        let people = self.st.cfg.discord.people;
+        if let Some(d) = &self.discord {
+            if self.discord_people != people {
+                self.discord_people = people;
+                d.show_people(people);
+            }
+            return;
+        }
+        self.discord_number = self.discord_number.wrapping_add(1);
+        let (n, link) = (self.discord_number, std::sync::Mutex::new(self.link.clone()));
+        let with = if self.discord_asks { os::discord::With::Ask } else { os::discord::With::Kept };
+        let post = std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Discord(n, h)));
+        self.discord_runs = false;
+        self.discord = os::discord::open(&id, with, file(DISCORD_KEY), self.discord_keep.clone(), post);
+        self.discord_people = people;
+        if let Some(d) = &self.discord {
+            d.show_people(people);
+        } else {
+            (self.discord_asks, self.discord_over) = (false, true);
+        }
+        self.st.voice.status = Some(smooth_core::discord::Status::Linking);
+        self.dirty |= topic::VOICE;
+    }
+    fn show_voice(&mut self, r: smooth_core::discord::Room) {
+        self.cancel(Tick::Voices);
+        (self.st.voice.room, self.discord_next, self.discord_drawn) = (Some(r), None, Instant::now());
+        self.dirty |= topic::VOICE;
+    }
+    fn no_voice(&mut self) {
+        self.st.voice.room = None;
+        self.discord_next = None;
+        self.cancel(Tick::Voices);
+        self.st.voice.notes.clear();
+        self.cancel(Tick::Voice);
+        self.dirty |= topic::VOICE;
+    }
+    fn voice_ends(&mut self) {
+        self.cancel(Tick::Voice);
+        if let Some(t) = self.st.voice.notes.until() {
+            self.at(Tick::Voice, t);
+        }
+    }
+    fn discord_said(&mut self, h: os::discord::Heard) {
+        use os::discord::Heard;
+        use smooth_core::discord::{Heard as Said, Move, Status};
+        if !matches!(h, Heard::Said(Said::Room(_))) {
+            self.dirty |= topic::VOICE;
+        }
+        match h {
+            Heard::Saved => self.st.voice.saved = true,
+            Heard::Over => {
+                (self.discord, self.discord_asks, self.discord_over) = (None, false, true);
+                self.no_voice();
+            }
+            Heard::Said(Said::Status(s)) => {
+                self.st.voice.status = Some(s);
+                if s == Status::Linked {
+                    self.discord_asks = false;
+                    self.follow_discord();
+                }
+            }
+            Heard::Said(Said::Refused) => self.say("Discord izin vermedi", "Butonlar için Ayarlar'dan yetkiyi silip yeniden yetkilendir"),
+            Heard::Said(Said::Room(None)) => self.no_voice(),
+            Heard::Said(Said::Room(Some(r))) => {
+                let soon = self.discord_drawn + VOICES;
+                if soon > Instant::now() && self.st.voice.room.as_ref().is_some_and(|was| r.only_voices(was)) {
+                    self.discord_next = Some(r);
+                    self.at(Tick::Voices, soon);
+                } else {
+                    self.show_voice(r);
+                }
+            }
+            Heard::Said(Said::Moved { name, came, own }) => {
+                let c = &self.st.cfg.discord;
+                let (what, wanted) = match (came, own) {
+                    (_, true) => (Move::Own, c.own),
+                    (true, _) => (Move::Came, c.joins),
+                    _ => (Move::Left, c.leaves),
+                };
+                if own {
+                    // Who came to the channel before this one is no news here.
+                    self.st.voice.notes.clear();
+                }
+                if wanted {
+                    self.st.voice.notes.push(what, &name, Instant::now(), Duration::from_secs(c.seconds));
+                }
+                self.voice_ends();
+            }
+        }
+    }
+    /// The number of the application is another one now.
+    pub fn leave_discord(&mut self) {
+        (self.discord, self.discord_asks, self.discord_over) = (None, false, false);
+        (self.st.voice.status, self.st.voice.said) = (None, "");
+        self.no_voice();
+    }
+    pub fn ask_discord(&mut self) {
+        if self.st.cfg.discord.client_id.is_empty() || self.st.voice.odd_id {
+            return;
+        }
+        self.leave_discord();
+        self.discord_asks = true;
+        self.follow_discord();
+    }
+    pub fn switch_discord(&self, s: smooth_core::discord::Switch) {
+        if let Some(d) = &self.discord {
+            d.switch(s);
+        }
+    }
+    pub fn forget_discord(&mut self) {
+        self.leave_discord();
+        let gone = std::mem::take(&mut self.discord_keep).forget(&file(DISCORD_KEY)).is_ok();
+        self.st.voice.saved = !gone;
+        self.discord_over = !gone;
+        self.st.voice.said = if gone { "Yetki bu bilgisayardan silindi" } else { "Yetki dosyası silinemedi, yeniden dene" };
     }
     /// We are connected to Aeri only while it is the player and can be seen as that, in the pill or in its card, or
     /// somebody turns its volume: as long as anybody listens, it says every second where the song is.
@@ -831,6 +998,7 @@ impl App {
         self.follow_words(home, playing);
         self.follow_aeri();
         self.follow_hue();
+        self.follow_discord();
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
@@ -944,6 +1112,18 @@ impl App {
             Tick::Numbers => {
                 self.shown.numbers = false;
                 self.dirty |= topic::VIEW;
+            }
+            Tick::Voice => {
+                let time = Duration::from_secs(self.st.cfg.discord.seconds);
+                if self.st.voice.notes.tick(Instant::now(), time) {
+                    self.dirty |= topic::VOICE;
+                }
+                self.voice_ends();
+            }
+            Tick::Voices => {
+                if let Some(r) = self.discord_next.take() {
+                    self.show_voice(r);
+                }
             }
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
@@ -1312,6 +1492,11 @@ impl App {
             Msg::Hue(n, h) => {
                 if self.hue.is_some() && n == self.hue_number {
                     self.hue_said(h);
+                }
+            }
+            Msg::Discord(n, h) => {
+                if self.discord.is_some() && n == self.discord_number {
+                    self.discord_said(h);
                 }
             }
             Msg::Paired(r) => self.paired(r),
@@ -1842,6 +2027,14 @@ impl App {
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let list = self.lister.list();
+        if let Some(d) = &self.discord {
+            // It has just been started, so there is no need to wait for the next try.
+            let runs = list.iter().any(|w| w.exe.rsplit('\\').next().is_some_and(|n| n.get(..7).is_some_and(|n| n.eq_ignore_ascii_case("discord"))));
+            if runs && !self.discord_runs {
+                d.try_now();
+            }
+            self.discord_runs = runs;
+        }
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
@@ -2207,9 +2400,10 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Hue, &c.hue.address)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Hue, &c.hue.address), (Field::Discord, &c.discord.client_id)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                (self.st.voice.odd_id, self.st.voice.said) = (false, "");
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }

@@ -64,6 +64,7 @@ pub enum Msg {
     Rates(Option<Rates>),
     /// From the line to the bridge with that number.
     Hue(u32, os::hue::Heard),
+    Discord(u32, os::discord::Heard),
     /// We are known to the bridge now, or why not.
     Paired(Result<smooth_core::hue::Secret, os::hue::NoPair>),
     /// And whether somebody wanted to know.

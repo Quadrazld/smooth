@@ -108,6 +108,9 @@ tell its level is not there. *Settings → Notifications* has the switch for a w
 Turn on *Settings → Bar → Islands → Işıklar* for the rooms and zones of a Philips Hue bridge: a switch and a slider for each, and for each of their lights
 behind a click. Type the address of the bridge under *Settings → Weather and accounts* first and pair it there.
 
+The *Discord* island (*Settings → Hava durumu, hesaplar → Discord*) shows the server, the channel while you are in a voice channel with up to four of the people in it and who of them speaks, says who joins, and has buttons to mute and deafen yourself. It needs an application of your own:
+create one at [discord.com/developers](https://discord.com/developers/applications), switch on *Public Client* on its *OAuth2* page, add the redirect `http://127.0.0.1`, copy the *Client ID* into the settings and press *Yetkilendir*. No secret is needed.
+
 To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
 Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
@@ -170,6 +173,7 @@ There is no telemetry and no account. Smooth talks to the network only for what 
 | Exchange rates and gold | nothing about you or your computer, to [Truncgil](https://finans.truncgil.com), while the *Kurlar* island is on the bar |
 | Song lyrics | artist, title and length of the song that is playing, to [LRCLIB](https://lrclib.net) and, if it does not have them, to [Unison](https://unison.betterlyrics.org); only for the players you choose. In a browser that is every video of up to 15 minutes |
 | Philips Hue | what you do to your lights, to the bridge in your own network whose address you type, while the panel of the *Işıklar* island is open; nothing beyond it |
+| Discord | nothing about you; only the permission you gave is fetched and renewed once a week at discord.com, while the *Discord* island is on. The rest is talk with the Discord program on this computer |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
 

@@ -199,6 +199,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Rates => "Kurlar",
         Island::Battery => "Pil",
         Island::Lights => "Işıklar",
+        Island::Discord => "Discord",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
@@ -211,6 +212,7 @@ fn island_sub(i: Island) -> &'static str {
         Island::Rates => "15 dakikada bir finans.truncgil.com'a sorar",
         Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
         Island::Lights => "Philips Hue. Köprüye yalnızca paneli açıkken bağlanır",
+        Island::Discord => "Ses kanalındayken görünür. Hesaplar sayfasından yetkilendir",
         _ => "",
     }
 }
@@ -227,6 +229,50 @@ fn players(st: &State) -> Vec<(String, String)> {
         }
     }
     all
+}
+
+/// The voice channel at Discord: the island, what lets us in, and what is said there.
+fn discord(l: &mut List) {
+    use smooth_core::discord::Status;
+    let st = l.ui.st;
+    let (cfg, v) = (&st.cfg.discord, &st.voice);
+    l.section("Discord");
+    let shown = st.shows(Island::Discord);
+    let (screens, chosen): (Vec<Screen>, _) = (st.displays.iter().map(|s| s.1).collect(), st.chosen_screen());
+    let turn = move |c: &mut Config| {
+        if shown {
+            screens.iter().for_each(|s| c.bar.put(*s, Island::Discord, Seated::Off));
+        } else {
+            c.bar.put(chosen, Island::Discord, Seated::Middle);
+        }
+    };
+    l.switch("Ses kanalı adası", "Ses kanalındayken sunucuyu, odayı ve mikrofonu gösterir", shown, Act::Set(Rc::new(turn)));
+    l.field("Discord uygulama kimliği (Client ID)", "Developer Portal'da, uygulamanın OAuth2 sayfasında yazar", Field::Discord, "192741864418312192");
+    let (title, said) = match v.status {
+        _ if v.odd_id => ("Kimlik yanlış", "17-20 haneli bir sayı olmalı. Client Secret'ı buraya yazma"),
+        _ if cfg.client_id.is_empty() => ("Ayarlanmadı", "Önce uygulama kimliğini yaz"),
+        Some(Status::Closed) if !v.saved => (Status::Closed.title(), "Discord'u aç, sonra yeniden Yetkilendir'e bas"),
+        Some(s) => (s.title(), s.said()),
+        None if v.saved => ("Yetki var", "Ada açılınca bağlanır"),
+        None => (Status::NoAccess.title(), Status::NoAccess.said()),
+    };
+    let said = if v.said.is_empty() { said } else { v.said };
+    match v.status {
+        _ if cfg.client_id.is_empty() || v.odd_id => drop(l.row(title, said, 0.0)),
+        Some(Status::Asking) => l.button(title, said, "Yeniden sor", Act::DiscordAsk),
+        Some(Status::Linked | Status::Linking) => drop(l.row(title, said, 0.0)),
+        Some(Status::Closed) | None if v.saved => drop(l.row(title, said, 0.0)),
+        _ => l.button(title, said, "Yetkilendir", Act::DiscordAsk),
+    }
+    if v.saved {
+        l.button("Saklı yetki", "Bu bilgisayarda şifreli durur", "Yetkiyi sil", Act::DiscordForget);
+    }
+    l.toggle("Kanaldakileri göster", "En fazla dört kişi, konuşanın yanında yeşil nokta", cfg.people, |c| c.discord.people ^= true);
+    l.toggle("Katılanları bildir", "", cfg.joins, |c| c.discord.joins ^= true);
+    l.toggle("Ayrılanları bildir", "", cfg.leaves, |c| c.discord.leaves ^= true);
+    l.toggle("Kendi katılışımı bildir", "", cfg.own, |c| c.discord.own ^= true);
+    l.pick("Bildirim süresi", "", picks!(cfg.seconds, discord.seconds; "2 sn" => 2, "4 sn" => 4, "6 sn" => 6, "10 sn" => 10));
+    l.note("Yalnızca bu bilgisayardaki Discord uygulamasıyla konuşulur; adadaki butonlar yalnızca mikrofonunu ve sesini açıp kapatır. Dikkat: butonla kapattıysan Smooth kapanınca Discord eski haline, yani açığa dönebilir. Client Secret gerekmez. Yetkiyi silince buradan gider, Discord'da Ayarlar > Yetkili Uygulamalar'dan da kaldırabilirsin.");
 }
 
 fn rows(l: &mut List, p: Page) {
@@ -532,6 +578,7 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Eşleşmedi", if k.said.is_empty() { "Önce Eşleştir'e, sonra köprünün düğmesine bas" } else { k.said }, "Eşleştir", Act::HuePair);
             }
             l.note("Yalnızca ev ağındaki bu adrese bağlanılır. Köprünün sertifikası eşleşirken kaydedilir ve her bağlantıda karşılaştırılır; anahtar bu bilgisayarda şifreli durur. Bağlantıyı kaldırınca buradan silinir, köprünün kendi listesinde kalır.");
+            discord(l);
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
@@ -543,6 +590,7 @@ fn rows(l: &mut List, p: Page) {
             l.note("Kurlar adasını çubuğa eklerseniz dolar, euro ve gram altın fiyatları finans.truncgil.com adresinden alınır. Ada kapalıyken istek yapılmaz.");
             l.note("Şarkı sözlerini açarsanız çalan şarkının adı, sanatçısı ve süresi lrclib.net adresine, orada yoksa unison.betterlyrics.org adresine sorulur. Yalnızca seçtiğiniz uygulamalar için; tarayıcı seçiliyse 15 dakikaya kadar her video sorulur. Kapalıyken istek yapılmaz.");
             l.note("Philips Hue köprüsüyle yalnızca Işıklar paneli açıkken ve eşleştirirken konuşulur. Bağlantı ev ağınızda kalır, internete çıkmaz.");
+            l.note("Discord adası bu bilgisayardaki Discord uygulamasıyla konuşur. İnternete yalnızca yetki alırken ve haftada bir yenilerken çıkar, o da discord.com adresine. Ada kapalıyken bağlantı yoktur.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

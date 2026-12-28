@@ -9,7 +9,6 @@ use std::ffi::c_void;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use windows::core::*;
-use windows::Win32::Foundation::{LocalFree, HLOCAL};
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::Security::Cryptography::*;
 
@@ -340,30 +339,14 @@ fn serve(b: &Bridge, rx: &Receiver<Order>, post: &Post<Heard>) {
     }
 }
 
-// Keeping the key. Windows encrypts it for this user of this computer.
+// Keeping the key.
 
-fn blob(b: &[u8]) -> CRYPT_INTEGER_BLOB {
-    CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 }
-}
-const PURPOSE: &[u8] = b"Smooth: Philips Hue";
-fn taken(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
-    unsafe {
-        // SAFETY: Windows made it that long, and leaves it to us.
-        let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
-        let _ = LocalFree(Some(HLOCAL(out.pbData as _)));
-        v
-    }
-}
+const PURPOSE: &str = "Smooth: Philips Hue";
 pub fn lock(s: &Secret) -> Option<Vec<u8>> {
-    let plain = s.write();
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    unsafe { CryptProtectData(&blob(&plain), None, Some(&blob(PURPOSE)), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out).ok()? };
-    Some(taken(out))
+    crate::vault::lock(&s.write(), PURPOSE)
 }
 pub fn unlock(b: &[u8]) -> Option<Secret> {
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    unsafe { CryptUnprotectData(&blob(b), None, Some(&blob(PURPOSE)), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out).ok()? };
-    Secret::read(&taken(out))
+    Secret::read(&crate::vault::unlock(b, PURPOSE)?)
 }
 
 #[cfg(test)]

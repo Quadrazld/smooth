@@ -155,7 +155,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray | Island::Battery => None,
+        Island::Status | Island::Apps | Island::Tray | Island::Battery | Island::Discord => None,
     }
 }
 
@@ -316,6 +316,111 @@ fn batteries(f: &mut Flow, st: &State) {
     }
     f.gap(5.0);
 }
+/// The voice channel at Discord, with a button each for the microphone and for all sound. Outside of one the island has no width and is not there.
+fn voice(f: &mut Flow, st: &State) {
+    use smooth_core::discord::Switch;
+    let Some(room) = &st.voice.room else { return };
+    // Room for the twenty letters names usually have at most, and for one of those with what they did.
+    const MOST: f32 = 180.0;
+    const NEWS: f32 = 270.0;
+    const BUTTON: f32 = 30.0;
+    let news = st.voice.notes.shown().map(|n| n.text());
+    let wide = |s: &str, size: f32, weight: u16| f.sh.measure(s, size, weight, None).0.ceil() + 1.0;
+    let names = wide(&room.channel, 13.0, 600).max(room.server.as_ref().map_or(0.0, |s| wide(s, 10.5, 400))).min(MOST);
+    // News may make it wider, never narrower: its neighbours move enough as it is.
+    let w = news.as_ref().map_or(names, |n| wide(n, 13.0, 600).min(NEWS).max(names));
+    f.gap(6.0);
+    f.add(w + 18.0, |ui, r| {
+        let c = ui.c;
+        let place = room.server.iter().chain([&room.channel]).map(String::as_str).collect::<Vec<_>>().join(" · ");
+        let s = ui.spot(r.inset(0.0, 4.0), "Discord", 16.0, Act::None);
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.detail = news.as_ref().map_or(place.clone(), |n| format!("{n}. {place}"));
+        s.tip = Some(place);
+        let q = r.inset(9.0, 0.0);
+        match (&news, &room.server) {
+            (Some(n), _) => ui.text(n, q, 13.0, 600, c.text),
+            (None, Some(server)) => {
+                ui.text(server, rect(q.x, q.y + 4.0, q.w, 14.0), 10.5, 400, c.dim);
+                ui.text(&room.channel, rect(q.x, q.y + 17.0, q.w, 18.0), 13.0, 600, c.text);
+            }
+            _ => ui.text(&room.channel, q, 13.0, 600, c.text),
+        }
+    });
+    people(f, room);
+    let mic = match (room.muted, room.silenced) {
+        (true, true) => "Sunucu mikrofonunu kapattı",
+        (true, _) => "Mikrofonu aç",
+        _ => "Mikrofonu kapat",
+    };
+    let ears = if room.deaf { "Sağırlaştırmayı kaldır" } else { "Sağırlaştır" };
+    for (which, off, said) in [(Switch::Mic, room.muted, mic), (Switch::Ears, room.deaf, ears)] {
+        f.add(BUTTON, |ui, r| {
+            let col = if off { ui.c.bad } else { ui.c.text };
+            let glyph = match which {
+                Switch::Mic if off => g::MIC_OFF,
+                Switch::Mic => g::MIC,
+                Switch::Ears => g::HEADPHONES,
+            };
+            ui.p.icon(glyph, r, 16.0, col);
+            if which == Switch::Ears && off {
+                // There is no such glyph, so it gets the line of the other one.
+                let a = r.center(15.0, 15.0);
+                ui.p.line((a.x, a.y), (a.right(), a.bottom()), 1.2, col);
+            }
+            let s = ui.spot(r.inset(0.0, 5.0), said, 15.0, Act::DiscordSwitch(which));
+            s.alt = Act::Open(What::Menu(Menu::Bar));
+            s.tip = Some(said.into());
+        });
+    }
+    f.gap(6.0);
+}
+/// Who is there, two above each other, with a green dot at those who speak.
+fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
+    const MOST: f32 = 128.0;
+    const DOT: f32 = 12.0;
+    const ROW: f32 = 15.0;
+    if room.people.is_empty() {
+        return;
+    }
+    let from = f.x;
+    for (n, pair) in room.people.chunks(2).enumerate() {
+        f.gap(if n > 0 { 9.0 } else { 2.0 });
+        let w = pair.iter().map(|p| f.sh.measure(&p.name, 11.5, 500, None).0.ceil() + 1.0).fold(0.0, f32::max).min(MOST);
+        f.add(DOT + w, |ui, r| {
+            let c = ui.c;
+            // One alone is in the middle, unless there is another pair to line up with.
+            let top = r.cy() - if room.people.len() == 1 { ROW / 2.0 } else { ROW };
+            for (i, p) in pair.iter().enumerate() {
+                let q = rect(r.x, top + i as f32 * ROW, r.w, ROW);
+                // Full while they speak, else only its edge, as Discord does it.
+                let dot = rect(q.x, q.cy() - 3.5, 8.0, 8.0);
+                if p.speaks {
+                    ui.p.fill(dot, 4.0, c.good);
+                } else {
+                    ui.p.stroke(dot, 4.0, 1.3, c.dim);
+                }
+                ui.text(&p.name, rect(q.x + DOT, q.y, w, ROW), 11.5, 500, if p.speaks { c.text } else { c.dim });
+            }
+        });
+    }
+    if room.more > 0 {
+        f.gap(6.0);
+        f.text(&format!("+{}", room.more), 11.5, 600, f.c.dim);
+    }
+    let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+    if let Some(ui) = &mut f.ui {
+        let mut all: Vec<_> = room.people.iter().map(|p| p.name.clone()).collect();
+        if room.more > 0 {
+            all.push(format!("{} kişi daha", room.more));
+        }
+        let s = ui.spot(r, "Kanaldakiler", 12.0, Act::None);
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.detail = all.join(", ");
+        s.tip = Some(s.detail.clone());
+    }
+    f.gap(4.0);
+}
 fn device_glyph(k: Device) -> char {
     match k {
         Device::Headset => g::HEADPHONES,
@@ -346,6 +451,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Battery => return batteries(f, st),
+        Island::Discord => return voice(f, st),
         Island::Lights => return f.add(H, |ui, r| ui.p.icon(g::LAMP, r, 18.0, c.text)),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {

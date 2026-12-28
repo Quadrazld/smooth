@@ -334,6 +334,28 @@ this user (DPAPI), and nowhere else: not in the settings, not in a log.
 A slider sends at most five levels a second for a light and two and a half for a group, since a group makes the bridge speak to every lamp in it. Those in between are dropped, the last never is. The bridge
 takes 0 for its darkest, so the slider ends at 1 %, and off is only what the switch says.
 
+## The voice channel
+
+The Discord island shows the server, the channel and the microphone while one is in a voice channel, and for a moment who came. Outside of one it has no width and is not there, like the tray without icons.
+All of it comes from Discord's own local RPC (`core/discord.rs` decides what is said, `platform/discord.rs` carries it), through the pipe `discord-ipc-0` to `-9`. No other way is used. The only things ever changed there are our own microphone and sound, by the two buttons on the island.
+They show what Discord answers, not what was clicked. Discord ties such a change to the program that made it: other programs cannot change voice settings meanwhile, and when Smooth goes, they fall back to what they were before.
+
+The line exists only while the island is on a bar and there is a permission, or while Discord asks for one. Its thread waits for the pipe and for us at once and wakes for nothing else. Without Discord it looks for
+the pipe after 30 s, then ever more seldom, down to every five minutes, and at once when a window of Discord appears. An answer that needs nobody has 15 seconds; the one to the question in Discord has no limit.
+
+The application at Discord is the user's own, since `rpc` is given to unapproved applications only for their owner and testers. Smooth asks for `rpc`, `rpc.voice.read` and `rpc.voice.write`, and proves itself with PKCE instead of a
+secret, which a program anybody can read could not keep; so the application has to be a public client. The tokens are in `discord.bin`, encrypted by Windows for this user (DPAPI, `platform/vault.rs`). They are renewed a day
+before their week is over, on the way in, and once if they are refused; after that it is said in the settings and nothing is tried until something changes. Deleting them takes the same lock as writing, so a late answer cannot bring them back.
+
+`web.rs` only fetches, with one exception: `discord_tokens` posts a form to `https://discord.com/api/oauth2/token`. The address is written there, redirects and cookies are off, and at most 64 KB are read.
+
+What comes in is not trusted. A frame over 1 MB ends the connection, odd JSON is nothing, names lose their control characters and end after 64, and at most 512 people and 32 servers are remembered. We listen to a channel before asking who is in it,
+so nobody is missed, and those who were there are no news. One notice is shown and at most one of each kind waits; people who do the same meanwhile are counted in it, and it stays no longer than three times its time.
+Up to four of those who are there are shown, with a ring each that is a green dot while they speak. They keep their places; somebody else who speaks takes that of who has been silent for longest, and we ourselves are the first to make room. Discord says when each begins and stops,
+only while that is wanted, and the island is painted for it at most five times a second. The dot does not blink, which would need painting all the time.
+
+A copy with `SMOOTH_TEST` looks for `smooth-test-discord-0` instead, so that a script can play Discord and the real one is left alone.
+
 ## Batteries of devices
 
 A wrong level is worse than none, so `core/battery.rs` turns away whatever it does not fully understand, and what has no known battery is not shown.
@@ -397,6 +419,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 |---|---|
 | `config.toml` | settings; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
+| `discord.bin` | what lets Smooth in at Discord, encrypted; of no use on another computer |
 | `stash` | the pictures that were copied |
 | `lyrics` | the words of songs, a file each, and by how much they are late |
 | `taskbar.txt` | there only while the taskbar is hidden |
