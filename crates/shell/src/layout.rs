@@ -16,7 +16,8 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let order = st.cfg.bar.order_for(ctx.monitor == st.main);
+    let screen = st.screen_of(ctx.monitor);
+    let order = st.cfg.bar.order_for(screen);
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -39,22 +40,28 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
-    let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
-    // On another screen, islands can sit at its edges, leaving the middle free; the rest stay in a row in the middle.
-    let (main, width) = (ctx.monitor == st.main, ctx.w);
-    let lay = |items: &[Item<Island>]| {
-        let on = |p: Option<Pin>| -> Vec<Item<Island>> { items.iter().filter(|i| st.cfg.bar.pin_for(main, i.kind) == p).copied().collect() };
+    // Islands at the edges are not part of the row.
+    let pin = |i: Island| st.cfg.bar.pin_for(screen, i);
+    let last = items.iter().rposition(|i| i.kind == Island::ShowDesktop || pin(i.kind).is_none());
+    let corner = last.filter(|n| items[*n].kind == Island::ShowDesktop && pin(Island::ShowDesktop) != Some(Pin::Left)).map(|n| items.remove(n));
+    let corner = corner.map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
+    // Islands can sit at the edges, leaving the middle free; the rest stay in a row in the middle.
+    let width = ctx.w;
+    // `taken`: what the corner needs at the right edge.
+    let lay = |items: &[Item<Island>], taken: f32| {
+        let on = |p: Option<Pin>| -> Vec<Item<Island>> { items.iter().filter(|i| pin(i.kind) == p).copied().collect() };
         let mut out = row(&on(None), width, GAP);
-        out.extend(pinned(&on(Some(Pin::Left)), &on(Some(Pin::Right)), width, GAP, MARGIN));
+        out.extend(pinned(&on(Some(Pin::Left)), &[], width, GAP, MARGIN));
+        out.extend(pinned(&[], &on(Some(Pin::Right)), width - taken, GAP, MARGIN));
         out.sort_by(|a, b| a.x.total_cmp(&b.x));
         out
     };
-    let mut placed = lay(&items);
+    let mut placed = lay(&items, corner.map_or(0.0, |c| c.w + GAP));
     let corner = corner.filter(|c| {
         let room = placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x);
         if !room {
             items.push(Item { kind: c.kind, w: c.w });
-            placed = lay(&items);
+            placed = lay(&items, 0.0);
         }
         room
     });
@@ -121,6 +128,10 @@ pub fn sheet(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
     let y = if st.cfg.bar.edge == Edge::Top { bar } else { MARGIN };
     smooth_core::layout::settle(middle(ctx, s), st.sheet_by, rect(MARGIN, y, ctx.w - 2.0 * MARGIN, ctx.h - bar - MARGIN))
 }
+/// Out of the way of the settings, and of the bar.
+pub fn corner(st: &State, s: (f32, f32)) -> Rect {
+    rect(24.0, if st.cfg.bar.edge == Edge::Top { STRIP + 24.0 } else { 24.0 }, s.0, s.1)
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -140,8 +151,8 @@ mod tests {
     fn tray_only_takes_space_for_visible_pins() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        let original = islands(&st, &sh, &mut ctx, None);
-        st.cfg.bar.toggle_tray_pin("app:chat:1");
+        let (original, main) = (islands(&st, &sh, &mut ctx, None), st.main_screen());
+        st.cfg.bar.toggle_tray_pin("app:chat:1", main);
         assert_eq!(islands(&st, &sh, &mut ctx, None), original);
         let mut icon = smooth_platform::tray::Icon::default();
         icon.pin_key = "app:chat:1".into();
@@ -156,7 +167,7 @@ mod tests {
         for i in 2..=30 {
             let mut other = st.tray[0].clone();
             other.pin_key = format!("app:chat:{i}");
-            st.cfg.bar.toggle_tray_pin(&other.pin_key);
+            st.cfg.bar.toggle_tray_pin(&other.pin_key, main);
             st.tray.push(other);
         }
         let width = bar::size(&st, &sh, ctx, Island::Tray).0;
@@ -240,6 +251,44 @@ mod tests {
         let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
+    }
+    #[test]
+    fn every_island_can_sit_anywhere_on_every_screen() {
+        use smooth_core::config::{Screen, Seated};
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        // The second one is the main one.
+        st.displays = vec![(7, Screen { key: "a", number: 2, main: true }), (8, Screen { key: "b", number: 1, main: false })];
+        (st.main, st.cfg.bar.tray_pins) = (7, vec!["a".into()]);
+        for (monitor, s) in st.displays.clone() {
+            ctx.monitor = monitor;
+            for i in Island::ALL.iter().copied() {
+                // One in the middle keeps it company.
+                let other = if i == Island::Cpu { Island::Memory } else { Island::Cpu };
+                st.cfg.bar.screens.clear();
+                st.cfg.bar.arrange(s, vec![other]);
+                let there = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).into_iter().find(|x| x.0 == i).map(|x| x.1);
+                assert_eq!(there(&st, &mut ctx), None);
+                st.cfg.bar.put(s, i, Seated::Left);
+                // Those with nothing to show are not there at all.
+                let Some(r) = there(&st, &mut ctx) else {
+                    assert!(matches!(i, Island::Tray | Island::Battery), "{i:?}");
+                    continue;
+                };
+                assert_eq!(r.x, MARGIN, "{i:?}");
+                st.cfg.bar.put(s, i, Seated::Right);
+                assert!((there(&st, &mut ctx).unwrap().right() - (ctx.w - MARGIN)).abs() <= 1.0, "{i:?}");
+                if i != Island::ShowDesktop {
+                    // The corner stays with the button for the desktop.
+                    st.cfg.bar.arrange(s, vec![other, Island::ShowDesktop, i]);
+                    let button = islands(&st, &sh, &mut ctx, None).into_iter().find(|x| x.0 == Island::ShowDesktop).unwrap().1;
+                    let r = there(&st, &mut ctx).unwrap();
+                    assert!(button.right() >= ctx.w - MARGIN - 1.0 && (r.right() + GAP - button.x).abs() <= 1.0, "{i:?}");
+                }
+                st.cfg.bar.put(s, i, Seated::Off);
+                assert_eq!(there(&st, &mut ctx), None);
+            }
+        }
     }
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {

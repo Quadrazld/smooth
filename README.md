@@ -94,6 +94,7 @@ Each of these can be handed back to Windows in the settings.
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 
+Each screen can have islands of its own, in the middle or at its edges: *Settings → Bar → Islands*, one tab for each screen.
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen.
 

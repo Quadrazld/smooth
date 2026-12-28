@@ -3,7 +3,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::cache::Cache;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Screen};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -46,6 +46,8 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// The number of a screen, for a moment.
+    Number(u32),
     Settings(Page),
     Welcome(u8),
 }
@@ -164,6 +166,10 @@ pub enum Act {
     None,
     /// Ask the devices for their battery now.
     AskBatteries,
+    /// Another screen in the settings.
+    Screen(u32),
+    /// Show on every screen which one it is.
+    Numbers,
     Open(What),
     Toggle(What),
     Close,
@@ -413,6 +419,10 @@ pub enum Pill {
 
 pub struct State {
     pub cfg: Config,
+    /// The screens with a bar, with what the system calls them. The main one is `main`.
+    pub displays: Vec<(isize, Screen)>,
+    /// The number of the one the settings are about, and of none if it has not been chosen.
+    pub screen_tab: u32,
     /// How far the settings were dragged from the middle, until the program ends.
     pub sheet_by: (f32, f32),
     pub look: os::util::SystemLook,
@@ -563,6 +573,8 @@ impl State {
             shot: None,
             volume_until: None,
             volume_of: None,
+            displays: vec![],
+            screen_tab: 0,
             sheet_by: (0.0, 0.0),
             lamps: Lamps::default(),
             aeri: None,
@@ -654,6 +666,20 @@ impl State {
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
+    }
+    pub fn screen_of(&self, monitor: isize) -> Screen {
+        self.displays.iter().find(|s| s.0 == monitor).map_or(Screen { key: "", number: 1, main: monitor == self.main }, |s| s.1)
+    }
+    pub fn main_screen(&self) -> Screen {
+        self.screen_of(self.main)
+    }
+    /// The screen the settings are about: the main one, unless another was chosen that is still there.
+    pub fn chosen_screen(&self) -> Screen {
+        self.displays.iter().map(|s| s.1).find(|s| s.number == self.screen_tab).unwrap_or_else(|| self.main_screen())
+    }
+    /// Is this island on any bar there is now?
+    pub fn shows(&self, i: Island) -> bool {
+        self.displays.iter().any(|s| self.cfg.bar.order_for(s.1).contains(&i))
     }
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {

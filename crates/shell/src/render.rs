@@ -175,7 +175,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 icon.image = Some(Arc::new(p));
                 st.tray.push(icon);
                 if matches!(i, 0 | 2 | 3) {
-                    st.cfg.bar.toggle_tray_pin(id);
+                    let main = st.main_screen();
+                    st.cfg.bar.toggle_tray_pin(id, main);
                 }
             }
             match name {
@@ -256,6 +257,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
+        // The settings of the bar with more than one screen, and what those say of themselves.
+        "screens" | "number" => {
+            use smooth_core::config::{Screen, Seated};
+            (st.main, st.displays) = (1, vec![(1, Screen { key: "G27Q2", number: 1, main: true }), (2, Screen { key: "ASUS VG249Q1A", number: 2, main: false })]);
+            st.cfg.bar.put(st.main_screen(), Island::Status, Seated::Right);
+            if name == "number" {
+                What::Number(1)
+            } else {
+                What::Settings(Page::Bar)
+            }
+        }
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),

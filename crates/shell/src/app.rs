@@ -12,7 +12,7 @@ use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::battery::{Heard, Held, Kind, Reading, Warned};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Screen, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version, UPDATES};
@@ -64,6 +64,8 @@ pub enum Tick {
     Haul,
     /// Icons of what is being started hop again.
     Hop,
+    /// The numbers of the screens go again.
+    Numbers,
     Switcher,
     Apps,
     Files,
@@ -781,7 +783,7 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && Island::ALL.iter().any(|i| measured(i) && self.st.cfg.bar.shows(*i));
+        let stats = widget.is_some_and(|i| measured(&i)) || bar && Island::ALL.iter().any(|i| measured(i) && self.st.shows(*i));
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -806,7 +808,7 @@ impl App {
         }
         // So are devices for their battery. With nothing to show the island is not there, although it is wanted.
         let wanted = |s: &Overlay| {
-            let mine = self.st.cfg.bar.order_for(s.ctx.monitor == self.st.main).contains(&Island::Battery);
+            let mine = self.st.cfg.bar.order_for(self.st.screen_of(s.ctx.monitor)).contains(&Island::Battery);
             s.side == Side::Here && mine && (self.st.gauges.is_empty() || s.surface(Slot::Bar(Island::Battery)).is_some())
         };
         if self.visible && !self.game && self.screens.iter().any(wanted) {
@@ -873,7 +875,7 @@ impl App {
                     _ => None,
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let disk_bar = bar && self.st.cfg.bar.shows(Island::Disk);
+                let disk_bar = bar && self.st.shows(Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -938,6 +940,10 @@ impl App {
                 }
             }
             Tick::Hop => self.hop(),
+            Tick::Numbers => {
+                self.shown.numbers = false;
+                self.dirty |= topic::VIEW;
+            }
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
                 self.apps_at = None;
@@ -1005,7 +1011,7 @@ impl App {
             Tick::Line => self.dirty |= topic::LYRICS | if self.st.cfg.lyrics.pill { topic::PILL } else { 0 },
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                self.after(Tick::Limits, if self.st.cfg.bar.shows(Island::Ai) { 60_000 } else { 600_000 });
+                self.after(Tick::Limits, if self.st.shows(Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -1641,6 +1647,25 @@ impl App {
             bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
         }
     }
+    /// Which screen is which: its number and its monitor. Says whether that is different from before.
+    fn tell_apart(&mut self) -> bool {
+        use smooth_core::config::{keep, screen_keys, screen_numbers};
+        let (order, found): (Vec<_>, Vec<_>) = power::in_order().into_iter().map(|s| (s.name, (s.monitor, s.path))).unzip();
+        let names: Vec<&str> = self.screens.iter().map(|s| s.m.name.as_str()).collect();
+        let (numbers, keys) = (screen_numbers(&names, &order), screen_keys(&found));
+        let key = |name: &str| order.iter().position(|o| o == name).map(|i| keys[i].as_str()).filter(|k| !k.is_empty()).map_or_else(|| keep(name), keep);
+        let now: Vec<_> = self.screens.iter().zip(numbers).map(|(s, number)| (s.m.id, Screen { key: key(&s.m.name), number, main: s.m.id == self.st.main })).collect();
+        if now == self.st.displays {
+            return false;
+        }
+        self.st.displays = now;
+        let all: Vec<Screen> = self.st.displays.iter().map(|s| s.1).collect();
+        if self.st.cfg.bar.adopt(&all) {
+            self.unsaved.config = true;
+            self.after(Tick::Save, 400);
+        }
+        true
+    }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
         for m in self.monitors() {
@@ -1651,6 +1676,7 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        self.tell_apart();
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k| k.starts_with("tray:"));
@@ -1668,6 +1694,9 @@ impl App {
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
         if same {
+            if self.tell_apart() {
+                self.dirty |= topic::ALL;
+            }
             if self.gfx.recover() {
                 for s in &mut self.screens {
                     s.recover_thumbs();
@@ -1944,7 +1973,7 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || under || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true) || under || cargo || self.shown.numbers || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
             if s.side != side {
@@ -2064,6 +2093,11 @@ impl App {
             let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
+        });
+        // On a bar without that island, from the middle of the edge.
+        let from = from.or_else(|| {
+            let c = self.screen(monitor)?.ctx;
+            Some(rect(c.w / 2.0, if self.st.cfg.bar.edge == Edge::Bottom { c.h } else { 0.0 }, 0.0, 0.0))
         });
         if self.game && matches!(what, What::Start | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
@@ -2676,7 +2710,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if (was.bar.order != now.bar.order || was.bar.other != now.bar.other || was.bar.disk != now.bar.disk) && now.bar.shows(Island::Disk) {
+        if (was.bar.order != now.bar.order || was.bar.other != now.bar.other || was.bar.screens != now.bar.screens || was.bar.disk != now.bar.disk) && self.st.shows(Island::Disk) {
             self.later(Tick::Stats, 0);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {

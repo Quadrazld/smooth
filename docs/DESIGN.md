@@ -185,6 +185,12 @@ reaches it), whether the pointer called it back, whether something of it is open
 
 - The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
+- Each screen has islands of its own, in `[bar.screens.G27Q2]`, by the name of the monitor: `order`, and `left` and `right` for those of them that sit at its edges.
+  With more than one screen each gets its entry as soon as it is seen (`Bar::adopt`), from what it shows then: the main one `bar.order`, the others `bar.other`. So
+  the one that is left when the main one is unplugged keeps its own. Entries of monitors that are not connected stay as they are. Two of the same model are told
+  apart by where they are plugged in. The last island of the main screen cannot be switched off, and a panel whose island is not on the bar floats.
+- The numbers are only what the settings show, the same as in the settings of Windows: the place among the active paths of `QueryDisplayConfig`. The name
+  `DISPLAY2` can belong to another.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away.

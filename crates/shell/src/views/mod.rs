@@ -71,6 +71,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
+        What::Number(n) => screen_name(st, *n),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -106,7 +107,7 @@ pub fn topics(w: &What) -> u32 {
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
-        What::Tip(_) => 0,
+        What::Tip(_) | What::Number(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | LAMPS,
     }
 }
@@ -179,6 +180,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
+        What::Number(_) => (190.0, 190.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
     }
@@ -191,6 +193,12 @@ pub fn flows(a: &What, b: &What) -> bool {
 /// A tip that names a colour shows it too.
 fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
+}
+
+/// What a screen is called wherever it can be chosen.
+pub fn screen_name(st: &State, number: u32) -> String {
+    let main = st.main_screen().number == number;
+    format!("Ekran {number}{}", if main { " (Ana)" } else { "" })
 }
 
 /// Corner radius of the glass.
@@ -225,6 +233,13 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);
             }
             ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
+        }
+        What::Number(n) => {
+            let mut a = ui.p.area();
+            let name = screen_name(ui.st, *n);
+            ui.center(&name, a.cut_bottom(46.0).inset(8.0, 0.0), 14.0, 600, ui.c.dim);
+            a.y += 10.0;
+            ui.center(&n.to_string(), a, 104.0, 700, ui.c.text)
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),

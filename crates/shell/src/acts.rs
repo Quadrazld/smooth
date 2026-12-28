@@ -189,6 +189,15 @@ impl App {
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
+            Act::Screen(n) => {
+                self.st.screen_tab = n;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Numbers => {
+                self.shown.numbers = true;
+                self.dirty |= topic::VIEW;
+                self.after(Tick::Numbers, 2500);
+            }
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {

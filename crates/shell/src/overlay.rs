@@ -122,6 +122,8 @@ pub struct Shown {
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
+    /// Every screen says which one it is.
+    pub numbers: bool,
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
@@ -347,7 +349,11 @@ impl Overlay {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
-        let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
+        let number = shown.numbers.then(|| What::Number(st.screen_of(self.m.id).number));
+        let tip = number.map(|what| Panel { what, monitor: self.m.id, from: rect(0.0, 0.0, 0.0, 0.0) }).or(tip);
+        // Not every screen has the island a panel grows out of. Then it floats.
+        let owner = panel.as_ref().and_then(|p| grows_from(st, &p.what)).filter(|i| st.cfg.bar.order_for(st.screen_of(self.m.id)).contains(i));
+        let grown = panel.as_ref().and_then(|p| Some((owner?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
@@ -439,6 +445,7 @@ impl Overlay {
             match &p.what {
                 w if stays(w) => layout::sheet(st, cx.ctx, s),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
+                What::Number(_) => layout::corner(st, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),

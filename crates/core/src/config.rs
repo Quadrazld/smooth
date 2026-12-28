@@ -89,54 +89,132 @@ impl Engine {
     }
 }
 
-/// An edge of the screen that an island of another screen's bar can be pinned to.
+/// An edge of the screen that an island can be pinned to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pin {
     Left,
     Right,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Island {
-    Status,
-    Pill,
-    Apps,
-    Memory,
-    Cpu,
-    Disk,
-    Network,
-    Ai,
-    Github,
-    Rates,
-    Battery,
-    Lights,
-    ScreenTime,
-    Wallpaper,
-    Tray,
-    ShowDesktop,
+/// A screen that has a bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Screen {
+    /// The monitor by its name, which its islands go by: it stays when the numbers change.
+    pub key: &'static str,
+    /// The one the settings of Windows show for it. The main screen need not be the first.
+    pub number: u32,
+    pub main: bool,
+}
+/// What monitors are called where it has to be told which is which, by the name each gives itself and its path in the system
+/// (`\\\\?\\DISPLAY#GBT2744#5&3f&1&UID33025#{…}`). One without a name goes by its model in the path. Of those with the same name the second is
+/// `G27Q2 (2)`; the path decides which that is, since the order in which Windows lists them changes with the main screen.
+pub fn screen_keys(found: &[(String, String)]) -> Vec<String> {
+    let own = |(name, path): &(String, String)| match name.trim() {
+        "" => path.split('#').nth(1).unwrap_or("").to_owned(),
+        n => n.to_owned(),
+    };
+    let names: Vec<String> = found.iter().map(own).collect();
+    let nth = |i: usize| (0..names.len()).filter(|j| names[*j] == names[i] && (&found[*j].1, *j) < (&found[i].1, i)).count() + 1;
+    names.iter().enumerate().map(|(i, n)| if n.is_empty() || nth(i) == 1 { n.clone() } else { format!("{n} ({})", nth(i)) }).collect()
+}
+/// A name for good. There are only as many as monitors were ever connected, and `Screen` can be copied that way.
+pub fn keep(name: &str) -> &'static str {
+    static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(vec![]);
+    let mut all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(k) = all.iter().find(|k| **k == name) {
+        return k;
+    }
+    let new: &'static str = Box::leak(name.into());
+    all.push(new);
+    new
+}
+/// The numbers of screens as the settings of Windows show them, by what the system calls the screens. That is the place in `order`, its
+/// list of the screens in use, and not the number in the name: `DISPLAY2` can be screen 1. For one that is not in the list the name has
+/// to do, and without a number of its own it gets the lowest that is free.
+pub fn screen_numbers(names: &[&str], order: &[String]) -> Vec<u32> {
+    let mut out: Vec<u32> = names.iter().map(|n| order.iter().position(|o| o == n).map_or(0, |i| i as u32 + 1)).collect();
+    for i in 0..out.len() {
+        if out[..i].contains(&out[i]) {
+            out[i] = 0;
+        }
+    }
+    for i in 0..out.len() {
+        if out[i] == 0 {
+            let own = names[i].to_ascii_uppercase().rsplit_once("DISPLAY").and_then(|x| x.1.parse().ok()).filter(|n| *n > 0 && !out.contains(n));
+            out[i] = own.unwrap_or(0);
+        }
+    }
+    for i in 0..out.len() {
+        if out[i] == 0 {
+            out[i] = (1..).find(|n| !out.contains(n)).unwrap_or(1);
+        }
+    }
+    out
 }
 
+/// The islands of one screen. Nothing is forced into them, so a screen may show only the clock.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Own {
+    pub order: Vec<Island>,
+    /// Of those: the ones that sit at the left edge of the screen, and at the right one. The rest stay in the middle.
+    pub left: Vec<Island>,
+    pub right: Vec<Island>,
+}
+impl Own {
+    fn repair(&mut self) {
+        once(&mut self.order);
+        once(&mut self.left);
+        once(&mut self.right);
+        self.left.retain(|i| self.order.contains(i));
+        self.right.retain(|i| self.order.contains(i) && !self.left.contains(i));
+    }
+}
+fn once(v: &mut Vec<Island>) {
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|i| seen.insert(*i));
+}
+/// Whether an island is on a screen, and where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seated {
+    Off,
+    Left,
+    Middle,
+    Right,
+}
+
+/// What cannot be read is left out by itself: a screen, or one of its islands.
+fn read_screens<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Own>, D::Error> {
+    let v = toml::Value::deserialize(d)?;
+    let list = |v: &toml::Value, k: &str| -> Option<Vec<Island>> {
+        let all = v.get(k)?.as_array()?;
+        let good: Vec<Island> = all.iter().filter_map(|i| i.clone().try_into().ok()).collect();
+        // Nothing but nonsense is not the wish for an empty bar.
+        (all.is_empty() || !good.is_empty()).then_some(good)
+    };
+    let one = |(k, v): (&String, &toml::Value)| {
+        let name = Some(k.trim()).filter(|k| !k.is_empty())?;
+        Some((name.to_owned(), Own { order: list(v, "order")?, left: list(v, "left").unwrap_or_default(), right: list(v, "right").unwrap_or_default() }))
+    };
+    Ok(v.as_table().into_iter().flatten().filter_map(one).collect())
+}
+
+/// `ALL` has every one of them by itself.
+macro_rules! islands {
+    ($($i:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        pub enum Island {
+            $($i),+
+        }
+        impl Island {
+            pub const ALL: &'static [Island] = &[$(Island::$i),+];
+        }
+    };
+}
+islands!(Status, Pill, Apps, Memory, Cpu, Disk, Network, Ai, Github, Rates, Battery, Lights, ScreenTime, Wallpaper, Tray, ShowDesktop);
+
 impl Island {
-    pub const ALL: &'static [Island] = &[
-        Island::Status,
-        Island::Pill,
-        Island::Apps,
-        Island::Memory,
-        Island::Cpu,
-        Island::Disk,
-        Island::Network,
-        Island::Ai,
-        Island::Github,
-        Island::Rates,
-        Island::Battery,
-        Island::Lights,
-        Island::ScreenTime,
-        Island::Wallpaper,
-        Island::Tray,
-        Island::ShowDesktop,
-    ];
-    /// The pill and the apps are the bar itself; the rest can be switched off.
+    /// The pill and the apps are the bar itself; without room for all the rest goes first.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
     }
@@ -200,10 +278,12 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
-    /// The islands of the bars on the screens other than the main one. `None`: the same as `order`. Unlike
-    /// `order` nothing is forced into it, so another screen may show only the clock, or nothing at all.
+    /// The islands of each screen, by the name of the monitor. What is said here goes before everything below, also on the main screen. A screen
+    /// that is not connected keeps its place in the list.
+    #[serde(deserialize_with = "read_screens")]
+    pub screens: BTreeMap<String, Own>,
+    /// For the screens other than the main one that are not in `screens`; from before each had its own. `None`: the same as `order`.
     pub other: Option<Vec<Island>>,
-    /// Of those on `other`: the ones that sit at the left edge of the screen, and at the right one. The rest stay in the middle.
     pub other_left: Vec<Island>,
     pub other_right: Vec<Island>,
     pub all_screens: bool,
@@ -230,54 +310,103 @@ pub struct Bar {
 }
 
 impl Bar {
-    /// The islands of the bar of a screen: the main one, or one of the others.
-    pub fn order_for(&self, main: bool) -> &[Island] {
-        match &self.other {
-            Some(other) if !main && self.all_screens => other,
+    /// Its own islands, if it has any. The main screen is never left without a bar, or nobody would find the settings again.
+    fn own_of(&self, s: Screen) -> Option<&Own> {
+        self.screens.get(s.key).filter(|o| !s.main || !o.order.is_empty())
+    }
+    /// The islands of the bar of a screen.
+    pub fn order_for(&self, s: Screen) -> &[Island] {
+        match (self.own_of(s), &self.other) {
+            (Some(own), _) => &own.order,
+            (None, Some(other)) if !s.main && self.all_screens => other,
             _ => &self.order,
         }
     }
-    /// The same list, to change it.
-    pub fn order_for_mut(&mut self, main: bool) -> &mut Vec<Island> {
-        match &mut self.other {
-            Some(other) if !main && self.all_screens => other,
-            _ => &mut self.order,
-        }
-    }
-    /// Where an island of the bar of another screen sits: at an edge, or `None` in the middle. The main screen has no edges.
-    pub fn pin_for(&self, main: bool, i: Island) -> Option<Pin> {
-        if main || !self.all_screens || self.other.is_none() {
-            return None;
-        }
-        if self.other_left.contains(&i) {
+    /// The edge an island sits at, or `None` in the middle.
+    pub fn pin_for(&self, s: Screen, i: Island) -> Option<Pin> {
+        let (left, right) = match self.own_of(s) {
+            Some(own) => (&own.left, &own.right),
+            None if !s.main && self.all_screens && self.other.is_some() => (&self.other_left, &self.other_right),
+            None => return None,
+        };
+        if left.contains(&i) {
             Some(Pin::Left)
-        } else if self.other_right.contains(&i) {
-            Some(Pin::Right)
         } else {
-            None
+            right.contains(&i).then_some(Pin::Right)
         }
     }
-    pub fn set_pin(&mut self, i: Island, pin: Option<Pin>) {
-        self.other_left.retain(|x| *x != i);
-        self.other_right.retain(|x| *x != i);
-        match pin {
-            Some(Pin::Left) => self.other_left.push(i),
-            Some(Pin::Right) => self.other_right.push(i),
-            None => {}
+    /// The islands of this screen alone, to change them. They start as what it shows now.
+    fn own(&mut self, s: Screen) -> &mut Own {
+        if self.own_of(s).is_none() {
+            let order = self.order_for(s).to_vec();
+            let at = |p: Pin| order.iter().copied().filter(|i| self.pin_for(s, *i) == Some(p)).collect();
+            let own = Own { left: at(Pin::Left), right: at(Pin::Right), order };
+            self.screens.insert(s.key.to_owned(), own);
+        }
+        self.screens.entry(s.key.to_owned()).or_default()
+    }
+    /// With more than one screen each gets a list of its own at once, from what it shows. Otherwise the one that is left when the main one
+    /// is unplugged would become the main one and take over what that showed. Says whether anything is new.
+    pub fn adopt(&mut self, screens: &[Screen]) -> bool {
+        let new: Vec<Screen> = screens.iter().copied().filter(|s| !self.screens.contains_key(s.key)).collect();
+        if screens.len() < 2 || new.is_empty() {
+            return false;
+        }
+        for s in &new {
+            // With nothing said about the others, they are like the main one.
+            let like = screens.iter().copied().find(|m| m.main).filter(|_| self.other.is_none()).unwrap_or(*s);
+            let own = self.own(like).clone();
+            self.screens.insert(s.key.to_owned(), own);
+        }
+        true
+    }
+    pub fn arrange(&mut self, s: Screen, order: Vec<Island>) {
+        let own = self.own(s);
+        own.order = order;
+        own.repair();
+    }
+    pub fn seat(&self, s: Screen, i: Island) -> Seated {
+        match (self.order_for(s).contains(&i), self.pin_for(s, i)) {
+            (false, _) => Seated::Off,
+            (true, Some(Pin::Left)) => Seated::Left,
+            (true, None) => Seated::Middle,
+            (true, Some(Pin::Right)) => Seated::Right,
         }
     }
-    /// Is the island on the bar of any screen? What it shows then has to be kept up to date.
-    pub fn shows(&self, i: Island) -> bool {
-        self.order.contains(&i) || self.all_screens && self.other.as_ref().is_some_and(|o| o.contains(&i))
+    /// The last one on the main screen cannot be switched off.
+    pub fn put(&mut self, s: Screen, i: Island, to: Seated) {
+        if self.seat(s, i) == to || to == Seated::Off && s.main && self.order_for(s).len() < 2 {
+            return;
+        }
+        let own = self.own(s);
+        for v in [&mut own.left, &mut own.right] {
+            v.retain(|x| *x != i);
+        }
+        match to {
+            Seated::Off => own.order.retain(|x| *x != i),
+            _ if !own.order.contains(&i) => own.order.push(i),
+            _ => {}
+        }
+        match to {
+            Seated::Left => own.left.push(i),
+            Seated::Right => own.right.push(i),
+            _ => {}
+        }
     }
-    pub fn toggle_tray_pin(&mut self, key: &str) {
+    /// Is the island on the bar of any of these? What it shows then has to be kept up to date.
+    pub fn shows(&self, screens: &[Screen], i: Island) -> bool {
+        screens.iter().any(|s| self.order_for(*s).contains(&i))
+    }
+    /// `main`: where the tray appears when it is nowhere to be seen.
+    pub fn toggle_tray_pin(&mut self, key: &str, main: Screen) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
+            if !self.order_for(main).contains(&Island::Tray) {
+                let own = if self.own_of(main).is_some() { &mut self.own(main).order } else { &mut self.order };
+                let at = own.iter().position(|i| *i == Island::Status).unwrap_or(0);
+                own.insert(at, Island::Tray);
             }
         }
     }
@@ -442,6 +571,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            screens: BTreeMap::new(),
             other: None,
             other_left: vec![],
             other_right: vec![],
@@ -559,17 +689,16 @@ impl Config {
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
         }
-        let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
+        once(&mut self.bar.order);
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        if let Some(other) = &mut self.bar.other {
-            let mut seen = std::collections::HashSet::new();
-            other.retain(|i| seen.insert(*i));
+        for v in [self.bar.other.as_mut(), Some(&mut self.bar.other_left), Some(&mut self.bar.other_right)].into_iter().flatten() {
+            once(v);
         }
+        self.bar.screens.values_mut().for_each(Own::repair);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -595,6 +724,12 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const MAIN: Screen = Screen { key: "G27Q2", number: 2, main: true };
+    const SIDE: Screen = Screen { key: "ASUS VG249Q1A", number: 1, main: false };
+    const THIRD: Screen = Screen { key: "3", number: 3, main: false };
+    fn again(c: &Config) -> Config {
+        Config::parse(&toml::to_string_pretty(c).unwrap())
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
@@ -622,79 +757,184 @@ mod tests {
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
         assert!(c.bar.tray_pins.is_empty() && !c.bar.order.contains(&Island::Tray));
-        c.bar.toggle_tray_pin("app:chat:1");
-        c.bar.toggle_tray_pin("guid:2222");
+        c.bar.toggle_tray_pin("app:chat:1", MAIN);
+        c.bar.toggle_tray_pin("guid:2222", MAIN);
         assert_eq!(c.bar.tray_pins, ["app:chat:1", "guid:2222"]);
         assert!(c.bar.order.windows(2).any(|pair| pair == [Island::Tray, Island::Status]));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
-        c.bar.toggle_tray_pin("app:chat:1");
+        c.bar.toggle_tray_pin("app:chat:1", MAIN);
         assert_eq!(c.bar.tray_pins, ["guid:2222"]);
         c.bar.order.rotate_left(1);
-        c.bar.toggle_tray_pin("guid:2222");
-        c.bar.toggle_tray_pin("app:chat:1");
+        c.bar.toggle_tray_pin("guid:2222", MAIN);
+        c.bar.toggle_tray_pin("app:chat:1", MAIN);
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
     }
     #[test]
-    fn another_screen_can_have_islands_of_its_own() {
+    fn screens_without_their_own_are_as_before() {
         let mut c = Config::parse("");
-        assert_eq!(c.bar.other, None);
         // Nothing set: every screen follows the main one.
-        assert_eq!((c.bar.order_for(true), c.bar.order_for(false)), (&c.bar.order[..], &c.bar.order[..]));
-        c.bar.other = Some(vec![Island::Status]);
-        assert_eq!(c.bar.order_for(false), [Island::Status]);
-        assert_eq!(c.bar.order_for(true), &c.bar.order[..]);
-        // Nothing is forced into the list of the other screens, not even the pill and the apps.
-        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
-        assert_eq!(Config::parse("[bar]\nother = [\"status\", \"status\"]").bar.other, Some(vec![Island::Status]));
-        assert_eq!(Config::parse("[bar]\nother = []").bar.other, Some(vec![]));
+        assert_eq!((c.bar.order_for(MAIN), c.bar.order_for(SIDE)), (&c.bar.order[..], &c.bar.order[..]));
+        c = Config::parse("[bar]\nother = [\"status\", \"cpu\", \"cpu\", \"memory\"]\nother_left = [\"status\", \"status\"]\nother_right = [\"memory\"]");
+        assert_eq!((c.bar.order_for(MAIN), c.bar.pin_for(MAIN, Island::Status)), (&c.bar.order[..], None));
+        // All of the others alike, whatever their number.
+        for s in [SIDE, THIRD] {
+            assert_eq!(c.bar.order_for(s), [Island::Status, Island::Cpu, Island::Memory]);
+            assert_eq!([Island::Status, Island::Cpu, Island::Memory].map(|i| c.bar.seat(s, i)), [Seated::Left, Seated::Middle, Seated::Right]);
+        }
+        assert_eq!((again(&c), c.bar.other_left.len()), (c.clone(), 1));
+        assert_eq!(Config::parse("[bar]\nother = []").bar.order_for(SIDE), []);
         // With one bar only, the list for the others means nothing.
         c.bar.all_screens = false;
-        assert_eq!(c.bar.order_for(false), &c.bar.order[..]);
+        assert_eq!(c.bar.order_for(SIDE), &c.bar.order[..]);
     }
     #[test]
-    fn islands_of_another_screen_can_sit_at_its_edges() {
-        let mut c = Config::parse("[bar]\nother = [\"status\", \"cpu\", \"memory\"]\nother_left = [\"status\"]\nother_right = [\"memory\"]");
-        assert_eq!(c.bar.pin_for(false, Island::Status), Some(Pin::Left));
-        assert_eq!(c.bar.pin_for(false, Island::Memory), Some(Pin::Right));
-        assert_eq!(c.bar.pin_for(false, Island::Cpu), None);
-        // The main screen keeps its row in the middle, and so does every screen without lists of its own.
-        assert_eq!(c.bar.pin_for(true, Island::Status), None);
-        c.bar.set_pin(Island::Status, Some(Pin::Right));
-        assert_eq!((c.bar.other_left.len(), c.bar.other_right.len()), (0, 2));
-        c.bar.set_pin(Island::Memory, None);
-        assert_eq!(c.bar.other_right, [Island::Status]);
-        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
-        c.bar.other = None;
-        assert_eq!(c.bar.pin_for(false, Island::Status), None);
+    fn the_old_lists_move_into_a_screen_with_its_first_change() {
+        let old = "[bar]\norder = [\"status\", \"pill\", \"apps\"]\nother = [\"status\", \"cpu\", \"memory\"]\nother_left = [\"status\"]\nother_right = [\"memory\"]";
+        let mut c = Config::parse(old);
+        c.bar.put(SIDE, Island::Cpu, Seated::Off);
+        assert_eq!(c.bar.screens[SIDE.key], Own { order: vec![Island::Status, Island::Memory], left: vec![Island::Status], right: vec![Island::Memory] });
+        // Nobody else notices, and what was there before is still there.
+        assert_eq!((c.bar.order_for(THIRD).len(), c.bar.order_for(MAIN).len()), (3, 3));
+        c.bar.put(MAIN, Island::Apps, Seated::Right);
+        assert_eq!((c.bar.seat(MAIN, Island::Apps), c.bar.pin_for(THIRD, Island::Apps)), (Seated::Right, None));
+        let was = Config::parse(old).bar;
+        assert_eq!((&c.bar.order, &c.bar.other, &c.bar.other_left), (&was.order, &was.other, &was.other_left));
+        assert_eq!(again(&c), c);
     }
     #[test]
-    fn what_is_on_any_bar_counts_as_shown() {
-        let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]\nother = [\"cpu\"]");
-        assert!(c.bar.shows(Island::Cpu) && c.bar.shows(Island::Pill) && !c.bar.shows(Island::Disk));
-        c.bar.order_for_mut(false).push(Island::Disk);
-        assert_eq!((c.bar.other.as_deref(), c.bar.order.len()), (Some(&[Island::Cpu, Island::Disk][..]), 3));
-        c.bar.order_for_mut(true).push(Island::Network);
-        assert_eq!(c.bar.order.last(), Some(&Island::Network));
-        c.bar.all_screens = false;
-        assert!(!c.bar.shows(Island::Cpu), "a screen that has no bar shows nothing");
-        c.bar.order_for_mut(false).push(Island::Github);
-        assert_eq!(c.bar.order.last(), Some(&Island::Github), "with one bar, there is one list");
+    fn a_screen_that_is_away_keeps_its_islands() {
+        let mut c = Config::parse("[bar.screens.\"3\"]\norder = [\"github\", \"pill\"]\nleft = [\"github\"]");
+        let kept = c.bar.screens["3"].clone();
+        // Only 1 and 2 are there, and get changed.
+        c.bar.arrange(SIDE, vec![Island::Pill]);
+        c.bar.put(MAIN, Island::Disk, Seated::Left);
+        assert!(!c.bar.shows(&[SIDE, MAIN], Island::Github), "nobody can see it now");
+        let c = again(&c);
+        assert_eq!(c.bar.screens["3"], kept);
+        assert_eq!((c.bar.seat(THIRD, Island::Github), c.bar.screens.len()), (Seated::Left, 3));
+        // It is the same screen when it is the main one.
+        assert_eq!(c.bar.order_for(Screen { main: true, ..THIRD }), [Island::Github, Island::Pill]);
+    }
+    #[test]
+    fn every_island_goes_everywhere() {
+        for i in Island::ALL.iter().copied() {
+            for to in [Seated::Left, Seated::Middle, Seated::Right] {
+                for s in [MAIN, SIDE] {
+                    let mut c = Config::default();
+                    c.bar.arrange(s, vec![Island::ALL[(i as usize + 1) % Island::ALL.len()]]);
+                    c.bar.put(s, i, to);
+                    let mut c = again(&c);
+                    assert!(c.bar.seat(s, i) == to && c.bar.shows(&[s], i), "{i:?} {to:?}");
+                    c.bar.put(s, i, Seated::Off);
+                    assert!(again(&c).bar.seat(s, i) == Seated::Off, "{i:?}");
+                }
+            }
+        }
+        let mut c = Config::default();
+        c.bar.arrange(THIRD, Island::ALL.to_vec());
+        assert_eq!(again(&c).bar.order_for(THIRD), Island::ALL);
+    }
+    #[test]
+    fn screens_are_repaired_one_by_one() {
+        let text = "[bar]\nicon_size = 20.0\n[bar.screens.1]\norder = [\"cpu\", \"cpu\", \"from-the-future\", 7, \"pill\"]\nleft = [\"cpu\", \"cpu\", \"disk\"]\nright = [\"cpu\", \"pill\"]
+[bar.screens.2]\norder = \"all\"\n[bar.screens.\" \"]\norder = [\"cpu\"]\n[bar.screens.left]\norder = [\"cpu\"]\n[bar.screens.5]\norder = []\n[bar.screens.6]\norder = [\"nonsense\"]\n";
+        let c = Config::parse(text);
+        assert_eq!(c.bar.screens.keys().collect::<Vec<_>>(), ["1", "5", "left"]);
+        assert_eq!(c.bar.screens["1"], Own { order: vec![Island::Cpu, Island::Pill], left: vec![Island::Cpu], right: vec![Island::Pill] });
+        assert_eq!((c.bar.icon_size, again(&c)), (20.0, c.clone()));
+        for bad in ["screens = 3", "screens = [1, 2]", "screens = { 1 = 2 }", "screens = { 1 = { left = [\"cpu\"] } }"] {
+            let c = Config::parse(&format!("[bar]\n{bad}\nicon_size = 20.0"));
+            assert!(c.bar.screens.is_empty() && c.bar.icon_size == 20.0, "{bad}");
+        }
+        // A bar may be empty, but not the one of the main screen.
+        let five = |main| Screen { key: "5", number: 5, main };
+        assert_eq!((c.bar.order_for(five(false)).len(), c.bar.order_for(five(true))), (0, &c.bar.order[..]));
+    }
+    #[test]
+    fn something_always_stays_on_the_main_screen() {
+        let mut c = Config::default();
+        for s in [MAIN, SIDE] {
+            for i in Island::ALL {
+                c.bar.put(s, *i, Seated::Off);
+            }
+        }
+        assert_eq!((c.bar.order_for(MAIN).len(), c.bar.order_for(SIDE).len()), (1, 0));
+    }
+    #[test]
+    fn islands_stay_with_their_monitor() {
+        let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]\nother = [\"cpu\", \"pill\"]\nother_left = [\"cpu\"]");
+        let before = [MAIN, SIDE].map(|s| c.bar.order_for(s).to_vec());
+        assert!(!c.bar.adopt(&[MAIN]) && c.bar.screens.is_empty(), "nothing to tell apart");
+        assert!(c.bar.adopt(&[MAIN, SIDE]) && !c.bar.adopt(&[MAIN, SIDE]));
+        assert_eq!([MAIN, SIDE].map(|s| c.bar.order_for(s).to_vec()), before);
+        // The main one is unplugged: the other becomes the main one, with the number of the first, and shows what it did.
+        let mut c = again(&c);
+        let alone = Screen { number: 1, main: true, ..SIDE };
+        assert!(!c.bar.adopt(&[alone]));
+        assert_eq!((c.bar.order_for(alone), c.bar.pin_for(alone, Island::Cpu)), (&before[1][..], Some(Pin::Left)));
+        // What is changed meanwhile stays with it too, and the first one is back as it was.
+        c.bar.put(alone, Island::Disk, Seated::Right);
+        assert_eq!((c.bar.order_for(MAIN), c.bar.seat(SIDE, Island::Disk)), (&before[0][..], Seated::Right));
+        // One that was never there before is like the others.
+        assert!(c.bar.adopt(&[MAIN, SIDE, THIRD]));
+        assert_eq!(c.bar.order_for(THIRD), &before[1][..]);
+        // Or like the main one, if nothing was ever said about those.
+        let mut c = Config::default();
+        c.bar.put(MAIN, Island::Github, Seated::Left);
+        c.bar.adopt(&[SIDE, MAIN]);
+        assert_eq!((c.bar.order_for(SIDE), c.bar.seat(SIDE, Island::Github)), (c.bar.order_for(MAIN), Seated::Left));
+    }
+    #[test]
+    fn monitors_have_names() {
+        let keys = |v: &[(&str, &str)]| screen_keys(&v.iter().map(|x| (x.0.to_string(), x.1.to_string())).collect::<Vec<_>>());
+        let path = |m: &str, n: u32| format!(r"\\?\DISPLAY#{m}#5&3f&1&UID{n}#{{e6f07b5f}}");
+        let (a, b, c) = (path("GBT2744", 1), path("GBT2744", 2), path("BOE0A1B", 3));
+        assert_eq!(keys(&[("G27Q2", &a), ("ASUS VG249Q1A ", &c)]), ["G27Q2", "ASUS VG249Q1A"]);
+        // Two of a kind are told apart by their paths, in whatever order they come.
+        assert_eq!(keys(&[("G27Q2", &a), ("G27Q2", &b)]), ["G27Q2", "G27Q2 (2)"]);
+        assert_eq!(keys(&[("G27Q2", &b), ("G27Q2", &a)]), ["G27Q2 (2)", "G27Q2"]);
+        // The panel of a laptop often has no name. Nothing at all is nothing.
+        assert_eq!(keys(&[("", &c), ("", ""), ("", "x")]), ["BOE0A1B", "", ""]);
+        assert!(std::ptr::eq(keep("G27Q2"), keep(&String::from("G27Q2"))));
+    }
+    #[test]
+    fn screens_have_the_numbers_of_windows() {
+        let order = |o: &[&str]| o.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (one, two, three) = (r"\\.\DISPLAY1", r"\\.\DISPLAY2", r"\\.\DISPLAY3");
+        // The place in the list counts, not the name.
+        assert_eq!(screen_numbers(&[two, one], &order(&[two, one])), [1, 2]);
+        assert_eq!(screen_numbers(&[one, three], &order(&[three, two, one])), [3, 1]);
+        // Two that show the same are one screen with two places. The first counts.
+        assert_eq!(screen_numbers(&[one, two], &order(&[two, two, one])), [3, 1]);
+        // Without the list, or with one that lacks a screen, the names have to do.
+        assert_eq!(screen_numbers(&[two, one, r"\\.\DISPLAY14"], &[]), [2, 1, 14]);
+        assert_eq!(screen_numbers(&[one, two], &order(&[two])), [2, 1]);
+        assert_eq!(screen_numbers(&["WinDisc", one, one, r"\\.\DISPLAY", r"\\.\DISPLAY0"], &[]), [2, 1, 3, 4, 5]);
+        assert!(screen_numbers(&[], &order(&[one])).is_empty());
+    }
+    #[test]
+    fn pinned_tray_icons_appear_on_the_main_screen() {
+        let mut c = Config::default();
+        c.bar.arrange(MAIN, vec![Island::Pill, Island::Status]);
+        c.bar.toggle_tray_pin("a", MAIN);
+        assert_eq!(c.bar.order_for(MAIN), [Island::Pill, Island::Tray, Island::Status]);
+        assert!(!c.bar.order.contains(&Island::Tray));
     }
     #[test]
     fn rates_are_only_shown_when_asked_for() {
         // Whoever has the island goes online for it, so it is never there by itself.
-        assert!(!Config::default().bar.shows(Island::Rates));
+        assert!(!Config::default().bar.shows(&[MAIN, SIDE], Island::Rates));
         let c = Config::parse("[bar]\norder = [\"rates\", \"pill\"]");
-        assert!(c.bar.shows(Island::Rates));
+        assert!(c.bar.shows(&[MAIN, SIDE], Island::Rates));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn devices_are_only_asked_when_wanted() {
-        assert!(!Config::default().bar.shows(Island::Lights) && Config::parse("[bar]\norder = [\"lights\"]\n").bar.shows(Island::Lights));
-        assert!(!Config::default().bar.shows(Island::Battery) && Config::default().alerts.battery);
+        assert!(!Config::default().bar.shows(&[MAIN, SIDE], Island::Lights) && Config::parse("[bar]\norder = [\"lights\"]\n").bar.shows(&[MAIN, SIDE], Island::Lights));
+        assert!(!Config::default().bar.shows(&[MAIN, SIDE], Island::Battery) && Config::default().alerts.battery);
         let c = Config::parse("[bar]\norder = [\"pill\"]\nall_screens = true\nother = [\"battery\"]\n[alerts]\nbattery = false");
-        assert!(c.bar.shows(Island::Battery) && !c.alerts.battery);
+        assert!(c.bar.shows(&[MAIN, SIDE], Island::Battery) && !c.alerts.battery);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]

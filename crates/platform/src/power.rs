@@ -221,27 +221,48 @@ fn external(m: isize, set: Option<f32>) -> Option<f32> {
 fn built_in(t: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> bool {
     [DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED].contains(&t)
 }
-/// The names (`\\.\DISPLAY1`) of the screens in use that are built in. `None` when Windows does not say.
-fn built_in_names() -> Option<Vec<String>> {
+/// The screens in use, in the order of Windows.
+fn active() -> Option<Vec<DISPLAYCONFIG_PATH_INFO>> {
     unsafe {
         let (mut np, mut nm) = (0, 0);
         GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).ok().ok()?;
         let (mut paths, mut modes) = (vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize], vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize]);
         QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None).ok().ok()?;
         paths.truncate(np as usize);
-        let mut out = vec![];
-        for p in paths.iter().filter(|p| built_in(p.targetInfo.outputTechnology)) {
-            let mut n = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
-            n.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-            n.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
-            n.header.adapterId = p.sourceInfo.adapterId;
-            n.header.id = p.sourceInfo.id;
-            if DisplayConfigGetDeviceInfo(&mut n.header) == 0 {
-                out.push(crate::util::text(&n.viewGdiDeviceName));
-            }
-        }
-        Some(out)
+        Some(paths)
     }
+}
+/// What one of them is called (`\\.\DISPLAY1`).
+fn name_of(p: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
+    let mut n = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+    n.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+    n.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+    n.header.adapterId = p.sourceInfo.adapterId;
+    n.header.id = p.sourceInfo.id;
+    unsafe { (DisplayConfigGetDeviceInfo(&mut n.header) == 0).then(|| crate::util::text(&n.viewGdiDeviceName)) }
+}
+/// A screen in use: what the system calls it, the name the monitor gives itself, and its path.
+#[derive(Debug, Default)]
+pub struct InUse {
+    pub name: String,
+    pub monitor: String,
+    pub path: String,
+}
+/// The screens in use, in the order in which the settings of Windows number them. Windows does not document that; Power Display in
+/// PowerToys goes by it too. One without a name keeps its place. Empty when Windows does not say.
+pub fn in_order() -> Vec<InUse> {
+    let one = |p: &DISPLAYCONFIG_PATH_INFO| {
+        let kind = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME.0;
+        let mut t = DISPLAYCONFIG_TARGET_DEVICE_NAME { header: header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(kind, &p.targetInfo), ..Default::default() };
+        let known = unsafe { DisplayConfigGetDeviceInfo(&mut t.header) == 0 };
+        let say = |s: &[u16]| if known { crate::util::text(s) } else { String::new() };
+        InUse { name: name_of(p).unwrap_or_default(), monitor: say(&t.monitorFriendlyDeviceName), path: say(&t.monitorDevicePath) }
+    };
+    active().unwrap_or_default().iter().map(one).collect()
+}
+/// The names of the screens in use that are built in. `None` when Windows does not say.
+fn built_in_names() -> Option<Vec<String>> {
+    Some(active()?.iter().filter(|p| built_in(p.targetInfo.outputTechnology)).filter_map(name_of).collect())
 }
 /// The monitor that is the laptop's own panel. It need not be the main one: with a big screen on the desk it seldom is.
 fn own_panel(all: &[crate::util::Monitor], names: Option<&[String]>) -> Option<isize> {
