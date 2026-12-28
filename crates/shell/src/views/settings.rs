@@ -209,7 +209,7 @@ pub fn island_name(i: Island) -> &'static str {
 /// Said under the name of an island that goes online or asks something else for more than this computer knows.
 fn island_sub(i: Island) -> &'static str {
     match i {
-        Island::Rates => "15 dakikada bir finans.truncgil.com'a sorar",
+        Island::Rates => "Serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayıp seç",
         Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
         Island::Lights => "Philips Hue ve Govee. Yalnızca paneli açıkken bağlanır",
         Island::Discord => "Ses kanalındayken görünür. Hesaplar sayfasından yetkilendir",

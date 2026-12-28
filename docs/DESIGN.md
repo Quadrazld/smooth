@@ -379,6 +379,9 @@ only while that is wanted, and the island is painted for it at most five times a
 
 A copy with `SMOOTH_TEST` looks for `smooth-test-discord-0` instead, so that a script can play Discord and the real one is left alone.
 
+A click on the server or the channel opens Discord there, and one on a name the profile of that person, over `discord://-/…`. Such an address is made of checked ids only, never of anything people have
+written, and has not been measured for profiles, as Discord does not document it. The conversation itself cannot be opened: it has an id of its own, and RPC tells it only to programs Discord has approved.
+
 ## Batteries of devices
 
 A wrong level is worse than none, so `core/battery.rs` turns away whatever it does not fully understand, and what has no known battery is not shown.
@@ -405,6 +408,19 @@ If Logitech G HUB runs, it is asked first, by `core/ghub.rs` and `platform/ghub.
 Nobody promises that this stays as it is, so whatever is odd there counts as no answer, and the mouse is asked as above.
 
 Every five minutes is enough, and only while the island is on a screen that is on. Its menu can ask sooner, ten seconds after the last time at the earliest, and says what it found. The word about a low battery comes from the same look, so there is none without the island.
+
+## Prices
+
+`core/rates.rs` knows three sources, chosen in the panel of the island together with the price to show: the market (Truncgil), the list of the central bank (TCMB) and Altınkaynak. Only the chosen one is asked, and only
+while the island is on a screen that is on: every quarter of an hour. TCMB settles its list once a working day at 15:30, so it is
+asked from 15:35 on and only if that list is not there yet, half-hourly for three hours at most; then not before the next working day, also after a restart. TCMB tells apart what is paid for banknotes and has no gold; the others have two prices.
+Only the market says how far a price has moved today, so only there are arrows. The last prices of each are kept in a file of their own. An answer that lacks one of the prices counts as none.
+
+## Switching the computer off
+
+The home panel can switch the computer off after a while (`core/shutdown.rs`). It says so five minutes and one minute before, also to those who do not want to be disturbed, and a click on that leads to where it can be called off.
+It goes by the clock: a moment the computer slept through is over two minutes later. The plan lives in memory and is handed on only to the copy that follows an update; when Smooth ends, nothing is switched off.
+Nothing is forced, so a program with something unsaved can still stop it. A copy with `SMOOTH_TEST` only says that it would.
 
 ## Uninstalling
 

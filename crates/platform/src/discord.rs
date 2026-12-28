@@ -533,7 +533,7 @@ mod tests {
         t.status(Status::Asking);
         t.until(Heard::Saved);
         t.status(Status::Linked);
-        t.until(Heard::Said(talk::Heard::Room(Some(Room { channel: "Genel".into(), ..Default::default() }))));
+        t.until(Heard::Said(talk::Heard::Room(Some(Room { channel: "Genel".into(), link: talk::Link::channel(None, "199737254929760257"), ..Default::default() }))));
         let on_disk = std::fs::read(&t.file).unwrap();
         assert!(kept(&t.file).is_some_and(|t| t.client == APP) && !String::from_utf8_lossy(&on_disk).contains("access"));
         t.line = None;

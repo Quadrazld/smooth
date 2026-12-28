@@ -11,7 +11,7 @@ use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::lyrics;
-use smooth_core::rates::{lira, percent as change, Price, Rates};
+use smooth_core::rates::{lira, percent as change, Price};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -115,7 +115,9 @@ fn detail(st: &State, i: Island) -> String {
                 Ordering::Less => format!(", {day} {} düştü", change(p.today)),
                 Ordering::Equal => String::new(),
             };
-            prices(r).map(|(_, name, p)| format!("{name} {} TL{}", lira(p.sells), way(p))).join("; ")
+            let (from, kind) = (st.cfg.rates.source, st.cfg.rates.kind());
+            let all: Vec<_> = r.all().iter().map(|(_, name, p)| format!("{name} {} TL{}", p.of(kind).map_or("–".into(), lira), way(p))).collect();
+            format!("{}, {}: {}", from.name(), from.kind_name(kind).to_lowercase(), all.join("; "))
         }),
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         _ => String::new(),
@@ -135,6 +137,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Home => Act::Open(What::Home),
                     },
                 )
             }
@@ -199,10 +202,6 @@ pub fn speed(v: f64) -> String {
     format!("{}{}", bytes(v as u64), tr("/s"))
 }
 
-/// What the island of prices shows, in its order: sign, name, price. Gold has a coin for a sign.
-pub fn prices(r: &Rates) -> [(&'static str, &'static str, &Price); 3] {
-    [("$", "Dolar", &r.dollar), ("€", "Euro", &r.euro), ("", "Gram altın", &r.gram)]
-}
 /// The way a price has gone today; nothing if it has not moved.
 pub fn arrow(c: &Palette, p: &Price) -> (&'static str, Color) {
     match p.moved() {
@@ -340,7 +339,7 @@ fn voice(f: &mut Flow, st: &State) {
     f.add(w + 18.0, |ui, r| {
         let c = ui.c;
         let place = room.server.iter().chain([&room.channel]).map(String::as_str).collect::<Vec<_>>().join(" · ");
-        let s = ui.spot(r.inset(0.0, 4.0), "Discord", 16.0, Act::None);
+        let s = ui.spot(r.inset(0.0, 4.0), "Discord", 16.0, room.link.as_ref().map_or(Act::None, |l| Act::Url(l.address())));
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = news.as_ref().map_or(place.clone(), |n| format!("{n}. {place}"));
         s.tip = Some(place);
@@ -387,7 +386,7 @@ fn no_ears(ui: &Ui, r: Rect, size: f32, col: Color) {
     let a = r.center(size * 0.94, size * 0.94);
     ui.p.line((a.x, a.y), (a.right(), a.bottom()), 1.2, col);
 }
-/// Who is there, two above each other, with a green dot at those who speak and a sign at those who cannot.
+/// Who is there, two above each other, with a green dot at those who speak and a sign at those who cannot. A click leads to their profile.
 fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
     use smooth_core::discord::Off;
     const MOST: f32 = 128.0;
@@ -396,7 +395,6 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
     if room.people.is_empty() {
         return;
     }
-    let from = f.x;
     for (n, pair) in room.people.chunks(2).enumerate() {
         f.gap(if n > 0 { 9.0 } else { 2.0 });
         let w = pair.iter().map(|p| f.sh.measure(&p.name, 11.5, 500, None).0.ceil() + 1.0).fold(0.0, f32::max).min(MOST);
@@ -406,6 +404,16 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
             let top = r.cy() - if room.people.len() == 1 { ROW / 2.0 } else { ROW };
             for (i, p) in pair.iter().enumerate() {
                 let q = rect(r.x, top + i as f32 * ROW, r.w, ROW);
+                let said = match p.off {
+                    Off::Nothing => p.name.clone(),
+                    Off::Mic => format!("{} (mikrofonu kapalı)", p.name),
+                    Off::Ears => format!("{} (sesi kapalı)", p.name),
+                };
+                // Oneself leads to the channel, as the names of both do.
+                let to = p.link.as_ref().or(room.link.as_ref());
+                let s = ui.spot(rect(q.x - 2.0, q.y, q.w + 4.0, q.h), &said, 6.0, to.map_or(Act::None, |l| Act::Url(l.address())));
+                s.alt = Act::Open(What::Menu(Menu::Bar));
+                s.tip = Some(if p.link.is_some() { format!("{said}. Discord'da profilini aç") } else { said });
                 // Full while they speak, else only its edge, as Discord does it.
                 let dot = rect(q.x + 2.0, q.cy() - 3.5, 8.0, 8.0);
                 // In the same place, so that nothing moves when somebody switches it.
@@ -423,25 +431,6 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
     if room.more > 0 {
         f.gap(6.0);
         f.text(&format!("+{}", room.more), 11.5, 600, f.c.dim);
-    }
-    let r = rect(from, 4.0, f.x - from, f.h - 8.0);
-    if let Some(ui) = &mut f.ui {
-        let mut all: Vec<_> = room
-            .people
-            .iter()
-            .map(|p| match p.off {
-                Off::Nothing => p.name.clone(),
-                Off::Mic => format!("{} (mikrofonu kapalı)", p.name),
-                Off::Ears => format!("{} (sesi kapalı)", p.name),
-            })
-            .collect();
-        if room.more > 0 {
-            all.push(format!("{} kişi daha", room.more));
-        }
-        let s = ui.spot(r, "Kanaldakiler", 12.0, Act::None);
-        s.alt = Act::Open(What::Menu(Menu::Bar));
-        s.detail = all.join(", ");
-        s.tip = Some(s.detail.clone());
     }
     f.gap(4.0);
 }
@@ -631,8 +620,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Rates => {
-            let known = st.rates.as_ref().map(prices);
-            for (n, (sign, like)) in [("$", "88,88"), ("€", "88,88"), ("", "8.888")].into_iter().enumerate() {
+            let known = st.rates.as_ref().map(|r| r.all());
+            let places = [("$", "88,88"), ("€", "88,88"), ("", "8.888")];
+            for (n, (sign, like)) in places.into_iter().take(if st.cfg.rates.source.has_gold() { 3 } else { 2 }).enumerate() {
                 f.gap(if n > 0 { 9.0 } else { 0.0 });
                 if sign.is_empty() {
                     f.add(15.0, coin);
@@ -640,8 +630,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(sign, 13.0, 600, c.dim);
                 }
                 f.gap(5.0);
-                let price = known.map(|k| k[n].2);
-                f.sized(&price.map_or("–".into(), |p| lira(p.sells)), like, 13.0, 600, if price.is_some() { c.text } else { c.dim });
+                let price = known.as_ref().and_then(|k| k.get(n)).map(|k| k.2);
+                let value = price.and_then(|p| p.of(st.cfg.rates.kind()));
+                f.sized(&value.map_or("–".into(), lira), like, 13.0, 600, if value.is_some() { c.text } else { c.dim });
                 f.gap(2.0);
                 // The arrow keeps its place, so that the island stays as wide without one.
                 let (way, col) = price.map_or(("", c.dim), |p| arrow(&c, p));

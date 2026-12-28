@@ -67,14 +67,23 @@ fn network_answers() {
         |t| drop(feeds::weather(t)),
     );
     feed(&[r#"<td data-date="2026-12-24" id="c-1" data-level="2"></td><tool-tip for="c-1">13 contributions on December 24th.</tool-tip>"#], |t| drop(feeds::contributions(t)));
-    feed(
-        &[r#"{"Update_Date":"2026-12-27 23:26:01","USD":{"Buying":51.6108,"Selling":51.6242},"EUR":{"Buying":55.2617,"Selling":55.2974},"CEYREKALTIN":{"Selling":9957,"Change":-0.4,"Buying":9845}}"#],
-        |t| {
-            if let Some(r) = rates::read(t) {
-                let _ = (r.time(smooth_core::date::Date::new(2026, 12, 28)).len(), rates::lira(r.gram.sells), rates::percent(r.gram.today));
+    use rates::Source;
+    let read = |from: Source, t: &str| {
+        if let Some(r) = from.ask(|_| Some(t.into())) {
+            let _ = (r.time(smooth_core::date::Date::new(2026, 12, 28)).len(), r.sound());
+            for k in from.kinds() {
+                let _ = r.said(*k);
             }
-        },
-    );
+            r.all().iter().for_each(|x| drop(rates::percent(x.2.today)));
+        }
+    };
+    let market =
+        r#"{"Update_Date":"2026-12-27 23:26:01","USD":{"Buying":51.6108,"Selling":51.6242},"EUR":{"Buying":55.2617,"Selling":55.2974},"GRA":{"Selling":6018.3,"Change":-0.4,"Buying":6017.2}}"#;
+    feed(&[market], |t| read(Source::Market, t));
+    let bank = r#"<Tarih_Date Tarih="28.12.2026"><Currency CurrencyCode="USD"><ForexBuying>51.5</ForexBuying><ForexSelling>51.6</ForexSelling></Currency><Currency CurrencyCode="EUR"><ForexSelling>55.1</ForexSelling></Currency></Tarih_Date>"#;
+    feed(&[bank], |t| read(Source::Tcmb, t));
+    let shop = r#"[{"Alis":"51,3","Satis":"51,6","Kod":"USD","GuncellenmeZamani":"28.12.2026 16:08:08"},{"Satis":"55,0","Kod":"EUR"},{"Satis":"6.052","Kod":"GA"}]"#;
+    feed(&[shop], |t| read(Source::Altinkaynak, t));
     feed(&["\"libraryfolders\"\n{\n \"0\"\n {\n  \"path\"\t\t\"C:\\\\Games\"\n }\n}"], |t| assert!(feeds::vdf(t, "path").len() < 100));
 }
 

@@ -94,6 +94,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Todo;
             What::Home
         }
+        "home-off" => {
+            st.off = Some(smooth_core::shutdown::Plan::new(smooth_platform::util::now(), 4 * 3600 - 30));
+            What::Home
+        }
         "notes" => {
             st.tab = Tab::Notes;
             What::Home
@@ -301,6 +305,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             (st.rates_asked, st.rates_failed) = (name == "rates-asked", name == "rates-failed");
             What::Widget(Island::Rates)
         }
+        "rates-tcmb" | "rates-tcmb-bar" | "rates-altinkaynak" => {
+            use smooth_core::rates::{Kind, Source};
+            let bank = name != "rates-altinkaynak";
+            st.cfg.rates = smooth_core::config::RatesCfg { source: if bank { Source::Tcmb } else { Source::Altinkaynak }, shows: Kind::CashSells };
+            if let Some(r) = &mut st.rates {
+                for p in [&mut r.dollar, &mut r.euro].into_iter().chain(&mut r.gram) {
+                    (p.today, p.cash_buys, p.cash_sells) = (0.0, Some(p.sells * 0.994), Some(p.sells * 1.002));
+                }
+                if bank {
+                    (r.gram, r.stamp) = (None, "2026-05-14".into());
+                }
+            }
+            if name == "rates-tcmb-bar" {
+                What::Island(Island::Rates)
+            } else {
+                What::Widget(Island::Rates)
+            }
+        }
         "rates-none" => {
             (st.rates, st.rates_failed) = (None, true);
             What::Widget(Island::Rates)
@@ -390,10 +412,11 @@ fn talk(st: &mut State, how: &str) {
                 Some('=') => Off::Ears,
                 _ => Off::Nothing,
             };
-            Face { name: n.trim_end_matches([' ', '-', '=']).into(), speaks, off }
+            Face { name: n.trim_end_matches([' ', '-', '=']).into(), speaks, off, link: None }
         })
         .collect(),
         more: if how == "discord-crowd" { 3 } else { 0 },
+        link: None,
     });
     if how == "discord-news" {
         for n in ["Ali", "Veli", "Ayşe"] {
@@ -927,8 +950,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     use smooth_core::battery::Kind as Device;
     st.gauges = vec![gauge("Headphones", Device::Headset, 64, true, true), gauge("Mouse", Device::Mouse, 89, false, false), gauge("Phone", Device::Phone, 12, true, false)];
-    let price = |sells, today| smooth_core::rates::Price { sells, today };
-    st.rates = Some(smooth_core::rates::Rates { dollar: price(51.62, 0.08), euro: price(55.3, -0.2), gram: price(6018.3, -0.4), stamp: "2026-05-14 16:26:01".into() });
+    let price = |sells: f64, today| smooth_core::rates::Price { buys: Some(sells * 0.995), sells, today, ..Default::default() };
+    st.rates = Some(smooth_core::rates::Rates { dollar: price(51.62, 0.08), euro: price(55.3, -0.2), gram: Some(price(6018.3, -0.4)), stamp: "2026-05-14 16:26:01".into() });
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);

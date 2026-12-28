@@ -115,6 +115,8 @@ pub enum Field {
     Todo,
     Agenda,
     Timer,
+    /// When the computer goes off.
+    Off,
     WifiPassword,
     Town,
     Github,
@@ -208,6 +210,9 @@ pub enum Act {
     Lyrics(i32),
     Timer(i64),
     Focus,
+    /// Switch the computer off in so many seconds, or not at all.
+    OffIn(i64),
+    OffNever,
     TimerPause,
     TimerStop,
     Tab(Tab),
@@ -407,6 +412,8 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
+    /// Our own panel.
+    Home,
     /// A thread of T3 Code.
     Thread(String),
     Update,
@@ -559,6 +566,7 @@ pub struct State {
     pub rates_failed: bool,
     /// The devices whose battery is known.
     pub gauges: Vec<smooth_core::battery::Gauge>,
+    pub off: Option<smooth_core::shutdown::Plan>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
@@ -658,6 +666,7 @@ impl State {
             rates_asked: false,
             rates_failed: false,
             gauges: vec![],
+            off: None,
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],

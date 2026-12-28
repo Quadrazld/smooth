@@ -67,9 +67,6 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 /// Where the screen is too low for everything, the list makes room for the words and the volume.
 fn list_height(st: &State, ctx: Ctx) -> f32 {
-    if words_height(st) == 0.0 && (!st.cfg.home.media || media_height(st) == 116.0) {
-        return LIST;
-    }
     (LIST - (height(st) - (ctx.h - 24.0)).max(0.0)).max(94.0)
 }
 fn height(st: &State) -> f32 {
@@ -82,7 +79,7 @@ fn height(st: &State) -> f32 {
         }
     }
     if h.timer {
-        y += 52.0 + 10.0;
+        y += 2.0 * (52.0 + 10.0);
     }
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
@@ -126,6 +123,8 @@ pub fn draw(ui: &mut Ui) {
     }
     if h.timer {
         timer(ui, a.cut_top(52.0));
+        a.cut_top(10.0);
+        switch_off(ui, a.cut_top(52.0));
         a.cut_top(10.0);
     }
     if let Some(on) = tab(st) {
@@ -411,6 +410,30 @@ fn timer(ui: &mut Ui, r: Rect) {
     ui.p.icon(g::TIMER, a.cut_left(20.0), 15.0, c.dim);
     a.cut_left(6.0);
     ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
+}
+
+/// When the computer goes off by itself, or a choice of when.
+fn switch_off(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    ui.card(r);
+    let mut a = r.inset(10.0, 9.0);
+    if let Some(p) = &st.off {
+        let now = super::bar::utc(st);
+        ui.p.icon(g::POWER, a.cut_left(34.0), 17.0, c.accent);
+        a.cut_left(10.0);
+        ui.text(&st.clock(minutes(st.now + p.at - now)), a.cut_left(86.0), 20.0, 600, c.text);
+        ui.icon_button(a.cut_right(34.0), g::CLOSE, "Kapatmayı iptal et", Act::OffNever).tip = Some("Kapatmayı iptal et".into());
+        ui.text(&format!("Kapanmaya {} kaldı", smooth_core::shutdown::span(p.minutes(now))), a, 12.5, 400, c.dim);
+        return;
+    }
+    for h in [4, 2, 1] {
+        ui.button(a.cut_right(55.0), None, &format!("{h} sa"), Kind::Normal, Act::OffIn(h * 3600)).label = format!("Bilgisayarı {h} saat sonra kapat");
+        a.cut_right(6.0);
+    }
+    ui.spot(a, "Bilgisayarı kapat", 10.0, Act::Field(Field::Off)).role = Role::Field;
+    ui.p.icon(g::POWER, a.cut_left(20.0), 15.0, c.dim);
+    a.cut_left(6.0);
+    ui.edit(a, Field::Off, "Kapat: 1sa 30dk…", 13.0);
 }
 
 fn rows(st: &State, t: Tab) -> usize {

@@ -61,7 +61,8 @@ pub enum Msg {
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
-    Rates(Option<Rates>),
+    /// From whom, and what.
+    Rates(rates::Source, Option<Rates>),
     /// From the line to the bridge with that number.
     Hue(u32, os::hue::Heard),
     Govee(u32, os::govee::Heard),
@@ -394,17 +395,15 @@ pub fn pair(link: &Link, at: smooth_core::hue::Lan) {
     let link = link.clone();
     thread("hue", move || link.send(Msg::Paired(os::hue::pair(at))));
 }
-/// The last prices there were.
-pub const RATES_FILE: &str = "rates.json";
-pub fn rates(link: &Link) {
+pub fn rates(link: &Link, from: rates::Source) {
     let link = link.clone();
     thread("rates", move || {
-        let new = rates::SOURCES.iter().find_map(|s| rates::read(&os::web::get(s).ok()?));
+        let new = from.ask(|u| os::web::get(u).ok());
         if new.is_some() {
             // To have something to show after the next start, whether anybody answers by then or not.
-            let _ = smooth_core::store::save(&os::util::data_dir().join(RATES_FILE), &new);
+            let _ = smooth_core::store::save(&os::util::data_dir().join(from.file()), &new);
         }
-        link.send(Msg::Rates(new));
+        link.send(Msg::Rates(from, new));
     });
 }
 

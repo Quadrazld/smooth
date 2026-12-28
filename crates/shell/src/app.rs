@@ -17,6 +17,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::jumplist::{self, Entry, Section};
 use smooth_core::release::{Memory, News, Version};
+use smooth_core::shutdown;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
@@ -67,6 +68,8 @@ pub enum Tick {
     Hop,
     /// The numbers of the screens go again.
     Numbers,
+    /// Something to say or do about switching the computer off.
+    Off,
     /// What the island of Discord says for a moment is over.
     Voice,
     /// Who speaks there now.
@@ -120,10 +123,10 @@ const HUE_LATE: Duration = Duration::from_millis(2500);
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// How long prices are good for. The source works them out about every ten minutes.
-const RATES: Duration = Duration::from_secs(15 * 60);
 /// And not sooner again than this, however often somebody asks.
 const RATES_LEAST: Duration = Duration::from_secs(5);
 /// How often devices are asked for their battery.
+const OFF_FILE: &str = "off.json";
 const BATTERIES: Duration = Duration::from_secs(5 * 60);
 /// And the least time between two times, however often somebody wants to know.
 const BATTERIES_LEAST: Duration = Duration::from_secs(10);
@@ -341,6 +344,10 @@ pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
 
+/// The last prices there were from them.
+fn kept_rates(from: smooth_core::rates::Source) -> Option<smooth_core::rates::Rates> {
+    store::load::<Option<smooth_core::rates::Rates>>(&file(from.file())).filter(|r| r.sound())
+}
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
@@ -361,7 +368,8 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
-        st.rates = store::load::<Option<smooth_core::rates::Rates>>(&file(jobs::RATES_FILE)).filter(|r| r.sound());
+        st.rates = kept_rates(st.cfg.rates.source);
+        let rates_due = Instant::now() + st.rates.as_ref().and_then(|r| st.cfg.rates.source.rests(r, util::now(), false)).unwrap_or_default();
         st.battery = power::battery();
         st.lamps.paired = file(HUE_KEY).exists();
         st.voice.saved = file(DISCORD_KEY).exists();
@@ -396,7 +404,7 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
-            rates_due: Instant::now(),
+            rates_due,
             rates_last: None,
             rates_tries: 0,
             rates_new: false,
@@ -524,6 +532,10 @@ impl App {
     }
     pub fn cancel(&mut self, t: Tick) {
         self.timers.retain(|x| x.0 != t);
+    }
+    /// How long the prices there are still do, or that long if new ones may be there any time.
+    fn rates_rest(&self, or: Duration) -> Duration {
+        self.st.rates.as_ref().and_then(|r| self.st.cfg.rates.source.rests(r, util::now(), false)).unwrap_or(or)
     }
     /// Ask for the prices that much later, unless nobody can see them.
     fn rates_again(&mut self, wait: Duration) {
@@ -1149,6 +1161,7 @@ impl App {
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
+            Tick::Off => self.look_off(),
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
@@ -1297,8 +1310,9 @@ impl App {
                 self.at(Tick::Batteries, self.batteries_due);
             }
             Tick::Rates => {
-                jobs::rates(&self.link);
-                (self.rates_last, self.rates_due) = (Some(Instant::now()), Instant::now() + RATES);
+                let from = self.st.cfg.rates.source;
+                jobs::rates(&self.link, from);
+                (self.rates_last, self.rates_due) = (Some(Instant::now()), Instant::now() + from.every());
                 self.at(Tick::Rates, self.rates_due);
                 self.st.rates_asked = true;
                 self.dirty |= topic::RATES;
@@ -1417,12 +1431,14 @@ impl App {
             }
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
+                self.look_off();
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
                 }
-                self.rates_again(Duration::from_secs(8));
+                // The network needs a moment.
+                self.rates_again(self.rates_rest(Duration::from_secs(8)).max(Duration::from_secs(8)));
                 let _ = self.to.net.send(net::Cmd::Refresh);
                 self.power();
                 self.refresh_power();
@@ -1816,16 +1832,22 @@ impl App {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
-            Msg::Rates(Some(r)) => {
-                let said = r.said();
+            // Somebody has chosen another one meanwhile.
+            Msg::Rates(from, _) if from != st.cfg.rates.source => {}
+            Msg::Rates(from, Some(r)) => {
+                let rests = from.rests(&r, util::now(), true);
+                let said = r.said(st.cfg.rates.kind());
                 (st.rates, st.rates_asked, st.rates_failed) = (Some(r), false, false);
                 (self.rates_tries, self.rates_new) = (0, true);
+                if let Some(w) = rests {
+                    self.rates_again(w);
+                }
                 self.dirty |= topic::RATES;
                 if std::mem::take(&mut self.tell_rates) {
                     self.say("Kurlar yenilendi", &said);
                 }
             }
-            Msg::Rates(None) => {
+            Msg::Rates(_, None) => {
                 (st.rates_asked, st.rates_failed) = (false, true);
                 // Old prices will do for a while.
                 if let Some(w) = smooth_core::rates::wait(self.rates_tries).filter(|_| !self.rates_new) {
@@ -1891,6 +1913,9 @@ impl App {
                 st.update.stage = Stage::Ready;
                 self.dirty |= topic::UPDATE;
                 self.keep_timer();
+                if let Some(p) = &self.st.off {
+                    let _ = store::save(&file(OFF_FILE), &(p.at, util::now()));
+                }
                 self.quit();
             }
             Msg::Updated(Err(e)) => {
@@ -2431,13 +2456,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !crate::overlay::floats(&self.st, &what) {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -2952,6 +2977,17 @@ impl App {
                 self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
             }
         }
+        let kept = file(OFF_FILE);
+        if kept.exists() {
+            let (at, written): (i64, i64) = store::load(&kept);
+            let _ = std::fs::remove_file(kept);
+            // Only right after an update. Later the computer may have been off in between.
+            let now = util::now();
+            if (0..120).contains(&(now - written)) && at > now {
+                self.st.off = Some(shutdown::Plan::at(at, now));
+                self.look_off();
+            }
+        }
         let was = self.memory.clone();
         let own = Version::own();
         let news = self.memory.begin(own);
@@ -3022,6 +3058,49 @@ impl App {
         }
     }
 
+    // Switching the computer off.
+
+    pub fn plan_off(&mut self, secs: Option<i64>) {
+        self.st.off = secs.map(|s| shutdown::Plan::new(util::now(), s));
+        self.cancel(Tick::Off);
+        self.look_off();
+        self.dirty |= topic::TIMER;
+    }
+    fn look_off(&mut self) {
+        let now = util::now();
+        let Some(p) = &mut self.st.off else { return };
+        match p.look(now) {
+            shutdown::Now::Wait => {}
+            shutdown::Now::Warn(m) => {
+                self.say(&format!("Bilgisayar {m} dakika sonra kapanacak"), "İptal etmek için tıkla");
+                if let Some(t) = &mut self.st.toast {
+                    t.to = To::Home;
+                }
+            }
+            shutdown::Now::Missed => {
+                self.st.off = None;
+                self.say("Bilgisayar kapatılmadı", "Kapanma saati uykudayken geçti");
+            }
+            shutdown::Now::Off => {
+                self.st.off = None;
+                self.dirty |= topic::TIMER;
+                // A copy that is only tried out leaves the computer alone.
+                if self.run.hands_off {
+                    self.say("Deneme", "Bilgisayar şimdi kapanırdı");
+                    return;
+                }
+                self.close(false);
+                self.save();
+                // Not by force: a program with something unsaved may still object, and Windows asks about it.
+                util::session::shut_down();
+            }
+        }
+        self.dirty |= topic::TIMER;
+        if let Some(p) = &self.st.off {
+            self.later(Tick::Off, p.next(now).max(1) * 1000);
+        }
+    }
+
     fn timer_done(&mut self) {
         let Some(t) = self.st.timer.take() else { return };
         unsafe {
@@ -3045,6 +3124,14 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.rates != now.rates {
+            self.dirty |= topic::RATES;
+        }
+        if was.rates.source != now.rates.source {
+            (self.st.rates, self.st.rates_failed) = (kept_rates(now.rates.source), false);
+            (self.rates_tries, self.rates_new, self.tell_rates) = (0, false, false);
+            self.rates_again(self.rates_rest(Duration::ZERO));
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

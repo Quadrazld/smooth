@@ -25,6 +25,7 @@ pub mod rates;
 pub mod release;
 pub mod removal;
 pub mod search;
+pub mod shutdown;
 pub mod song;
 pub mod stash;
 pub mod store;

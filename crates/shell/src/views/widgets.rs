@@ -33,7 +33,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
-            Island::Rates => (320.0, PAD * 2.0 + 30.0 + 3.0 * 54.0 + 20.0),
+            Island::Rates => (380.0, PAD * 2.0 + 30.0 + 2.0 * 42.0 + if st.cfg.rates.source.has_gold() { 3.0 } else { 2.0 } * 54.0 + 20.0),
             Island::Lights => (360.0, super::lights::height(st).min(max).min(640.0)),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -367,15 +367,23 @@ fn rates(ui: &mut Ui, mut a: Rect) {
         ui.icon_button(rect(a.right() - 26.0, a.y - 1.0, 26.0, 26.0), g::REFRESH, "Fiyatları yenile", Act::AskRates).tip = Some("Fiyatları yenile".into());
     }
     let mut top = rect(a.x, a.y, a.w - 32.0, a.h);
-    title(ui, &mut top, "Kurlar", if st.rates_asked { "Yenileniyor…" } else { "Satış, TL" });
+    title(ui, &mut top, "Kurlar", if st.rates_asked { "Yenileniyor…" } else { "TL" });
     a.cut_top(30.0);
+    use smooth_core::rates::Source;
+    let (from, kind) = (st.cfg.rates.source, st.cfg.rates.kind());
+    let all = Source::ALL.map(|s| (s.name().to_string(), s == from, Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.rates.source = s))));
+    ui.segments(a.cut_top(36.0), &all);
+    a.cut_top(6.0);
+    let kinds: Vec<_> = from.kinds().iter().map(|k| (from.kind_name(*k).to_string(), *k == kind, Act::Set(std::rc::Rc::new(|c: &mut smooth_core::config::Config| c.rates.shows = *k)))).collect();
+    ui.segments(a.cut_top(36.0), &kinds);
+    a.cut_top(6.0);
     let Some(r) = &st.rates else {
         ui.empty(a, g::GLOBE, "Henüz fiyat yok", if st.rates_failed { "Site yanıt vermedi, yukarıdan yenileyebilirsin" } else { "Bağlantı kurulunca burada görünür" });
         return;
     };
     let today = Date::of(st.now);
     let day = if r.of(today) { "bugün" } else { "o gün" };
-    for (sign, name, p) in prices(r) {
+    for (sign, name, p) in r.all() {
         let row = a.cut_top(54.0).inset(0.0, 3.0);
         ui.card(row);
         let mut q = row.inset(14.0, 0.0);
@@ -393,11 +401,12 @@ fn rates(ui: &mut Ui, mut a: Rect) {
             ui.right(&format!("{day} {}", change(p.today)), rect(price.x, price.y + 26.0, price.w, 16.0), 11.5, 400, c.faint);
             price = rect(price.x, price.y + 6.0, price.w, 20.0);
         }
-        ui.right(&lira(p.sells), price, 15.0, 600, c.text);
+        ui.right(&p.of(kind).map_or("–".into(), lira), price, 15.0, 600, c.text);
         ui.text(name, q, 13.0, 400, c.text);
     }
     let late = if st.rates_failed { ". Site şu an yanıt vermiyor" } else { "" };
-    ui.text(&format!("finans.truncgil.com, {}{late}", r.time(today)), a.cut_bottom(16.0), 11.5, 400, c.faint);
+    let more = if from.has_gold() { "" } else { " kuru. Altın fiyatı yayınlamaz" };
+    ui.text(&format!("{}, {}{more}{late}", from.site(), r.time(today)), a.cut_bottom(16.0), 11.5, 400, c.faint);
 }
 
 fn github(ui: &mut Ui, mut a: Rect) {

@@ -233,6 +233,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub lyrics: LyricsCfg,
+    pub rates: RatesCfg,
     pub hue: HueCfg,
     pub govee: GoveeCfg,
     pub discord: DiscordCfg,
@@ -517,6 +518,19 @@ impl Default for DiscordCfg {
     }
 }
 
+/// Whose prices the island of prices has, and which of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RatesCfg {
+    pub source: crate::rates::Source,
+    pub shows: crate::rates::Kind,
+}
+impl RatesCfg {
+    pub fn kind(&self) -> crate::rates::Kind {
+        self.source.kind(self.shows)
+    }
+}
+
 /// The bridge of Philips Hue. The key to it is not here but in a file of its own, encrypted.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -723,6 +737,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             lyrics: section(&t, "lyrics"),
+            rates: section(&t, "rates"),
             hue: section(&t, "hue"),
             govee: section(&t, "govee"),
             discord: section(&t, "discord"),
@@ -993,6 +1008,17 @@ mod tests {
         c.bar.toggle_tray_pin("a", MAIN);
         assert_eq!(c.bar.order_for(MAIN), [Island::Pill, Island::Tray, Island::Status]);
         assert!(!c.bar.order.contains(&Island::Tray));
+    }
+    #[test]
+    fn whose_prices_are_wanted_is_remembered() {
+        use crate::rates::{Kind, Source};
+        let mut c = Config::default();
+        assert_eq!((c.rates.source, c.rates.kind()), (Source::Market, Kind::Sells));
+        c.rates = RatesCfg { source: Source::Tcmb, shows: Kind::CashBuys };
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()).rates, c.rates);
+        // One that a newer version may know does no harm to the other.
+        let odd = Config::parse("[rates]\nsource = \"moon\"\nshows = \"buys\"").rates;
+        assert_eq!((odd.source, odd.kind()), (Source::Market, Kind::Buys));
     }
     #[test]
     fn rates_are_only_shown_when_asked_for() {

@@ -171,7 +171,7 @@ There is no telemetry and no account. Smooth talks to the network only for what 
 |---|---|
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
-| Exchange rates and gold | nothing about you or your computer, to [Truncgil](https://finans.truncgil.com), while the *Kurlar* island is on the bar. The last prices are kept on this computer |
+| Exchange rates and gold | nothing about you or your computer, to the source chosen in its panel ([Truncgil](https://finans.truncgil.com), [TCMB](https://www.tcmb.gov.tr) or [Altınkaynak](https://www.altinkaynak.com)), while the *Kurlar* island is on the bar. The last prices are kept on this computer |
 | Song lyrics | artist, title and length of the song that is playing, to [LRCLIB](https://lrclib.net) and, if it does not have them, to [Unison](https://unison.betterlyrics.org); only for the players you choose. In a browser that is every video of up to 15 minutes |
 | Philips Hue | what you do to your lights, to the bridge in your own network whose address you type, while the panel of the *Işıklar* island is open; nothing beyond it |
 | Discord | nothing about you; only the permission you gave is fetched and renewed once a week at discord.com, while the *Discord* island is on. The rest is talk with the Discord program on this computer |

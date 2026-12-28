@@ -249,6 +249,32 @@ impl Status {
     }
 }
 
+/// A place in Discord's own program: `discord://-/…`. It is made of ids alone, so nothing anybody there has written gets into it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Link(String);
+impl Link {
+    /// Somebody's profile, from where one can write to them. The conversation itself has an id of its own, and RPC does not tell it.
+    fn person(id: &str) -> Option<Link> {
+        Some(Link(format!("users/{}", self::id(id)?)))
+    }
+    pub fn channel(server: Option<&str>, id: &str) -> Option<Link> {
+        let server = match server {
+            Some(s) => self::id(s)?,
+            None => "@me",
+        };
+        Some(Link(format!("channels/{server}/{}", self::id(id)?)))
+    }
+    pub fn address(&self) -> String {
+        format!("discord://-/{}", self.0)
+    }
+}
+/// Ids belong to people, and what is debugged may end in a log.
+impl std::fmt::Debug for Link {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Link")
+    }
+}
+
 /// The voice channel one is in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Room {
@@ -262,12 +288,15 @@ pub struct Room {
     /// Those there is room for, if they are wanted at all, and how many there are besides.
     pub people: Vec<Face>,
     pub more: usize,
+    pub link: Option<Link>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Face {
     pub name: String,
     pub speaks: bool,
     pub off: Off,
+    /// None for oneself.
+    pub link: Option<Link>,
 }
 /// What somebody has switched off, or the server for them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -783,7 +812,7 @@ impl Talk {
                 }
                 off => off,
             };
-            Some(Face { name: if own { "Sen".into() } else { x.name.clone() }, speaks: x.speaks && off == Off::Nothing, off })
+            Some(Face { name: if own { "Sen".into() } else { x.name.clone() }, speaks: x.speaks && off == Off::Nothing, off, link: Link::person(s).filter(|_| !own) })
         };
         let faces = |p: &Place| if self.people { p.seats.iter().filter_map(|s| face(p, s)).collect() } else { vec![] };
         let room = self.place.as_ref().filter(|p| p.people.is_some()).map(|p| Room {
@@ -799,6 +828,7 @@ impl Talk {
             deaf: self.deaf,
             silenced: p.silenced,
             people: faces(p),
+            link: Link::channel(p.server.as_deref(), &p.id),
             more: if self.people { p.people.as_ref().map_or(0, Vec::len) - p.seats.len() } else { 0 },
         });
         if room == self.told {
@@ -1125,12 +1155,12 @@ mod tests {
             [
                 r#"Moved { name: "", came: true, own: true }"#,
                 &format!("GET_GUILD - {SERVER}"),
-                r#"Room(Some(Room { server: None, channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0 }))"#
+                r#"Room(Some(Room { server: None, channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, link: Some(Link) }))"#
             ]
         );
         assert_eq!(
             answer(&mut t, "GET_GUILD", json!({"id": SERVER, "name": "Sunucu"})),
-            [r#"Room(Some(Room { server: Some("Sunucu"), channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0 }))"#]
+            [r#"Room(Some(Room { server: Some("Sunucu"), channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, link: Some(Link) }))"#]
         );
         assert_eq!(event(&mut t, "VOICE_STATE_CREATE", who(1, "Ali")), [""; 0]);
         assert_eq!(event(&mut t, "VOICE_CHANNEL_SELECT", json!({"channel_id": ROOM})), [""; 0], "the same again");
@@ -1152,7 +1182,7 @@ mod tests {
         assert_eq!((all[0].as_str(), all[6].as_str(), all.len()), (&*format!("UNSUBSCRIBE VOICE_STATE_CREATE {ROOM}"), &*format!("GET_CHANNEL - {other}"), 7));
         assert_eq!(answer(&mut t, "GET_CHANNEL", channel(vec![])), [""; 0]);
         let all = answer(&mut t, "GET_CHANNEL", json!({"id": other, "guild_id": SERVER, "name": "Oyun"}));
-        assert_eq!(all[1], r#"Room(Some(Room { server: Some("Sunucu"), channel: "Oyun", muted: false, deaf: false, silenced: false, people: [], more: 0 }))"#);
+        assert_eq!(all[1], r#"Room(Some(Room { server: Some("Sunucu"), channel: "Oyun", muted: false, deaf: false, silenced: false, people: [], more: 0, link: Some(Link) }))"#);
     }
     #[test]
     fn people_come_change_and_go() {
@@ -1269,8 +1299,23 @@ mod tests {
         assert!(faces(&t).starts_with("Sen "));
     }
     #[test]
+    fn a_click_leads_to_a_person_or_the_channel() {
+        let mut t = talking();
+        t.show_people(true);
+        event(&mut t, "VOICE_STATE_CREATE", json!({"voice_state": {}, "user": {"id": ME}, "nick": "Ben"}));
+        let room = t.told.clone().unwrap();
+        assert_eq!(room.link.map(|l| l.address()), Some(format!("discord://-/channels/{SERVER}/{ROOM}")));
+        assert_eq!(room.people[0].link, None, "oneself");
+        let ali = room.people[1].link.clone().unwrap();
+        assert!(ali.address().starts_with("discord://-/users/") && format!("{ali:?}") == "Link");
+        assert_eq!(Link::channel(None, ROOM).map(|l| l.address()), Some(format!("discord://-/channels/@me/{ROOM}")));
+        for bad in ["", "1", "../../x", "12345678901234567 --x", "1234567890123456a"] {
+            assert!(Link::person(bad).is_none() && Link::channel(Some(bad), ROOM).is_none() && Link::channel(None, bad).is_none(), "{bad}");
+        }
+    }
+    #[test]
     fn voices_alone_can_wait() {
-        let face = |name: &str, speaks| Face { name: name.into(), speaks, off: Off::Nothing };
+        let face = |name: &str, speaks| Face { name: name.into(), speaks, off: Off::Nothing, link: None };
         let a = Room { people: vec![face("Ali", false)], ..Default::default() };
         let b = Room { people: vec![face("Ali", true)], ..Default::default() };
         assert!(b.only_voices(&a) && !Room { muted: true, ..b.clone() }.only_voices(&a) && !b.only_voices(&Room::default()));
