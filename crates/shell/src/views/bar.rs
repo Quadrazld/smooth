@@ -348,7 +348,7 @@ fn voice(f: &mut Flow, st: &State) {
         let c = ui.c;
         let place = room.server.iter().chain([&room.channel]).map(String::as_str).collect::<Vec<_>>().join(" · ");
         let s = ui.spot(r.inset(0.0, 4.0), "Discord", 16.0, room.link.as_ref().map_or(Act::None, |l| Act::Url(l.address())));
-        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.alt = Act::Open(What::Menu(Menu::Voice));
         s.detail = news.as_ref().map_or(place.clone(), |n| format!("{n}. {place}"));
         s.tip = Some(place);
         let q = r.inset(9.0, 0.0);
@@ -374,15 +374,15 @@ fn voice(f: &mut Flow, st: &State) {
             let glyph = match which {
                 Switch::Mic if off => g::MIC_OFF,
                 Switch::Mic => g::MIC,
-                Switch::Ears => g::HEADPHONES,
+                _ => g::HEADPHONES,
             };
             if which == Switch::Ears && off {
                 no_ears(ui, r, 16.0, col);
             } else {
                 ui.p.icon(glyph, r, 16.0, col);
             }
-            let s = ui.spot(r.inset(0.0, 5.0), said, 15.0, Act::DiscordSwitch(which));
-            s.alt = Act::Open(What::Menu(Menu::Bar));
+            let s = ui.spot(r.inset(0.0, 5.0), said, 15.0, Act::DiscordSwitch(which.clone()));
+            s.alt = Act::Open(What::Menu(Menu::Voice));
             s.tip = Some(said.into());
         });
     }
@@ -413,6 +413,7 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
             for (i, p) in pair.iter().enumerate() {
                 let q = rect(r.x, top + i as f32 * ROW, r.w, ROW);
                 let said = match p.off {
+                    _ if p.hushed => format!("{} (sende susturulmuş)", p.name),
                     Off::Nothing => p.name.clone(),
                     Off::Mic => format!("{} (mikrofonu kapalı)", p.name),
                     Off::Ears => format!("{} (sesi kapalı)", p.name),
@@ -420,13 +421,14 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
                 // Oneself leads to the channel, as the names of both do.
                 let to = p.link.as_ref().or(room.link.as_ref());
                 let s = ui.spot(rect(q.x - 2.0, q.y, q.w + 4.0, q.h), &said, 6.0, to.map_or(Act::None, |l| Act::Url(l.address())));
-                s.alt = Act::Open(What::Menu(Menu::Bar));
-                s.tip = Some(if p.link.is_some() { format!("{said}. Discord'da profilini aç") } else { said });
+                s.alt = Act::Open(What::Menu(p.who.clone().map_or(Menu::Voice, Menu::Person)));
+                s.tip = Some(if p.link.is_some() { format!("{said}. Sağ tık: ses ve susturma") } else { said });
                 // Full while they speak, else only its edge, as Discord does it.
                 let dot = rect(q.x + 2.0, q.cy() - 3.5, 8.0, 8.0);
                 // In the same place, so that nothing moves when somebody switches it.
                 let sign = rect(q.x, q.cy() - 5.5, 12.0, 12.0);
                 match p.off {
+                    _ if p.hushed => ui.p.icon(g::MUTE, sign, 12.0, c.bad),
                     Off::Mic => ui.p.icon(g::MIC_OFF, sign, 12.0, c.bad),
                     Off::Ears => no_ears(ui, sign, 12.0, c.bad),
                     Off::Nothing if p.speaks => ui.p.fill(dot, 4.0, c.good),
@@ -438,7 +440,14 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
     }
     if room.more > 0 {
         f.gap(6.0);
-        f.text(&format!("+{}", room.more), 11.5, 600, f.c.dim);
+        let more = format!("+{}", room.more);
+        let w = f.sh.measure(&more, 11.5, 600, None).0.ceil() + 1.0;
+        f.add(w, |ui, r| {
+            ui.text(&more, r, 11.5, 600, ui.c.dim);
+            let s = ui.spot(r.inset(-3.0, 8.0), "Kanaldaki diğerleri", 8.0, Act::Open(What::Menu(Menu::People)));
+            s.alt = Act::Open(What::Menu(Menu::People));
+            s.tip = Some("Kanaldaki diğerleri".into());
+        });
     }
     f.gap(4.0);
 }
@@ -808,13 +817,27 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
-/// What the pill shows of the line that is sung, one row or two, and how long that stays if the line goes on after it.
-pub fn sung(st: &State, sh: &Shared) -> Option<(Vec<String>, Option<f64>)> {
+/// The words are a little ahead of the song, or they would seem late.
+fn sung_at(st: &State) -> f64 {
+    st.sung() + 0.15
+}
+/// What the pill shows of the line that is sung: one row or two, none in a break.
+fn sung(st: &State, sh: &Shared) -> Option<(Vec<String>, lyrics::Part)> {
     let l = st.pill_words()?;
-    let all = lyrics::rows(&l.lines[l.line_at(st.sung())?].text, LINE_W - 2.0, |s| sh.measure(s, 13.0, 600, None).0);
-    let parts: Vec<usize> = all.chunks(2).map(|p| p.iter().map(|r| r.chars().count()).sum()).collect();
-    let (part, left) = l.part_at(st.sung(), &parts);
-    Some((all.chunks(2).nth(part)?.to_vec(), left))
+    let rows = |t: &str| lyrics::rows(t, LINE_W - 2.0, |s| sh.measure(s, 13.0, 600, None).0);
+    let mut p = l.shown(sung_at(st), |t| rows(t).chunks(2).map(|p| p.iter().map(|r| lyrics::letters(r)).sum()).collect())?;
+    let rows = rows(&l.lines[p.line].text).chunks(2).nth(p.part).unwrap_or_default().to_vec();
+    if p.letters.is_empty() {
+        p.letters = lyrics::quick(&rows);
+    }
+    Some((rows, p))
+}
+/// How long until the pill shows other words.
+pub fn next_words(st: &State, sh: &Shared) -> Option<f64> {
+    match sung(st, sh) {
+        Some((_, p)) => p.left,
+        None => st.pill_words()?.first_in(sung_at(st)),
+    }
 }
 
 fn pill(f: &mut Flow, st: &State) {
@@ -872,16 +895,26 @@ fn pill(f: &mut Flow, st: &State) {
             let words = st.pill_words();
             // With words it keeps one width, or it would twitch with every line.
             let shown = if words.is_some() { LINE_W } else { w.clamp(60.0, 210.0) };
-            let sung = sung(st, f.sh).map(|s| s.0);
+            let sung = sung(st, f.sh).filter(|s| !s.0.is_empty());
+            let at = sung_at(st);
             f.add(shown, |ui, r| {
+                let words = |rows, p: &lyrics::Part| Sung {
+                    rows,
+                    style: Ui::style(13.0, 600, c.text, Align::Left),
+                    letters: p.letters.clone(),
+                    // Dark letters do not shine.
+                    glow: c.dark.then_some(c.text),
+                    clock: Sings::new(at - p.began, t.playing),
+                };
                 // A long line takes the place of the name as well; the pill itself never moves.
-                if let Some([one, two]) = sung.as_deref() {
-                    ui.text(one, rect(r.x, 5.0, r.w, 18.0), 13.0, 600, c.text);
-                    return ui.text(two, rect(r.x, 22.0, r.w, 18.0), 13.0, 600, c.text);
+                if let Some(([one, two], p)) = sung.as_ref().map(|s| (s.0.as_slice(), &s.1)) {
+                    let rows = vec![(rect(r.x, 5.0, r.w, 18.0), one.clone()), (rect(r.x, 22.0, r.w, 18.0), two.clone())];
+                    ui.out.verse = Some(words(rows, p));
+                    return;
                 }
-                if let Some(line) = sung.as_ref().and_then(|s| s.first()) {
+                if let Some(([line], p)) = sung.as_ref().map(|s| (s.0.as_slice(), &s.1)) {
                     let whose = if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) };
-                    ui.text(line, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                    ui.out.verse = Some(words(vec![(rect(r.x, 6.0, r.w, 18.0), line.clone())], p));
                     return ui.text(&whose, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
                 let full = ui.p.measure(&t.title, 13.0, 600);

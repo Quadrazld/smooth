@@ -3,7 +3,7 @@
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{fade, go, put, span, ui_color};
 use crate::painter::TextStyle;
-use smooth_motion::Spring;
+use smooth_motion::{Motion, Spring, Style};
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
@@ -217,6 +217,137 @@ impl Marquee {
     }
 }
 
+/// Where to cut a row into letters, in whole pixels, or the pieces would not fit together again. `ends`: how far the text goes with each
+/// letter. Those without a width of their own, such as accents, stay with the one before. Gives the letter each piece begins with.
+fn cuts(ends: impl Iterator<Item = f32>, scale: f32, w: f32) -> Vec<(usize, f32, f32)> {
+    let mut v = vec![];
+    let (mut from, mut first) = (0.0, 0);
+    for (i, e) in ends.map(|e| (e * scale).round().min(w)).enumerate() {
+        if e - from >= 1.0 {
+            v.push((first, from, e));
+            (from, first) = (e, i + 1);
+        } else if e == from {
+            first = i + 1;
+        }
+    }
+    // What hangs over the end of the last one.
+    if let Some(l) = v.last_mut() {
+        l.2 = w;
+    }
+    v
+}
+
+/// What a letter does, in seconds from now: light up, and rise and come down again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rise {
+    pub lit: f32,
+    pub lights: f32,
+    pub up: f32,
+    pub floats: f32,
+}
+/// How bright a letter is before it is sung, how high it goes in units of the interface, and when in its flight it is at the top.
+const DIM: f32 = 0.35;
+const HIGH: f32 = 2.2;
+const CREST: f32 = 0.4;
+/// The light around a letter that is sung: how strong, how wide, how many seconds.
+const GLOW: (f32, f32, f32) = (0.55, 5.0, 1.2);
+
+/// Lines of text whose letters light up when they are sung, like a wave.
+pub struct Verse {
+    pub visual: ContainerVisual,
+    _text: Vec<Layer>,
+}
+impl Verse {
+    /// `letters`: what each does, spaces not counted. If it does not go on (`runs`), they stay as they are now.
+    pub fn new(gfx: &Rc<Gfx>, scale: f32, (rows, style): (&[(Rect, String)], TextStyle), letters: &[Rise], runs: bool, glow: Option<Color>, motion: &Motion) -> Result<Verse> {
+        let c = &gfx.compositor;
+        let visual = c.CreateContainerVisual()?;
+        let linear = c.CreateLinearEasingFunction()?;
+        let up = c.CreateCubicBezierEasingFunction(v2(0.42, 0.0), v2(0.58, 1.0))?;
+        let down = c.CreateCubicBezierEasingFunction(v2(0.0, 0.0), v2(0.58, 1.0))?;
+        // What `keys` say, `after` a while.
+        let run = |o: &CompositionObject, name: &HSTRING, keys: &[(f32, f32, &CompositionEasingFunction)], time: f32, after: f32| -> Result<()> {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            for (t, x, e) in keys {
+                a.InsertKeyFrameWithEasingFunction(*t, *x, *e)?;
+            }
+            a.SetDuration(span(Duration::from_secs_f32(time.max(0.001))))?;
+            if after > 0.0 {
+                a.SetDelayTime(span(Duration::from_secs_f32(after)))?;
+                a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+            }
+            o.StartAnimation(name, &a)
+        };
+        let (linear, up, down): (CompositionEasingFunction, CompositionEasingFunction, CompositionEasingFunction) = (linear.cast()?, up.cast()?, down.cast()?);
+        let (mut text, mut before) = (vec![], 0);
+        for (r, s) in rows {
+            let l = gfx.layer()?;
+            l.paint(r.w, r.h, scale, |p| p.text(s, p.area(), style))?;
+            let (x, y) = ((r.x * scale).round(), (r.y * scale).round());
+            let ends = s.char_indices().map(|(i, ch)| gfx.shared.measure(&s[..i + ch.len_utf8()], style.size, style.weight, None).0);
+            for (first, a, b) in cuts(ends, scale, (r.w * scale).ceil()) {
+                let mut chars = s.chars().skip(first);
+                if chars.next().is_none_or(char::is_whitespace) {
+                    continue;
+                }
+                let n = before + s.chars().take(first).filter(|c| !c.is_whitespace()).count();
+                // All of them look at the same picture, each at its own part.
+                let brush = c.CreateSurfaceBrushWithSurface(&l.brush().Surface()?)?;
+                brush.SetStretch(CompositionStretch::None)?;
+                brush.SetHorizontalAlignmentRatio(0.0)?;
+                brush.SetVerticalAlignmentRatio(0.0)?;
+                brush.SetOffset(v2(-a, 0.0))?;
+                let v = c.CreateSpriteVisual()?;
+                v.SetSize(v2(b - a, (r.h * scale).ceil()))?;
+                v.SetBrush(&brush)?;
+                v.SetOffset(v3(x + a, y))?;
+                visual.Children()?.InsertAtTop(&v)?;
+                let Some(m) = letters.get(n).filter(|_| !motion.reduced) else { continue };
+                let light = |t: f32| DIM + (1.0 - DIM) * ((t - m.lit) / m.lights.max(0.001)).clamp(0.0, 1.0);
+                v.SetOpacity(light(0.0))?;
+                if !runs {
+                    continue;
+                }
+                if m.lit + m.lights > 0.0 {
+                    run(&v.cast()?, h!("Opacity"), &[(0.0, light(0.0), &linear), (1.0, 1.0, &linear)], m.lights + m.lit.min(0.0), m.lit)?;
+                }
+                // One that is in the air already when this begins stays down.
+                if m.up > -0.05 && motion.style != Style::Calm {
+                    run(&v.cast()?, h!("Offset.Y"), &[(0.0, y, &linear), (CREST, y - HIGH * scale, &up), (1.0, y, &down)], m.floats, m.up)?;
+                }
+                if let Some(col) = glow.filter(|_| m.lit > -0.05) {
+                    let shadow = c.CreateDropShadow()?;
+                    shadow.SetMask(&brush)?;
+                    shadow.SetColor(ui_color(col))?;
+                    shadow.SetBlurRadius(GLOW.1 * scale)?;
+                    shadow.SetOpacity(0.0)?;
+                    v.SetShadow(&shadow)?;
+                    run(&shadow.cast()?, h!("Opacity"), &[(0.0, 0.0, &linear), (0.12, GLOW.0, &linear), (1.0, 0.0, &down)], GLOW.2, m.lit)?;
+                }
+            }
+            before += s.chars().filter(|c| !c.is_whitespace()).count();
+            text.push(l);
+        }
+        Ok(Verse { visual, _text: text })
+    }
+    /// Up from below, where the one before was.
+    pub fn enter(&self, scale: f32, motion: &Motion) -> Result<()> {
+        let time = motion.turn();
+        if time.is_zero() {
+            return Ok(());
+        }
+        go(&self.visual, h!("Offset.Y"), Some(9.0 * scale), 0.0, motion.retreat(), Duration::ZERO)?;
+        fade(&self.visual, Some(0.0), 1.0, time, time / 5)
+    }
+    /// Up and away, for the next one.
+    pub fn leave(&self, scale: f32, motion: &Motion) -> Result<Duration> {
+        let out = motion.turn() / 2;
+        go(&self.visual, h!("Offset.Y"), None, -9.0 * scale, motion.retreat(), Duration::ZERO)?;
+        fade(&self.visual, None, 0.0, out, Duration::ZERO)?;
+        Ok(out)
+    }
+}
+
 /// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.
 /// `scroller` moves the strips, `y` is the strip's place on it, `view` and `total` are heights.
 pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32, total: f32, soft: f32) -> Result<()> {
@@ -305,5 +436,19 @@ impl Lens {
         a.InsertKeyFrame(1.0, k)?;
         a.SetDuration(span(time.max(Duration::from_millis(1))))?;
         self.props.StartAnimation(h!("k"), &a)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn letters_fit_together_again() {
+        // The third has no width of its own, the last hangs over.
+        let v = cuts([6.3, 12.9, 12.9, 20.2].into_iter(), 1.5, 100.0);
+        assert_eq!(v, [(0, 0.0, 9.0), (1, 9.0, 19.0), (3, 19.0, 100.0)]);
+        assert!(v.windows(2).all(|w| w[0].2 == w[1].1));
+        assert_eq!(cuts([50.0, 90.0, 140.0].into_iter(), 1.0, 100.0), [(0, 0.0, 50.0), (1, 50.0, 90.0), (2, 90.0, 100.0)], "never beyond its place");
+        assert!(cuts([].into_iter(), 1.0, 100.0).is_empty());
     }
 }

@@ -6,7 +6,7 @@ use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
-use smooth_core::lyrics::{self, Kept};
+use smooth_core::lyrics::{self, Kept, Lyrics};
 use smooth_core::rates::{self, Rates};
 use smooth_core::removal::Remove;
 use smooth_core::song::Song;
@@ -77,6 +77,8 @@ pub enum Msg {
     Mouse(Reading),
     /// The song that was asked about, under the names it was asked by; `None` if nobody could be reached.
     Lyrics(Vec<Song>, Option<Kept>),
+    /// The words Aeri keeps of a video.
+    AeriLyrics(String, Lyrics),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
@@ -418,6 +420,30 @@ pub fn lyrics(link: &Link, guesses: Vec<Song>) {
         let kept = guesses.first().and_then(|s| words(s, &guesses));
         link.send(Msg::Lyrics(guesses, kept));
     });
+}
+/// The words Aeri has already found for the song it plays, with the times of the words. The file is only read, and nobody is asked.
+/// Aeri may still be looking for them itself.
+pub fn aeri_lyrics(link: &Link, id: String) {
+    const WAITS: [u64; 4] = [0, 2, 5, 12];
+    let Some(dir) = std::env::var_os("APPDATA").map(PathBuf::from) else { return };
+    let link = link.clone();
+    thread("aeri-lyrics", move || {
+        let dir = dir.join("ytm-rs").join("data").join("lyrics_cache");
+        for wait in WAITS {
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            if let Some(l) = [0, 1].iter().find_map(|n| kept_by_aeri(&dir.join(format!("{id}-{n}.json.gz")))) {
+                return link.send(Msg::AeriLyrics(id, l));
+            }
+        }
+    });
+}
+fn kept_by_aeri(p: &std::path::Path) -> Option<Lyrics> {
+    const FILE: u64 = 2 << 20;
+    const MOST: usize = 8 << 20;
+    if std::fs::metadata(p).ok()?.len() > FILE {
+        return None;
+    }
+    lyrics::read_aeri(&smooth_core::gzip::read(&std::fs::read(p).ok()?, MOST)?)
 }
 fn words(s: &Song, guesses: &[Song]) -> Option<Kept> {
     let path = lyrics_file(s);

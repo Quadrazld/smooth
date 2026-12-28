@@ -309,6 +309,17 @@ paused or out of sight there is none.
 With words the pill keeps one width. A line too long for one row takes two, the second in place of the name of the song; what does not fit there either
 comes in a second part, at a moment guessed from the letters, as nobody says when single words are sung.
 
+The pill lights a line up as it is sung, the way Aeri does it (GPL like Smooth, and it has it from the browser extension Better Lyrics): the line is there a little
+before its time, faint; each letter becomes bright, rises, comes down again and has some light around it for a moment (`wave` in `core/lyrics.rs`, `Verse` in
+`compose/parts.rs`). At this size Aeri's own rise would be less than a pixel, so here it is higher. A row is painted once and every letter is a window onto its own
+part of that picture, cut at whole pixels. The compositor gets the whole line at once and moves it alone. Only when the song is stopped, or goes on elsewhere, is it done
+again. Dark letters have no light around them; with the calm style they do not rise; without animations in Windows the line is simply there.
+
+The times of single words come from Aeri: it keeps what it found for each video in `%APPDATA%\ytm-rs\data\lyrics_cache`, and tells which video it plays. While it is the
+player, and only if “Aeri” is on, that one file is read (`core/gzip.rs`, `read_aeri`), never written, and nobody else has to be asked. The delay set by hand
+does not apply to these words. If they are not there after some twenty seconds, and with all other players, there are only the times of the lines, and the words light up
+quickly one after the other, as they do in Aeri then; nothing pretends to know more.
+
 All browsers count as one player, and Windows does not say whether a video is a song. So outside Aeri only what lasts up to fifteen minutes is asked about. Spotify
 may leave the length out, and shortens it a second after the song has begun, by some seconds; words that were found by the first length stay.
 
@@ -365,7 +376,12 @@ lamp (`hue::spread`), as not every bridge takes a colour for a room; Govee gets 
 ## The voice channel
 
 The Discord island shows the server, the channel and the microphone while one is in a voice channel, and for a moment who came. Outside of one it has no width and is not there, like the tray without icons.
-All of it comes from Discord's own local RPC (`core/discord.rs` decides what is said, `platform/discord.rs` carries it), through the pipe `discord-ipc-0` to `-9`. No other way is used. The only things ever changed there are our own microphone and sound, by the two buttons on the island.
+All of it comes from Discord's own local RPC (`core/discord.rs` decides what is said, `platform/discord.rs` carries it), through the pipe `discord-ipc-0` to `-9`. No other way is used. The only things ever changed there are our own microphone and sound, by the two buttons on the island, and how loud we hear somebody, by the menu of their name.
+The percentage is that of Discord's own slider, which is not the number RPC has; the curve between the two was measured, as Discord does not give it.
+What is set from here is heard at once and Discord tells it when asked, but its own slider was seen to stay where it was. What is set there comes here.
+That menu can also silence them, for us alone. The slider asks for one change at a time and then only for the last that was wanted. RPC has nothing to silence, move or remove somebody for all: that takes a bot on the server.
+A right click elsewhere on the island has the way out of the channel, for oneself. The island goes when Discord says that we have left, not before.
+Those without a place on the island are in the list behind its number.
 They show what Discord answers, not what was clicked. Discord ties such a change to the program that made it: other programs cannot change voice settings meanwhile, and when Smooth goes, they fall back to what they were before.
 
 The line exists only while the island is on a bar and there is a permission, or while Discord asks for one. Its thread waits for the pipe and for us at once and wakes for nothing else. Without Discord it looks for

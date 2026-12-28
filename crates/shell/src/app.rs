@@ -908,6 +908,7 @@ impl App {
         if new != self.st.aeri {
             self.st.aeri = new;
             self.dirty |= topic::MEDIA | topic::SOUND | if self.st.volume_of.is_some() { topic::PILL } else { 0 };
+            self.words_of_aeri();
         }
         self.one_volume();
         // The wheel was turned before anything was known.
@@ -929,6 +930,16 @@ impl App {
             self.cancel(Tick::Lyrics);
             self.dirty |= topic::LYRICS | topic::PILL;
         }
+        self.words_of_aeri();
+    }
+    /// Aeri knows when each word is sung, and it has the words before anybody else could be asked.
+    fn words_of_aeri(&mut self) {
+        let Some(t) = self.st.track.as_ref().filter(|_| self.st.aeri_plays() && !self.st.words.song.is_empty()) else { return };
+        let Some(id) = self.st.aeri.as_ref().filter(|a| a.is(&t.title, &t.artist)).and_then(|a| a.id.clone()) else { return };
+        if self.st.words.aeri.as_ref().is_none_or(|a| a.0 != id) {
+            self.st.words.aeri = Some((id.clone(), false));
+            jobs::aeri_lyrics(&self.link, id);
+        }
     }
     /// The words are only looked for, and only move on, where somebody can read them.
     /// A game covers one screen; on the others the pill goes on.
@@ -944,9 +955,9 @@ impl App {
             self.cancel(Tick::Lyrics);
         }
         self.cancel(Tick::Line);
-        if let Some(s) = self.st.words.timed().filter(|_| read && playing).and_then(|l| l.next_in(self.st.sung())) {
-            // Unless the pill has more of this one to show.
-            let s = crate::views::bar::sung(&self.st, &self.gfx.shared).and_then(|p| p.1).map_or(s, |p| p.min(s));
+        // The pill turns to a line a little before it is sung, and shows a long one in parts.
+        let pill = (read && playing).then(|| crate::views::bar::next_words(&self.st, &self.gfx.shared)).flatten();
+        if let Some(s) = self.st.words.timed().filter(|_| read && playing).and_then(|l| l.next_in(self.st.sung())).into_iter().chain(pill).reduce(f64::min) {
             // A little late, or the clock could still be in front of it.
             self.after(Tick::Line, (s * 1000.0) as u64 + 10);
         }
@@ -1616,6 +1627,8 @@ impl App {
                     return;
                 }
                 match kept {
+                    // Those of Aeri are better.
+                    _ if st.words.aeri.as_ref().is_some_and(|a| a.1) => {}
                     Some(k) => {
                         st.words.late = k.late;
                         st.words.search = k.lyrics.map_or(Search::Nothing, Search::Found);
@@ -1627,6 +1640,12 @@ impl App {
                         st.words.tries += 1;
                     }
                 }
+                self.dirty |= topic::LYRICS | topic::PILL;
+            }
+            Msg::AeriLyrics(id, l) => {
+                let Some(a) = st.words.aeri.as_mut().filter(|a| a.0 == id) else { return };
+                a.1 = true;
+                (st.words.search, st.words.late, st.words.page) = (Search::Found(l), 0, 0);
                 self.dirty |= topic::LYRICS | topic::PILL;
             }
             Msg::Hue(n, h) => {

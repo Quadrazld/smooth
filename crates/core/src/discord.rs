@@ -275,6 +275,50 @@ impl std::fmt::Debug for Link {
     }
 }
 
+/// Somebody in the channel, only to say later who is meant.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Who(String);
+impl Who {
+    pub fn new(s: &str) -> Option<Who> {
+        id(s).map(|s| Who(s.into()))
+    }
+}
+impl std::fmt::Debug for Who {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Who")
+    }
+}
+/// How loud one hears somebody, in percent. It is nobody else's business.
+pub const LOUDEST: u16 = 200;
+pub const USUAL: u16 = 100;
+/// RPC has another scale than the slider in Discord, which goes by the ear, and Discord does not say which. Measured in December 2026:
+/// 35, 39 and 50 there are 5.2892065, 7.161119 and 14.358729 here, which is a power of 2.8, and 150 is 141. So above the usual it is
+/// 6 dB for the second hundred, as in Discord's own `perceptual`.
+const CURVE: f64 = 2.8;
+const BOOST: f64 = 6.0;
+/// It tells fractions, but takes whole numbers only.
+const PART: f64 = 1000.0;
+fn to_rpc(shown: u16) -> u16 {
+    let v = shown.min(LOUDEST) as f64 / 100.0;
+    let n = if v > 1.0 { 10f64.powf((v - 1.0) * BOOST / 20.0) } else { v.powf(CURVE) };
+    // The lowest steps are all less than one, but not silence.
+    ((n * 100.0).round() as u16).clamp((shown > 0) as u16, LOUDEST)
+}
+fn from_rpc(n: f64) -> u16 {
+    let v = n / 100.0;
+    let shown = if v > 1.0 { 1.0 + 20.0 * v.log10() / BOOST } else { v.powf(1.0 / CURVE) };
+    ((shown * 100.0).round() as u16).min(LOUDEST)
+}
+/// `v`: how far along the slider is. The middle is what it is without any change, and easy to find again.
+pub fn loudness(v: f32) -> u16 {
+    let n = (v.clamp(0.0, 1.0) * LOUDEST as f32).round() as u16;
+    if n.abs_diff(USUAL) <= 4 {
+        USUAL
+    } else {
+        n
+    }
+}
+
 /// The voice channel one is in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Room {
@@ -288,6 +332,8 @@ pub struct Room {
     /// Those there is room for, if they are wanted at all, and how many there are besides.
     pub people: Vec<Face>,
     pub more: usize,
+    /// The first of those besides.
+    pub rest: Vec<Face>,
     pub link: Option<Link>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -297,6 +343,10 @@ pub struct Face {
     pub off: Off,
     /// None for oneself.
     pub link: Option<Link>,
+    pub who: Option<Who>,
+    pub volume: u16,
+    /// We do not want to hear them. All others still do.
+    pub hushed: bool,
 }
 /// What somebody has switched off, or the server for them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -310,14 +360,27 @@ pub enum Off {
 impl Room {
     /// Only who speaks is different. That changes with every sentence, and need not be shown at once each time.
     pub fn only_voices(&self, was: &Room) -> bool {
-        self.people.len() == was.people.len() && Room { people: vec![], ..self.clone() } == Room { people: vec![], ..was.clone() }
+        let bare = |r: &Room| Room { people: vec![], rest: vec![], ..r.clone() };
+        let ours = |r: &Room| r.faces().filter(|f| f.hushed || f.volume != USUAL).map(|f| (f.who.clone(), f.volume, f.hushed)).collect::<Vec<_>>();
+        self.people.len() == was.people.len() && bare(self) == bare(was) && ours(self) == ours(was)
+    }
+    fn faces(&self) -> impl Iterator<Item = &Face> {
+        self.people.iter().chain(&self.rest)
+    }
+    pub fn find(&self, w: &Who) -> Option<&Face> {
+        self.faces().find(|f| f.who.as_ref() == Some(w))
     }
 }
 /// What can be switched from here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Switch {
     Mic,
     Ears,
+    /// Out of the channel.
+    Leave,
+    /// Somebody else, and only for us.
+    Volume(Who, u16),
+    Hush(Who, bool),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
@@ -372,6 +435,8 @@ enum Stage {
 /// More than fit in any channel for talking. In a larger one, such as a stage, nobody is announced beyond that.
 const PEOPLE: usize = 512;
 const SERVERS: usize = 32;
+/// That many of those without a place on the island can be chosen from a list.
+const LISTED: usize = 16;
 const VOICE: [&str; 3] = ["VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE"];
 const SPEAKING: [&str; 2] = ["SPEAKING_START", "SPEAKING_STOP"];
 /// That many have a place on the island.
@@ -384,6 +449,38 @@ struct Person {
     speaks: bool,
     /// When they last began to, counted in such beginnings.
     spoke: u32,
+    /// How we hear them, as far as Discord has said, and how we want to.
+    is: Hearing,
+    want: Hearing,
+}
+fn thousandths(n: u16) -> u32 {
+    n as u32 * PART as u32
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Hearing {
+    /// As RPC counts, in thousandths.
+    volume: u32,
+    hushed: bool,
+}
+impl Default for Hearing {
+    fn default() -> Hearing {
+        Hearing { volume: thousandths(USUAL), hushed: false }
+    }
+}
+impl Hearing {
+    /// What is not said stays as it was.
+    fn read(self, v: &Value) -> Hearing {
+        Hearing {
+            volume: v.get("volume").and_then(Value::as_f64).map_or(self.volume, |n| (n.clamp(0.0, LOUDEST as f64) * PART).round() as u32),
+            hushed: v.get("mute").and_then(Value::as_bool).unwrap_or(self.hushed),
+        }
+    }
+}
+/// One change is on its way at a time. A slider wants many more than that, of which only the last matters.
+struct Asked {
+    nonce: u32,
+    id: String,
+    sent: Hearing,
 }
 
 #[derive(Default)]
@@ -411,9 +508,16 @@ impl Place {
         }
         let room = all.len() < PEOPLE;
         if room {
-            all.push(Person { id: id.into(), name, off, speaks: false, spoke: 0 });
+            all.push(Person { id: id.into(), name, off, speaks: false, spoke: 0, is: Hearing::default(), want: Hearing::default() });
         }
         room
+    }
+    /// Discord tells how we hear them. What we are about to change counts more.
+    fn heard(&mut self, id: &str, v: &Value) {
+        if let Some(p) = self.people.iter_mut().flatten().find(|p| p.id == id && p.is == p.want) {
+            p.is = p.is.read(v);
+            p.want = p.is;
+        }
     }
     fn remove(&mut self, id: &str) -> bool {
         let Some(all) = &mut self.people else { return false };
@@ -477,6 +581,7 @@ pub struct Talk {
     people: bool,
     /// The last two questions to hear of that. If they are refused, the rest works all the same.
     extra: [u32; 2],
+    asked: Option<Asked>,
 }
 impl Talk {
     /// And the first thing to say.
@@ -495,6 +600,7 @@ impl Talk {
             renewed: false,
             people: false,
             extra: [0; 2],
+            asked: None,
         };
         (t, frame(Op::Handshake, json!({"v": 1, "client_id": client}).to_string().as_bytes()))
     }
@@ -538,8 +644,12 @@ impl Talk {
     }
     fn message(&mut self, v: &Value, now: i64) -> Vec<Do> {
         let (cmd, evt, data) = (text(v, "cmd").unwrap_or(""), text(v, "evt").unwrap_or(""), v.get("data").unwrap_or(&Value::Null));
+        let nonce = text(v, "nonce").and_then(|n| n.parse::<u32>().ok());
+        if cmd == "SET_USER_VOICE_SETTINGS" {
+            return self.turned(nonce, (evt != "ERROR").then_some(data));
+        }
         if evt == "ERROR" {
-            if text(v, "nonce").and_then(|n| n.parse().ok()).is_some_and(|n: u32| self.extra.contains(&n)) {
+            if nonce.is_some_and(|n: u32| self.extra.contains(&n)) {
                 return vec![];
             }
             return self.error(cmd, data.get("code").and_then(Value::as_i64).unwrap_or(0));
@@ -626,7 +736,7 @@ impl Talk {
                 _ => Talk::stop(Why::Ended),
             },
             (Stage::In, "SUBSCRIBE" | "GET_SELECTED_VOICE_CHANNEL") if code == 4006 => Talk::stop(Why::Scope),
-            (Stage::In, "SET_VOICE_SETTINGS") => vec![Do::Tell(Heard::Refused)],
+            (Stage::In, "SET_VOICE_SETTINGS" | "SELECT_VOICE_CHANNEL") => vec![Do::Tell(Heard::Refused)],
             // Without a name it is still a channel.
             (Stage::In, "GET_CHANNEL") => {
                 if let Some(p) = &mut self.place {
@@ -653,6 +763,8 @@ impl Talk {
                 // If one has come in the meantime, that was after this answer.
                 None => vec![],
             },
+            // The event says so as well, but which of the two comes first is not written anywhere.
+            ("SELECT_VOICE_CHANNEL", _) if data.is_null() => self.leave(),
             ("GET_CHANNEL", _) => self.listed(data),
             ("GET_GUILD", _) => {
                 if let (Some(id), Some(name)) = (id_in(data, "id"), text(data, "name")) {
@@ -689,6 +801,10 @@ impl Talk {
     }
     /// The other way round than it is, as the buttons in Discord do: whoever wants to be heard while deaf wants to hear as well.
     pub fn switch(&mut self, s: Switch) -> Vec<Do> {
+        let person = match &s {
+            Switch::Volume(w, _) | Switch::Hush(w, _) => Some(w.0.clone()),
+            _ => None,
+        };
         if self.stage != Stage::In {
             return vec![];
         }
@@ -696,8 +812,66 @@ impl Talk {
             Switch::Mic if self.deaf => json!({"mute": false, "deaf": false}),
             Switch::Mic => json!({"mute": !self.muted}),
             Switch::Ears => json!({"deaf": !self.deaf}),
+            Switch::Leave if self.place.is_none() => return vec![],
+            Switch::Leave => return vec![self.cmd("SELECT_VOICE_CHANNEL", None, json!({"channel_id": null}))],
+            Switch::Volume(..) | Switch::Hush(..) => {
+                let all = self.place.iter_mut().flat_map(|p| p.people.iter_mut().flatten());
+                let Some(p) = all.into_iter().find(|p| Some(&p.id) == person.as_ref()) else { return vec![] };
+                match s {
+                    // Whoever turns somebody up wants to hear them.
+                    Switch::Volume(_, v) => p.want = Hearing { volume: thousandths(to_rpc(v)), hushed: false },
+                    Switch::Hush(_, on) => p.want.hushed = on,
+                    _ => {}
+                }
+                let mut all = self.tell();
+                all.extend(self.turn());
+                return all;
+            }
         };
         vec![self.cmd("SET_VOICE_SETTINGS", None, args)]
+    }
+    /// Asks for the next change of how we hear somebody, unless one is on its way.
+    fn turn(&mut self) -> Option<Do> {
+        if self.asked.is_some() {
+            return None;
+        }
+        let p = self.place.iter().flat_map(|p| p.people.iter().flatten()).find(|p| p.is != p.want)?;
+        let (id, is, sent) = (p.id.clone(), p.is, p.want);
+        let mut args = json!({"user_id": id});
+        if is.volume != sent.volume {
+            // What we want is always whole.
+            args["volume"] = (sent.volume / PART as u32).into();
+        }
+        if is.hushed != sent.hushed {
+            args["mute"] = sent.hushed.into();
+        }
+        let say = self.cmd("SET_USER_VOICE_SETTINGS", None, args);
+        self.asked = Some(Asked { nonce: self.nonce, id, sent });
+        Some(say)
+    }
+    /// The answer to that; none if it was refused.
+    fn turned(&mut self, nonce: Option<u32>, data: Option<&Value>) -> Vec<Do> {
+        let Some(a) = self.asked.take_if(|a| Some(a.nonce) == nonce) else { return vec![] };
+        let mut all = vec![];
+        if let Some(p) = self.place.iter_mut().flat_map(|p| p.people.iter_mut().flatten()).find(|p| p.id == a.id) {
+            match data {
+                Some(v) => {
+                    p.is = a.sent;
+                    if p.want == a.sent {
+                        // It shows what Discord made of it.
+                        p.is = a.sent.read(v);
+                        p.want = p.is;
+                    }
+                }
+                None => p.want = p.is,
+            }
+        }
+        if data.is_none() {
+            all.push(Do::Tell(Heard::Refused));
+        }
+        all.extend(self.tell());
+        all.extend(self.turn());
+        all
     }
     fn follow(&mut self, on: bool, channel: &str) -> Vec<Do> {
         let mut all: Vec<Do> = VOICE.map(|e| self.cmd(if on { "SUBSCRIBE" } else { "UNSUBSCRIBE" }, Some(e), json!({"channel_id": channel}))).into();
@@ -729,6 +903,7 @@ impl Talk {
         if self.place.as_ref().is_some_and(|p| p.id == channel) {
             return vec![];
         }
+        self.asked = None;
         // The old one stays on show until the new one is known.
         let mut all = self.place.take().map(|p| self.follow(false, &p.id)).unwrap_or_default();
         self.place = Some(Place { id: channel.into(), fresh, ..Default::default() });
@@ -738,6 +913,7 @@ impl Talk {
         all
     }
     fn leave(&mut self) -> Vec<Do> {
+        self.asked = None;
         let Some(p) = self.place.take() else { return vec![] };
         let mut all = self.follow(false, &p.id);
         all.extend(self.tell());
@@ -748,9 +924,11 @@ impl Talk {
         let Some(p) = self.place.as_mut().filter(|p| id_in(data, "id") == Some(&p.id)) else { return vec![] };
         let states = data.get("voice_states").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         p.people = Some(vec![]);
+        self.asked = None;
         for s in states {
             if let Some((id, name)) = person(s) {
                 p.add(id, name, off(s));
+                p.heard(id, s);
             }
         }
         p.name = text(data, "name").map(clean).unwrap_or_default();
@@ -783,6 +961,7 @@ impl Talk {
                 false
             }
         };
+        p.heard(id, data);
         let mut all = vec![];
         if news && !own {
             all.push(Do::Tell(Heard::Moved { name, came: evt == VOICE[0], own: false }));
@@ -812,7 +991,15 @@ impl Talk {
                 }
                 off => off,
             };
-            Some(Face { name: if own { "Sen".into() } else { x.name.clone() }, speaks: x.speaks && off == Off::Nothing, off, link: Link::person(s).filter(|_| !own) })
+            Some(Face {
+                name: if own { "Sen".into() } else { x.name.clone() },
+                speaks: x.speaks && off == Off::Nothing,
+                off,
+                link: Link::person(s).filter(|_| !own),
+                who: (!own).then(|| Who(s.clone())),
+                volume: from_rpc(x.want.volume as f64 / PART),
+                hushed: x.want.hushed && !own,
+            })
         };
         let faces = |p: &Place| if self.people { p.seats.iter().filter_map(|s| face(p, s)).collect() } else { vec![] };
         let room = self.place.as_ref().filter(|p| p.people.is_some()).map(|p| Room {
@@ -829,6 +1016,11 @@ impl Talk {
             silenced: p.silenced,
             people: faces(p),
             link: Link::channel(p.server.as_deref(), &p.id),
+            rest: if self.people {
+                p.people.iter().flatten().filter(|x| !p.seats.contains(&x.id)).take(LISTED).filter_map(|x| face(p, &x.id)).map(|f| Face { speaks: false, ..f }).collect()
+            } else {
+                vec![]
+            },
             more: if self.people { p.people.as_ref().map_or(0, Vec::len) - p.seats.len() } else { 0 },
         });
         if room == self.told {
@@ -1155,12 +1347,12 @@ mod tests {
             [
                 r#"Moved { name: "", came: true, own: true }"#,
                 &format!("GET_GUILD - {SERVER}"),
-                r#"Room(Some(Room { server: None, channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, link: Some(Link) }))"#
+                r#"Room(Some(Room { server: None, channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#
             ]
         );
         assert_eq!(
             answer(&mut t, "GET_GUILD", json!({"id": SERVER, "name": "Sunucu"})),
-            [r#"Room(Some(Room { server: Some("Sunucu"), channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, link: Some(Link) }))"#]
+            [r#"Room(Some(Room { server: Some("Sunucu"), channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#]
         );
         assert_eq!(event(&mut t, "VOICE_STATE_CREATE", who(1, "Ali")), [""; 0]);
         assert_eq!(event(&mut t, "VOICE_CHANNEL_SELECT", json!({"channel_id": ROOM})), [""; 0], "the same again");
@@ -1182,7 +1374,7 @@ mod tests {
         assert_eq!((all[0].as_str(), all[6].as_str(), all.len()), (&*format!("UNSUBSCRIBE VOICE_STATE_CREATE {ROOM}"), &*format!("GET_CHANNEL - {other}"), 7));
         assert_eq!(answer(&mut t, "GET_CHANNEL", channel(vec![])), [""; 0]);
         let all = answer(&mut t, "GET_CHANNEL", json!({"id": other, "guild_id": SERVER, "name": "Oyun"}));
-        assert_eq!(all[1], r#"Room(Some(Room { server: Some("Sunucu"), channel: "Oyun", muted: false, deaf: false, silenced: false, people: [], more: 0, link: Some(Link) }))"#);
+        assert_eq!(all[1], r#"Room(Some(Room { server: Some("Sunucu"), channel: "Oyun", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#);
     }
     #[test]
     fn people_come_change_and_go() {
@@ -1251,6 +1443,73 @@ mod tests {
         assert_eq!(faces(&t), "0");
     }
     #[test]
+    fn leaves_when_told_to() {
+        let mut t = talking();
+        let Some(Do::Say(b)) = t.switch(Switch::Leave).pop() else { panic!() };
+        let v: Value = serde_json::from_slice(&b[8..]).unwrap();
+        assert_eq!((&v["cmd"], &v["args"]), (&json!("SELECT_VOICE_CHANNEL"), &json!({"channel_id": null})));
+        assert!(t.place.is_some(), "not before Discord says so");
+        assert_eq!(error(&mut t, "SELECT_VOICE_CHANNEL", 5000), ["Refused"]);
+        assert!(t.place.is_some());
+        assert_eq!(answer(&mut t, "SELECT_VOICE_CHANNEL", Value::Null).last().unwrap(), "Room(None)");
+        assert!(event(&mut t, "VOICE_CHANNEL_SELECT", json!({"channel_id": null})).is_empty(), "once is enough");
+        assert!(t.switch(Switch::Leave).is_empty(), "nowhere to leave");
+    }
+    #[test]
+    fn counts_as_discord_shows_it() {
+        for (shown, rpc) in [(0, 0), (20, 1), (39, 7), (50, 14), (74, 43), (100, 100), (150, 141), (200, 200)] {
+            assert_eq!(to_rpc(shown), rpc);
+            assert!(from_rpc(rpc as f64).abs_diff(shown) <= 1, "{shown}: {}", from_rpc(rpc as f64));
+        }
+        // As it was told, to the last digit.
+        assert_eq!([5.2892065, 5.7233067, 7.161119, 14.358729].map(from_rpc), [35, 36, 39, 50]);
+        assert!((1..=LOUDEST).all(|n| to_rpc(n) >= to_rpc(n - 1) && to_rpc(n) > 0));
+        // What is shown stays when it is sent once more. Several numbers may be shown as the same one.
+        assert!((0..=LOUDEST).map(|n| from_rpc(n as f64)).all(|s| from_rpc(to_rpc(s) as f64).abs_diff(s) <= 1));
+    }
+    #[test]
+    fn hears_somebody_louder_or_not_at_all() {
+        let mut t = talking();
+        t.show_people(true);
+        let ali = (190_320_984_123_768_001u64).to_string();
+        let args = |all: Vec<Do>| {
+            let said = all.into_iter().filter_map(|d| match d {
+                Do::Say(b) => serde_json::from_slice::<Value>(&b[8..]).ok(),
+                _ => None,
+            });
+            said.map(|v| (v["cmd"].as_str().unwrap().to_owned(), v["args"].clone(), v["nonce"].clone())).collect::<Vec<_>>()
+        };
+        let face = |t: &Talk| t.told.as_ref().unwrap().people.iter().find(|f| f.name == "Ali").map(|f| (f.volume, f.hushed)).unwrap();
+        let who = Who(ali.clone());
+        let first = args(t.switch(Switch::Volume(who.clone(), 150)));
+        assert_eq!((first.len(), &first[0].0[..], &first[0].1), (1, "SET_USER_VOICE_SETTINGS", &json!({"user_id": ali, "volume": 141})));
+        assert_eq!(face(&t), (150, false), "it shows at once");
+        // While that is on its way, only the last of many counts.
+        for v in [160, 170, 999] {
+            assert!(args(t.switch(Switch::Volume(who.clone(), v))).is_empty());
+        }
+        let reply = |t: &mut Talk, n: &Value, data: Value| args(t.hear(Op::Frame, json!({"cmd": "SET_USER_VOICE_SETTINGS", "data": data, "nonce": n}).to_string().as_bytes(), NOW));
+        let next = reply(&mut t, &first[0].2, json!({"user_id": ali, "volume": 141, "mute": false}));
+        assert_eq!(next[0].1, json!({"user_id": ali, "volume": 200}));
+        assert!(reply(&mut t, &json!("9999"), json!({})).is_empty(), "not an answer to this");
+        assert!(reply(&mut t, &next[0].2, json!({"user_id": ali, "volume": 200, "mute": false})).is_empty());
+        let hush = args(t.switch(Switch::Hush(who.clone(), true)));
+        assert_eq!(hush[0].1, json!({"user_id": ali, "mute": true}));
+        // Discord does not want to.
+        let no = json!({"cmd": "SET_USER_VOICE_SETTINGS", "evt": "ERROR", "data": {"code": 4006}, "nonce": hush[0].2});
+        assert_eq!(say(&mut t, no)[0], "Refused");
+        assert_eq!(face(&t), (200, false));
+        // Changed in Discord itself.
+        event(&mut t, "VOICE_STATE_UPDATE", json!({"voice_state": {}, "user": {"id": ali}, "nick": "Ali", "volume": 40.4, "mute": true}));
+        assert_eq!(face(&t), (72, true));
+        // Gone, or never there.
+        assert!(t.switch(Switch::Volume(Who("1".into()), 10)).is_empty());
+        t.leave();
+        assert!(t.switch(Switch::Hush(who.clone(), false)).is_empty());
+        assert!(!format!("{:?}", Switch::Hush(who, true)).contains(&ali));
+        assert_eq!([0.0, 0.25, 0.49, 0.52, 1.0, 7.0].map(loudness), [0, 50, 100, 100, 200, 200]);
+    }
+    #[test]
     fn shows_who_has_switched_something_off() {
         let mut t = talking();
         t.show_people(true);
@@ -1315,7 +1574,7 @@ mod tests {
     }
     #[test]
     fn voices_alone_can_wait() {
-        let face = |name: &str, speaks| Face { name: name.into(), speaks, off: Off::Nothing, link: None };
+        let face = |name: &str, speaks| Face { name: name.into(), speaks, off: Off::Nothing, link: None, who: None, volume: USUAL, hushed: false };
         let a = Room { people: vec![face("Ali", false)], ..Default::default() };
         let b = Room { people: vec![face("Ali", true)], ..Default::default() };
         assert!(b.only_voices(&a) && !Room { muted: true, ..b.clone() }.only_voices(&a) && !b.only_voices(&Room::default()));

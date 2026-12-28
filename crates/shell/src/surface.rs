@@ -1,10 +1,10 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Out, Sings, Spot, Sprite, Sung, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Rise, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
@@ -249,6 +249,7 @@ pub struct Page {
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
+    verse: Option<(Sung, Verse)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
@@ -278,6 +279,7 @@ impl Page {
             caret: None,
             wave: None,
             marquee: None,
+            verse: None,
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -423,6 +425,35 @@ impl Page {
                 if let Some(m) = self.marquee.take() {
                     self.drop_part(&m.2.visual);
                 }
+            }
+        }
+        let verse = self.out.verse.clone();
+        let goes_on = match (&verse, &self.verse) {
+            (Some(new), Some((old, _))) => new.goes_on(old),
+            (None, None) => true,
+            _ => false,
+        };
+        if !goes_on {
+            let was = self.verse.take();
+            // The song was stopped, or somebody went to another place in it: the line stays and only its light changes.
+            let same = matches!((&verse, &was), (Some(new), Some((old, _))) if new.same_line(old));
+            if let Some((_, v)) = was {
+                if same {
+                    self.drop_part(&v.visual);
+                } else {
+                    let out = v.leave(k, &cx.motion)?;
+                    self.gone.push((self.root.clone(), v.visual.cast()?, Instant::now() + out));
+                }
+            }
+            if let Some(sung) = verse {
+                let now = sung.clock.now();
+                let letters: Vec<Rise> = sung.letters.iter().map(|l| Rise { lit: l.lit - now, lights: l.lights, up: l.up - now, floats: l.floats }).collect();
+                let v = Verse::new(cx.gfx, k, (&sung.rows, sung.style), &letters, matches!(sung.clock, Sings::Since(_)), sung.glow, &cx.motion)?;
+                kids.InsertAtTop(&v.visual)?;
+                if !same {
+                    v.enter(k, &cx.motion)?;
+                }
+                self.verse = Some((sung, v));
             }
         }
         match self.out.caret {

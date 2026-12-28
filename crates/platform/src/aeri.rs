@@ -284,7 +284,7 @@ mod tests {
         let long = format!(r#"{{"title":"Song","artist":"A","liked":false,"volume":0.5,"up_next":"{}"}}"#, "x".repeat(40_000));
         send(&mut s, "nonsense");
         send(&mut s, &long);
-        let state = Heard::State(Snapshot { title: "Song".into(), artist: "A".into(), liked: Some(false), volume: Some(0.5) });
+        let state = Heard::State(Snapshot { id: None, title: "Song".into(), artist: "A".into(), liked: Some(false), volume: Some(0.5) });
         assert_eq!(heard.recv_timeout(SOON), Ok(state));
         // While the other half waits for more to hear.
         std::thread::sleep(Duration::from_millis(100));

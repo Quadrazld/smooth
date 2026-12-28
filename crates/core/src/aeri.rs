@@ -10,6 +10,8 @@ pub const LONGEST: usize = 256 * 1024;
 /// What is known of the song that plays. What it did not say, or said wrongly, is `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
+    /// The video. Only what is safe as the name of a file.
+    pub id: Option<String>,
     pub title: String,
     pub artist: String,
     pub liked: Option<bool>,
@@ -21,13 +23,19 @@ impl Snapshot {
         let v: Value = serde_json::from_str(text).ok().filter(Value::is_object)?;
         let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let volume = v.get("volume").and_then(Value::as_f64).filter(|v| (0.0..=1.0).contains(v)).map(|v| v as f32);
-        Some(Snapshot { title: text("title"), artist: text("artist"), liked: v.get("liked").and_then(Value::as_bool), volume })
+        let id = Some(text("id")).filter(|i| is_id(i));
+        Some(Snapshot { id, title: text("title"), artist: text("artist"), liked: v.get("liked").and_then(Value::as_bool), volume })
     }
     /// Is this the song somebody else knows by that title and artist? Without both names there is no telling.
     pub fn is(&self, title: &str, artist: &str) -> bool {
         let same = |a: &str, b: &str| !a.trim().is_empty() && a.trim() == b.trim();
         same(&self.title, title) && same(&self.artist, artist)
     }
+}
+
+/// Letters, digits, `-` and `_`.
+pub fn is_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Like what is playing, or take it back. The state is said outright: “the other one” could cross with a click in Aeri.
@@ -68,9 +76,12 @@ mod tests {
     #[test]
     fn reads_what_plays() {
         let s = Snapshot::read(SONG).unwrap();
-        assert_eq!(s, Snapshot { title: "Song".into(), artist: "Artist".into(), liked: Some(true), volume: Some(0.97) });
+        assert_eq!(s, Snapshot { id: Some("dQw4w9WgXcQ".into()), title: "Song".into(), artist: "Artist".into(), liked: Some(true), volume: Some(0.97) });
         assert!(s.is("Song", "Artist") && s.is(" Song ", "Artist"));
         assert!(!s.is("Song", "") && !s.is("Next", "B") && !s.is("song", "Artist") && !s.is("Song", "Artist & B"));
+        for bad in ["../../x", "a.b", "", "C:x", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] {
+            assert_eq!(Snapshot::read(&SONG.replace("dQw4w9WgXcQ", bad)).unwrap().id, None);
+        }
         // Before anything plays.
         let none = Snapshot::read(r#"{"id":null,"title":"","artist":"","liked":false,"volume":1.0}"#).unwrap();
         assert!(!none.is("", "") && none.volume == Some(1.0));

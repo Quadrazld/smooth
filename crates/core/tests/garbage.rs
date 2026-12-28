@@ -92,7 +92,7 @@ fn words_of_songs() {
     let look = |l: &lyrics::Lyrics| {
         for s in [-1.0, 0.0, 12.0, 1e12, f64::NAN] {
             assert!(l.line_at(s).is_none_or(|i| i < l.lines.len()) && l.next_in(s).is_none_or(|n| n >= 0.0));
-            assert!(l.part_at(s, &[3, 0, 9]).0 < 3);
+            assert!(l.shown(s, |_| vec![3, 0, 9]).is_none_or(|p| p.part < 3 && p.line < l.lines.len() && p.left.is_none_or(|n| n >= 0.0)));
         }
     };
     let s = song::Song { title: "Radio".into(), artist: "Bershy".into(), seconds: 202 };

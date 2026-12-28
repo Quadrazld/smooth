@@ -23,6 +23,8 @@ impl Item {
     fn high(&self) -> f32 {
         if self.glyph == TITLE {
             HEAD
+        } else if self.glyph == LOUD {
+            SLIDER
         } else {
             ROW
         }
@@ -37,6 +39,9 @@ const QUESTION: char = ' ';
 const TITLE: char = '\u{1}';
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
+/// How loud somebody is.
+const LOUD: char = '\u{2}';
+const SLIDER: f32 = 44.0;
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -145,6 +150,29 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
+        Menu::Person(w) => {
+            use smooth_core::discord::Switch;
+            let title = |s: &str| Some(Item { glyph: QUESTION, label: s.into(), act: Act::None, bad: false, pic: None });
+            let Some(p) = st.voice.room.as_ref().and_then(|r| r.find(w)) else { return vec![title("Kanaldan ayrıldı")] };
+            let mut v = vec![title(&p.name), i(LOUD, &format!("{} sesi", p.name), Act::Slide(Slide::Person(w.clone())))];
+            v.push(match p.hushed {
+                true => i(g::VOLUME[3], "Susturmayı kaldır", Act::DiscordSwitch(Switch::Hush(w.clone(), false))),
+                false => i(g::MUTE, "Sustur (yalnızca sen duymazsın)", Act::DiscordSwitch(Switch::Hush(w.clone(), true))),
+            });
+            if let Some(l) = &p.link {
+                v.extend([None, i(g::PERSON, "Discord'da profilini aç", Act::Url(l.address()))]);
+            }
+            v
+        }
+        Menu::Voice => {
+            let mut v = vec![bad(g::SIGN_OUT, "Kanaldan ayrıl", Act::DiscordSwitch(smooth_core::discord::Switch::Leave)), None];
+            v.extend(items(st, monitor, &Menu::Bar));
+            v
+        }
+        Menu::People => {
+            let rest = st.voice.room.iter().flat_map(|r| &r.rest);
+            rest.filter_map(|p| i(if p.hushed { g::MUTE } else { g::PERSON }, &p.name, Act::Open(What::Menu(Menu::Person(p.who.clone()?)))).into()).collect()
+        }
         Menu::Battery | Menu::Rates => {
             let (name, act) = if *m == Menu::Rates { ("Fiyatları yenile", Act::AskRates) } else { ("Şarjları kontrol et", Act::AskBatteries) };
             let mut v = vec![i(g::REFRESH, name, act), None];
@@ -227,7 +255,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
-    let w = w.fold(120.0, f32::max).min(320.0);
+    let least = if matches!(m, Menu::Person(_)) { 210.0 } else { 120.0 };
+    let w = w.fold(least, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| i.as_ref().map_or(GAP, Item::high)).sum::<f32>() + 14.0)
 }
 
@@ -247,6 +276,14 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         }
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
+            continue;
+        }
+        if let (LOUD, Act::Slide(s @ Slide::Person(w))) = (i.glyph, &i.act) {
+            let Some(p) = ui.st.voice.room.as_ref().and_then(|r| r.find(w)) else { continue };
+            let mut q = r.inset(9.0, 6.0);
+            let volume = if p.hushed { 0 } else { p.volume };
+            ui.right(&format!("%{volume}"), q.cut_right(44.0), 12.5, 600, c.dim);
+            ui.slider(q, volume as f32 / smooth_core::discord::LOUDEST as f32, Some(if volume == 0 { g::MUTE } else { g::VOLUME[3] }), &i.label, s.clone());
             continue;
         }
         ui.spot(r, &i.label, 11.0, i.act);

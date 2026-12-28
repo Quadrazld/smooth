@@ -209,6 +209,10 @@ impl Motion {
     pub fn bounce(&self) -> Option<Spring> {
         self.spring(25.0, 0.42)
     }
+    /// A line that is sung takes the place of the one before.
+    pub fn turn(&self) -> Duration {
+        self.time(260.0)
+    }
     /// What hangs on the pointer swings back.
     pub fn swing(&self) -> Option<Spring> {
         self.spring(13.0, 0.5)

@@ -3,6 +3,24 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.1.0
+
+### Yeni
+
+- Adadaki şarkı sözleri Aeri'deki gibi harf harf, söylendikçe parlar. Aeri çalarken kelimelerin zamanı Aeri'nin bilgisayarda sakladığı sözlerden okunur, bunun için internete bağlanılmaz.
+- Discord adasında kişiye sağ tıklayınca o kişinin sesini kaydırıcıyla ayarlama ve yalnızca sende susturma.
+- Discord adasında "+N" yazısına tıklayınca odadaki herkesin listesi.
+- Discord adasında sunucu ya da oda adına sağ tıklayınca "Kanaldan ayrıl".
+
+### Farklı
+
+- Söz satırı söylenmeden az önce soluk belirir, okumaya vakit kalır.
+
+### Bilinen
+
+- Kelime zamanı olmayan şarkılarda ve öbür oynatıcılarda kelimeler satır başında hızlıca art arda yanar.
+- Bir kişinin sesi adadan değiştirilince gerçekten değişir, ama Discord kendi kaydırıcısını yenilemez.
+
 ## 1.0.0
 
 Orijinal 0.6.0'ın üstüne eklenen adalar, sözler, ışıklar ve düzeltmelerle bu artık kendi başına bir sürüm, numarası da öyle.

@@ -3,8 +3,10 @@
 use crate::state::*;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
+use smooth_core::lyrics::Letter;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
@@ -165,6 +167,55 @@ impl PartialEq for Drawn {
     }
 }
 
+/// A line that is sung.
+#[derive(Clone)]
+pub struct Sung {
+    /// Its rows, each with its place.
+    pub rows: Vec<(Rect, String)>,
+    pub style: TextStyle,
+    /// When its letters are sung, counted from its beginning.
+    pub letters: Vec<Letter>,
+    pub glow: Option<Color>,
+    /// When it began, or if the song rests, how many seconds of it have been sung.
+    pub clock: Sings,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Sings {
+    Since(Instant),
+    At(f32),
+}
+impl Sings {
+    pub fn new(sung: f64, plays: bool) -> Sings {
+        let now = Instant::now();
+        // Before it has begun there is no moment to name, if it is further off than the computer has been on.
+        let began = if sung >= 0.0 { now.checked_sub(Duration::from_secs_f64(sung.min(1e5))) } else { now.checked_add(Duration::from_secs_f64(-sung.max(-1e5))) };
+        began.filter(|_| plays).map_or(Sings::At(sung as f32), Sings::Since)
+    }
+    pub fn now(self) -> f32 {
+        match self {
+            Sings::At(s) => s,
+            Sings::Since(t) => Instant::now().checked_duration_since(t).map_or_else(|| -(t - Instant::now()).as_secs_f32(), |d| d.as_secs_f32()),
+        }
+    }
+    /// Windows tells the position now and then, always a little different.
+    fn agrees(self, b: Sings) -> bool {
+        match (self, b) {
+            (Sings::At(a), Sings::At(b)) => (a - b).abs() < 0.2,
+            (Sings::Since(a), Sings::Since(b)) => a.max(b) - a.min(b) < Duration::from_millis(200),
+            _ => false,
+        }
+    }
+}
+impl Sung {
+    pub fn same_line(&self, b: &Sung) -> bool {
+        (&self.rows, &self.style, &self.letters, self.glow) == (&b.rows, &b.style, &b.letters, b.glow)
+    }
+    /// Nothing about it needs to be done again.
+    pub fn goes_on(&self, b: &Sung) -> bool {
+        self.same_line(b) && self.clock.agrees(b.clock)
+    }
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
@@ -179,6 +230,8 @@ pub struct Out {
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
+    /// What is sung, which comes in like a wave.
+    pub verse: Option<Sung>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
 }

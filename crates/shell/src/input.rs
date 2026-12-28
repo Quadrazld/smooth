@@ -399,7 +399,7 @@ impl App {
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
-                self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+                self.open_menu(What::Menu(own_menu(slot)), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
             }
@@ -508,7 +508,7 @@ impl App {
                             self.dirty |= topic::SEARCH;
                         }
                         let act = match (&spot.alt, slot) {
-                            (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
+                            (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(own_menu(slot))),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
                                 let pid = smooth_platform::tray::owner_pid(icon);
@@ -610,6 +610,7 @@ impl App {
                     self.dirty |= topic::SOUND | topic::PILL;
                 }
             }
+            Slide::Person(w) => self.switch_discord(smooth_core::discord::Switch::Volume(w.clone(), smooth_core::discord::loudness(v))),
             Slide::Light(t) => {
                 let Some((on, _)) = self.st.lamps.state(t) else { return };
                 self.light(t.clone(), crate::views::lights::level(on, v));
@@ -1452,6 +1453,15 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
             true
         }
         None => true,
+    }
+}
+
+/// That of a place on the bar with nothing else in it.
+fn own_menu(slot: Slot) -> Menu {
+    if slot == Slot::Bar(Island::Discord) {
+        Menu::Voice
+    } else {
+        Menu::Bar
     }
 }
 

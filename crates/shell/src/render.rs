@@ -328,6 +328,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Menu(Menu::App("Notes".into()))
         }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
+        "menu-person" | "menu-hushed" | "menu-people" => {
+            talk(st, "discord-four");
+            let room = st.voice.room.as_mut()?;
+            room.rest = room.people.split_off(2);
+            let who = room.rest[(name == "menu-person") as usize].who.clone()?;
+            What::Menu(if name == "menu-people" { Menu::People } else { Menu::Person(who) })
+        }
+        "menu-voice" => What::Menu(Menu::Voice),
         "menu-battery" => What::Menu(Menu::Battery),
         "menu-rates" => What::Menu(Menu::Rates),
         "rates-asked" | "rates-failed" => {
@@ -405,7 +413,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
 }
 
 fn talk(st: &mut State, how: &str) {
-    use smooth_core::discord::{Face, Move, Off, Room, Status, Why};
+    use smooth_core::discord::{Face, Move, Off, Room, Status, Who, Why};
     let v = &mut st.voice;
     let long = how == "discord-long";
     v.room = Some(Room {
@@ -428,6 +436,7 @@ fn talk(st: &mut State, how: &str) {
         muted: matches!(how, "discord-muted" | "discord-long" | "discord-deaf"),
         deaf: how == "discord-deaf",
         silenced: false,
+        rest: vec![],
         people: match how {
             "discord-two" => vec![("Sen", false), ("Ali", true)],
             "discord-four" | "discord-crowd" => vec![("Sen", false), ("Veli -", false), ("Ayşe =", false), ("Can", true)],
@@ -441,7 +450,15 @@ fn talk(st: &mut State, how: &str) {
                 Some('=') => Off::Ears,
                 _ => Off::Nothing,
             };
-            Face { name: n.trim_end_matches([' ', '-', '=']).into(), speaks, off, link: None }
+            Face {
+                name: n.trim_end_matches([' ', '-', '=']).into(),
+                speaks,
+                off,
+                link: None,
+                who: Who::new(&(20_000_000_000_000_000u64 + n.len() as u64).to_string()).filter(|_| n != "Sen"),
+                volume: if n == "Can" { 140 } else { 100 },
+                hushed: n.starts_with("Ayşe"),
+            }
         })
         .collect(),
         more: if how == "discord-crowd" { 3 } else { 0 },
@@ -520,7 +537,7 @@ fn aeri(st: &mut State, liked: bool) {
     st.cfg.home.aeri = true;
     if let Some(t) = &mut st.track {
         t.app = "ytm-rs.exe".into();
-        st.aeri = Some(smooth_core::aeri::Snapshot { title: t.title.clone(), artist: t.artist.clone(), liked: Some(liked), volume: Some(0.62) });
+        st.aeri = Some(smooth_core::aeri::Snapshot { id: None, title: t.title.clone(), artist: t.artist.clone(), liked: Some(liked), volume: Some(0.62) });
     }
 }
 
@@ -730,6 +747,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, t, s)) = &out.marquee {
             p.text(t, *r, *s);
+        }
+        if let Some(v) = &out.verse {
+            v.rows.iter().for_each(|(r, t)| p.text(t, *r, v.style));
         }
         if let Some(r) = out.caret {
             p.fill(r, 0.8, st.pal.accent);

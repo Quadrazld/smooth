@@ -11,6 +11,65 @@ pub struct Line {
     pub at: u32,
     /// Empty where nobody sings.
     pub text: String,
+    /// When its words are sung, if that is known. It is not kept: it comes from a file as it is.
+    #[serde(skip)]
+    pub beats: Vec<Beat>,
+}
+/// So many letters, spaces not counted, that are sung in one go. In milliseconds of the song.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Beat {
+    pub at: u32,
+    pub time: u32,
+    pub letters: usize,
+}
+impl Line {
+    fn new(at: u32, text: String) -> Line {
+        Line { at, text, beats: vec![] }
+    }
+}
+pub fn letters(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+/// What a letter does when it is sung, in seconds from the beginning of its line: it lights up, rises and comes down again.
+/// The same as in Aeri, which has it from the browser extension Better Lyrics.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Letter {
+    pub lit: f32,
+    pub lights: f32,
+    pub up: f32,
+    pub floats: f32,
+}
+/// How long a letter is in the air at least, and which part of that it rises.
+const FLOAT: f32 = 0.9;
+pub const CREST: f32 = 0.4;
+/// Without the times of the words each begins so long after the one before: not as it is sung, only to be nice to look at.
+const APART: f32 = 0.05;
+
+/// The letters of a word that is sung from `at` on, for `time` seconds.
+fn wave(at: f32, time: f32, n: usize) -> impl Iterator<Item = Letter> {
+    (0..n).map(move |i| {
+        if time <= 0.0 {
+            return Letter { lit: at, lights: 0.33, up: at, floats: FLOAT };
+        }
+        let (lit, lights) = (at + time * i as f32 / n as f32, time * (1.0 / n as f32 + 0.1));
+        // It is at the top when it is fully lit.
+        let slow = lights > FLOAT * CREST;
+        let (up, floats) = if slow { (lit, lights / CREST) } else { (lit + lights - FLOAT * CREST, FLOAT) };
+        Letter { lit, lights, up, floats }
+    })
+}
+
+/// What the pill shows of a line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Part {
+    pub line: usize,
+    pub part: usize,
+    /// When this began to be sung, in seconds of the song.
+    pub began: f64,
+    pub letters: Vec<Letter>,
+    /// How long until it shows something else.
+    pub left: Option<f64>,
 }
 
 /// Found words.
@@ -107,7 +166,7 @@ pub fn lrc(text: &str) -> Vec<Line> {
         }
     }
     // A positive one lets the words come earlier.
-    sorted(found.into_iter().map(|(t, text)| Line { at: (t - offset).max(0) as u32, text }).collect())
+    sorted(found.into_iter().map(|(t, text)| Line::new((t - offset).max(0) as u32, text)).collect())
 }
 
 /// The value of an attribute.
@@ -163,9 +222,9 @@ pub fn ttml(text: &str) -> Vec<Line> {
             _ if tag == "/p" => {
                 if let Some((at, end, words)) = line.take().filter(|_| out.len() < MOST) {
                     if let Some(e) = ended.filter(|e| at.saturating_sub(*e) > BREAK) {
-                        out.push(Line { at: e, text: String::new() });
+                        out.push(Line::new(e, String::new()));
                     }
-                    out.push(Line { at, text: clean(&words) });
+                    out.push(Line::new(at, clean(&words)));
                     ended = end.filter(|e| *e > at);
                 }
             }
@@ -187,7 +246,7 @@ impl Lyrics {
     }
     /// Words without times.
     pub fn plain(text: &str, source: &str) -> Option<Lyrics> {
-        let lines: Vec<Line> = text.lines().map(clean).filter(|l| !l.is_empty()).take(MOST).map(|text| Line { at: 0, text }).collect();
+        let lines: Vec<Line> = text.lines().map(clean).filter(|l| !l.is_empty()).take(MOST).map(|text| Line::new(0, text)).collect();
         (!lines.is_empty()).then(|| Lyrics { lines, source: source.into(), ..Default::default() })
     }
     pub fn wordless(&self) -> bool {
@@ -206,23 +265,57 @@ impl Lyrics {
         let next = self.line_at(seconds).map_or(0, |i| i + 1);
         self.lines.get(next).filter(|_| self.timed).map(|l| (l.at as f64 / 1000.0 - seconds).max(0.0))
     }
-    /// Which part of the line it is, if it is shown in parts of so many letters, and how long until the next
-    /// part. Nobody says when that is: each gets time by its length.
-    pub fn part_at(&self, seconds: f64, parts: &[usize]) -> (usize, Option<f64>) {
-        let Some(i) = self.line_at(seconds).filter(|_| parts.len() > 1) else { return (0, None) };
-        let (at, letters) = (self.lines[i].at as f64 / 1000.0, parts.iter().sum::<usize>().max(1) as f64);
+    /// When the pill turns to a line, in seconds. A little before it is sung, so that it can be read; but not before the one before is over.
+    fn turns(&self, i: usize) -> f64 {
+        let at = self.lines[i].at as f64 / 1000.0;
+        let over = i.checked_sub(1).and_then(|p| self.lines[p].beats.last()).map(|b| (b.at + b.time) as f64 / 1000.0);
+        // Nothing to read in a break.
+        let most = if self.lines[i].text.is_empty() { 0.0 } else { 0.35 };
+        at - over.map_or(0.15, |o| at - o).clamp(0.1, 0.35).min(most)
+    }
+    /// How long until the pill turns to the first line.
+    pub fn first_in(&self, seconds: f64) -> Option<f64> {
+        (self.timed && !self.lines.is_empty()).then(|| (self.turns(0) - seconds).max(0.0))
+    }
+    /// What the pill shows at that moment, if a line is shown in parts. `parts` tells how many letters each has, spaces not counted.
+    pub fn shown(&self, seconds: f64, parts: impl Fn(&str) -> Vec<usize>) -> Option<Part> {
+        if !self.timed {
+            return None;
+        }
+        let i = (0..self.lines.partition_point(|l| l.at as f64 / 1000.0 <= seconds + 0.35)).rev().find(|i| self.turns(*i) <= seconds)?;
+        let l = &self.lines[i];
+        let at = l.at as f64 / 1000.0;
+        let next = self.lines.get(i + 1).map(|_| self.turns(i + 1));
+        let parts = parts(&l.text);
+        let all = parts.iter().sum::<usize>();
+        let (mut k, mut first, mut began, mut until) = (0, 0, at, next);
+        let known: Vec<Letter> = l.beats.iter().flat_map(|b| wave((b.at as f32 - l.at as f32) / 1000.0, b.time as f32 / 1000.0, b.letters)).collect();
+        let known = Some(known).filter(|v| v.len() == all && all > 0);
         // Before a break the line is over long before the next one begins.
-        let sung = letters * SLOWEST;
+        let sung = all as f64 * SLOWEST;
         let whole = self.lines.get(i + 1).map_or(sung, |n| (n.at as f64 / 1000.0 - at).min(sung));
-        let mut before = 0;
-        for (k, n) in parts[..parts.len() - 1].iter().enumerate() {
-            before += n;
-            let left = at + whole * before as f64 / letters - seconds;
-            if left > 0.0 {
-                return (k, Some(left));
+        while k + 1 < parts.len() {
+            let second = first + parts[k];
+            // Nobody may say when that is: then each gets time by its length.
+            let turn = match &known {
+                Some(v) => at + v[second.min(all - 1)].lit as f64 - 0.1,
+                None => at + whole * second as f64 / all.max(1) as f64,
+            };
+            if turn > seconds {
+                until = Some(next.map_or(turn, |n| n.min(turn)));
+                break;
+            }
+            (k, first) = (k + 1, second);
+            if known.is_none() {
+                began = turn;
             }
         }
-        (parts.len() - 1, None)
+        let n = parts.get(k).copied().unwrap_or(0);
+        let letters = match known {
+            Some(v) => v[first..first + n].to_vec(),
+            None => vec![],
+        };
+        Some(Part { line: i, part: k, began, letters, left: until.map(|u| (u - seconds).max(0.0)) })
     }
     /// Without times: how many pages of `n` lines.
     pub fn pages(&self, n: usize) -> usize {
@@ -231,7 +324,64 @@ impl Lyrics {
 }
 
 /// Seconds for a letter, where there is time enough.
-const SLOWEST: f64 = 0.15;
+const SLOWEST: f64 = 0.18;
+
+/// The letters of these rows when nobody knows the times of the words.
+pub fn quick(rows: &[String]) -> Vec<Letter> {
+    rows.iter().flat_map(|r| r.split_whitespace()).enumerate().flat_map(|(i, w)| wave(i as f32 * APART, 0.0, letters(w))).collect()
+}
+
+/// Reads the words Aeri keeps of a song, unpacked. They come from up to nine places; the best of them come first, and those with the times
+/// of the words are better than any without.
+pub fn read_aeri(json: &[u8]) -> Option<Lyrics> {
+    let v: Value = serde_json::from_slice(json).ok()?;
+    let all = v.get("set")?.get("sources")?.as_array()?;
+    let mut read = all.iter().filter_map(aeri_source).collect::<Vec<_>>();
+    let best = read.iter().position(|l| l.lines.iter().any(|l| !l.beats.is_empty())).unwrap_or(0);
+    (best < read.len()).then(|| read.swap_remove(best))
+}
+fn aeri_source(s: &Value) -> Option<Lyrics> {
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    let ms = |v: &Value, k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0).clamp(0, 36_000_000) as u32;
+    if !matches!(text(s, "sync").as_str(), "Word" | "Line") {
+        return None;
+    }
+    let mut lines = vec![];
+    let mut ended = 0;
+    for l in s.get("lines")?.as_array()?.iter().take(MOST) {
+        let at = ms(l, "start");
+        if l.get("instrumental").and_then(Value::as_bool) == Some(true) {
+            lines.push(Line::new(at, String::new()));
+            continue;
+        }
+        // The choir behind the singer has words of its own at the same time.
+        let parts: Vec<&Value> = l.get("parts").and_then(Value::as_array).into_iter().flatten().filter(|p| p.get("bg").and_then(Value::as_bool) != Some(true)).take(500).collect();
+        let sung: String = parts.iter().map(|p| text(p, "text")).collect();
+        let mut words = clean(&text(l, "text"));
+        let mut beats: Vec<Beat> = parts.iter().map(|p| Beat { at: ms(p, "start"), time: ms(p, "dur").min(60_000), letters: letters(&text(p, "text")) }).filter(|b| b.letters > 0).collect();
+        if !beats.is_empty() && !words.chars().filter(|c| !c.is_whitespace()).eq(sung.chars().filter(|c| !c.is_whitespace())) {
+            words = clean(&sung);
+        }
+        if words.is_empty() {
+            beats.clear();
+        }
+        ended = ended.max(at.saturating_add(ms(l, "dur")));
+        lines.push(Line { at, text: words, beats });
+    }
+    // Nobody sings to the end.
+    if lines.last().is_some_and(|l| ended > l.at) {
+        lines.push(Line::new(ended + 2000, String::new()));
+    }
+    let provider = text(s, "provider");
+    let unison = provider.starts_with("Unison");
+    let mut l = Lyrics::synced(sorted(lines), if unison { UNISON } else { "Aeri" })?;
+    if let Some(u) = s.get("unison").filter(|_| unison) {
+        l.by = u.get("submitter").and_then(|s| s.get(0)).and_then(Value::as_str).unwrap_or_default().into();
+        let id = text(u, "video_id");
+        l.link = if crate::aeri::is_id(&id) { format!("https://unison.betterlyrics.org/song/{id}") } else { "https://unison.betterlyrics.org".into() };
+    }
+    Some(l)
+}
 
 /// Breaks a line into rows no wider than `most`, all of about the same width: one word alone in the last looks forgotten.
 pub fn rows(text: &str, most: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
@@ -504,15 +654,59 @@ mod tests {
         assert!(rows("アイドルアイドル", 3.0, w).iter().all(|r| w(r) <= 3.0));
         assert_eq!(rows("ab", 0.0, w), ["a", "b"]);
     }
+    /// Which line and part, and how long until something else is shown.
+    fn shows(l: &Lyrics, s: f64, parts: &[usize]) -> Option<(usize, usize, Option<f64>)> {
+        l.shown(s, |_| parts.to_vec()).map(|p| (p.line, p.part, p.left.map(|x| (x * 100.0).round() / 100.0)))
+    }
     #[test]
     fn parts_of_a_line_share_its_time() {
         let l = Lyrics::synced(lrc("[00:10.00]a\n[00:14.00]b\n[01:00.00]c"), "x").unwrap();
-        assert_eq!([l.part_at(10.0, &[30, 10]), l.part_at(12.0, &[30, 10]), l.part_at(13.5, &[30, 10])], [(0, Some(3.0)), (0, Some(1.0)), (1, None)]);
-        // A break follows: 40 letters take 6 seconds, not 46.
-        assert_eq!([l.part_at(14.0, &[20, 20]), l.part_at(17.5, &[20, 20])], [(0, Some(3.0)), (1, None)]);
+        // A line is there a little before it is sung.
+        assert_eq!((shows(&l, 9.8, &[1]), l.first_in(9.0).map(|x| x > 0.8 && x < 0.9)), (None, Some(true)));
+        assert_eq!([shows(&l, 9.9, &[30, 10]), shows(&l, 12.0, &[30, 10]), shows(&l, 13.5, &[30, 10])], [Some((0, 0, Some(3.1))), Some((0, 0, Some(1.0))), Some((0, 1, Some(0.35)))]);
+        // A break follows: 40 letters do not take 46 seconds.
+        assert_eq!([shows(&l, 14.0, &[20, 20]), shows(&l, 18.0, &[20, 20])], [Some((1, 0, Some(3.6))), Some((1, 1, Some(41.85)))]);
+        assert_eq!(l.shown(18.0, |_| vec![20, 20]).unwrap().began, 17.6, "the second part begins anew");
         // The last line has no next one.
-        assert_eq!([l.part_at(60.0, &[20, 20]), l.part_at(99.0, &[20, 20])], [(0, Some(3.0)), (1, None)]);
-        assert_eq!([l.part_at(12.0, &[40]), l.part_at(12.0, &[]), l.part_at(0.0, &[1, 1])], [(0, None); 3]);
+        assert_eq!([shows(&l, 60.0, &[20, 20]), shows(&l, 99.0, &[20, 20])], [Some((2, 0, Some(3.6))), Some((2, 1, None))]);
+        assert_eq!([shows(&l, 12.0, &[40]), shows(&l, 12.0, &[]), shows(&l, 0.0, &[1, 1])], [Some((0, 0, Some(1.85))), Some((0, 0, Some(1.85))), None]);
+        assert_eq!((Lyrics::plain("a", "x").unwrap().shown(5.0, |_| vec![1]), Lyrics::default().first_in(1.0)), (None, None));
+    }
+    #[test]
+    fn letters_light_up_one_after_the_other_and_are_at_the_top_then() {
+        let v: Vec<Letter> = wave(1.0, 0.4, 4).collect();
+        assert!(v.windows(2).all(|w| (w[1].lit - w[0].lit - 0.1).abs() < 1e-5));
+        assert!(v.iter().all(|l| (l.up + l.floats * CREST - l.lit - l.lights).abs() < 1e-5 && l.floats == FLOAT));
+        // One that is held rises as slowly.
+        let l = wave(0.0, 10.0, 2).next().unwrap();
+        assert!(l.up == 0.0 && l.floats > 10.0);
+        let q = quick(&["ab c".into(), "d".into()]);
+        assert_eq!(q.iter().map(|l| (l.lit * 100.0).round()).collect::<Vec<_>>(), [0.0, 0.0, 5.0, 10.0]);
+        assert_eq!(wave(0.0, 1.0, 0).count(), 0);
+    }
+
+    // The shape of a file of Aeri's; made up otherwise.
+    const KEPT: &str = r#"{"version":2,"video_id":"abc","set":{"sources":[
+        {"sync":"Line","provider":"BLyricsSynced","lines":[{"start":1000,"dur":2000,"text":"No","parts":[]}]},
+        {"sync":"None","provider":"LrclibPlain","lines":[{"start":0,"dur":0,"text":"No","parts":[]}]},
+        {"sync":"Word","provider":"UnisonRich","unison":{"video_id":"abc-1","submitter":["Omnyx","k"]},"lines":[
+            {"start":0,"dur":9000,"text":"","parts":[],"instrumental":true},
+            {"start":10000,"dur":2000,"text":"Uzun yol (oh)","parts":[{"start":10000,"dur":500,"text":"Uzun ","bg":false},{"start":10500,"dur":1500,"text":"yol","bg":false},{"start":11000,"dur":500,"text":"(oh)","bg":true}]},
+            {"start":13000,"dur":1000,"text":"Son","parts":[{"start":-5,"dur":99999999,"text":"Son","bg":false}]}]}]}}"#;
+    #[test]
+    fn reads_what_aeri_keeps() {
+        let l = read_aeri(KEPT.as_bytes()).unwrap();
+        assert_eq!(show(&l.lines), [(0, ""), (10000, "Uzun yol"), (13000, "Son"), (16000, "")]);
+        assert_eq!((l.source.as_str(), l.by.as_str(), l.link.as_str(), l.timed), (UNISON, "Omnyx", "https://unison.betterlyrics.org/song/abc-1", true));
+        assert_eq!(l.lines[1].beats, [Beat { at: 10000, time: 500, letters: 4 }, Beat { at: 10500, time: 1500, letters: 3 }]);
+        // With the times of the words the second part comes when its first letter does.
+        let p = l.shown(10.0, |_| vec![4, 3]).unwrap();
+        assert_eq!((p.line, p.part, p.letters.len(), p.left.map(|x| (x * 10.0).round())), (1, 0, 4, Some(4.0)));
+        let p = l.shown(10.6, |_| vec![4, 3]).unwrap();
+        assert_eq!((p.part, p.began, p.letters[0].lit), (1, 10.0, 0.5));
+        for bad in ["", "{}", "[]", r#"{"set":{"sources":[{}]}}"#, r#"{"set":{"sources":[{"sync":"Line","lines":[{"text":7}]}]}}"#] {
+            assert_eq!(read_aeri(bad.as_bytes()), None);
+        }
     }
 
     const TTML: &str = r#"<tt><head><text for="L1">No</text><p begin="0:01.000">No</p></head><body dur="3:53.721">

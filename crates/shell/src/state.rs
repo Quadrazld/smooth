@@ -75,6 +75,12 @@ pub enum Menu {
     Battery,
     /// Of the island of prices.
     Rates,
+    /// Of the island of the voice channel.
+    Voice,
+    /// Somebody in the voice channel.
+    Person(smooth_core::discord::Who),
+    /// Those there is no room for on the island.
+    People,
     Power,
     /// The languages to choose from.
     Language,
@@ -143,6 +149,8 @@ pub enum Slide {
     App(String),
     /// The volume Aeri has of its own.
     Aeri,
+    /// How loud we hear somebody at Discord.
+    Person(smooth_core::discord::Who),
     Light(smooth_core::hue::Target),
     Seek,
     Tint,
@@ -380,6 +388,8 @@ pub struct Words {
     /// Tenths of a second by which the words come later.
     pub late: i32,
     pub page: usize,
+    /// The video whose words were looked for among those Aeri keeps, and whether they were there.
+    pub aeri: Option<(String, bool)>,
 }
 impl Words {
     pub fn timed(&self) -> Option<&Lyrics> {
