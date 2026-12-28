@@ -103,7 +103,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
-            Island::ShowDesktop | Island::Lights => Some(s.label.clone()),
+            Island::ShowDesktop | Island::Lights | Island::Diary => Some(s.label.clone()),
             _ => None,
         };
     }
@@ -187,6 +187,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Diary => Some(("Günlük".into(), Act::Toggle(What::Diary))),
         Island::Status | Island::Apps | Island::Tray | Island::Battery | Island::Discord => None,
     }
 }
@@ -600,6 +601,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Battery => return batteries(f, st),
         Island::Discord => return voice(f, st),
         Island::Lights => return f.add(H, |ui, r| ui.p.icon(g::LAMP, r, 18.0, c.text)),
+        Island::Diary => return f.add(H, |ui, r| ui.p.icon(g::ADD, r, 17.0, c.text)),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);

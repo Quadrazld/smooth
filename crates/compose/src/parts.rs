@@ -2,7 +2,7 @@
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{fade, go, put, span, ui_color};
-use crate::painter::TextStyle;
+use crate::painter::{Painter, TextStyle};
 use smooth_motion::{Motion, Spring, Style};
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use windows::core::*;
 use windows::UI::Composition::*;
-use windows_numerics::{Vector2, Vector3};
+use windows_numerics::{Matrix4x4, Vector2, Vector3};
 
 fn v2(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
@@ -380,6 +380,47 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32
 }
 
 /// The blinking line in a text field.
+/// A leaf of a book that turns around its left edge, towards whoever looks at it.
+pub struct Turn {
+    pub visual: ContainerVisual,
+    _faces: [Layer; 2],
+}
+impl Turn {
+    /// `r`: where it lies when it is on the right, in pixels. How far it is open at first and at last, in degrees: at 180 it lies on the left.
+    pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, (from, to): (f32, f32), time: Duration, front: impl FnOnce(&mut Painter), back: impl FnOnce(&mut Painter)) -> Result<Turn> {
+        let c = &gfx.compositor;
+        let up = Vector3 { X: 0.0, Y: 1.0, Z: 0.0 };
+        let (visual, leaf) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        visual.SetSize(v2(r.w * 2.0, r.h))?;
+        visual.SetOffset(Vector3 { X: r.x - r.w, Y: r.y, Z: 0.0 })?;
+        // What is nearer looks larger, seen from above the middle of the book.
+        let (x, y, near) = (r.w, r.h / 2.0, -1.0 / (r.w * 5.0));
+        visual.SetTransformMatrix(Matrix4x4 { M11: 1.0, M22: 1.0, M33: 1.0, M31: x * near, M32: y * near, M34: near, M44: 1.0, ..Default::default() })?;
+        leaf.SetSize(v2(r.w, r.h))?;
+        leaf.SetOffset(Vector3 { X: r.w, Y: 0.0, Z: 0.0 })?;
+        leaf.SetRotationAxis(up)?;
+        let faces = [gfx.layer()?, gfx.layer()?];
+        faces[0].paint(r.w / scale, r.h / scale, scale, front)?;
+        faces[1].paint(r.w / scale, r.h / scale, scale, back)?;
+        for f in &faces {
+            f.visual.SetBackfaceVisibility(CompositionBackfaceVisibility::Hidden)?;
+            leaf.Children()?.InsertAtTop(&f.visual)?;
+        }
+        // Its other side is seen from behind.
+        faces[1].visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: 0.0, Z: 0.0 })?;
+        faces[1].visual.SetRotationAxis(up)?;
+        faces[1].visual.SetRotationAngleInDegrees(180.0)?;
+        visual.Children()?.InsertAtTop(&leaf)?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.45, Y: 0.05 }, Vector2 { X: 0.25, Y: 1.0 })?;
+        a.InsertKeyFrame(0.0, -from)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, -to, &ease)?;
+        a.SetDuration(span(time))?;
+        leaf.StartAnimation(h!("RotationAngleInDegrees"), &a)?;
+        Ok(Turn { visual, _faces: faces })
+    }
+}
+
 pub struct Caret {
     pub visual: SpriteVisual,
 }

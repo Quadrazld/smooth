@@ -334,6 +334,10 @@ may leave the length out, and shortens it a second after the song has begun, by 
 Aeri tells Windows that it is at 0:00 when it begins to load a song, and nothing after that. Carried on from there, the words were about one and a half seconds ahead of what Aeri says itself in the one song that was measured. So it is with Aeri
 alone, and different each time; whoever sets a delay by hand sets it for the lines of that song.
 
+The panel of the music has all the words, in a list with a bar at its side. The line that is sung is only brighter, never bigger, so that no other line moves. The list
+goes along with the song (`Out.follow`), but not within five seconds of somebody scrolling it. A click on a line with a time goes there, by way of Windows, if the player
+lets it; the delay set by hand is counted in. The bar belongs to the list and not to the state, so a drag only moves layers (`Grab::Bar`, `Body::pull`).
+
 A game covers one screen. On the others the pill goes on, with its words and bars.
 
 ## The volume of the player
@@ -346,7 +350,9 @@ The wheel over the player and the pill turns the computer, with Ctrl the program
 ## Aeri
 
 Aeri can let a Stream Deck speak to it, over a web socket at port 26540 of this computer. If the setting is on, Smooth does the same (`core/aeri.rs`, `platform/aeri.rs`), and
-asks for two things only: to like a song or not, and its own volume. That volume then takes the place of the one in the mixer, which would come on top of it.
+asks for a few things only: to like a song or not, its own volume, shuffle and repeat, and to play a song of its queue. It tells up to fifty songs that are to come, which the
+panel shows in place of the words if asked to. A song is asked for by its place and its id, so that Aeri does nothing if the queue has changed meanwhile; no covers are fetched.
+Its own volume then takes the place of the one in the mixer, which would come on top of it.
 Windows remembers the one in the mixer for ever. If it is low, both are made one (`aeri::alone`): Aeri as quiet as the two were together, and the mixer at its full once Aeri has
 said that it is. The mixer is only turned instead when nobody tries to reach Aeri any more.
 
@@ -478,6 +484,27 @@ warns in a window of Windows with a button to call it off, and ends when nothing
 and after a restart of Windows nobody waits any more.
 Nothing is forced, so a program with something unsaved can still stop it. A copy with `SMOOTH_TEST` only says that it would.
 
+## Diaries
+
+The button of the *Günlük* island stands alone at the top left, or with the other islands (`diary.corner`). The corner belongs
+to windows first: while one reaches it the button is gone, and the search still opens the shelf. The window (`What::Diary`) is
+one of those that stay, and goes from room to room: the shelf, the cover, the safe, the open book.
+
+- `core::diary` has the books, how pages follow each other, how text that does not fit flows on to the next page, and what is
+  written. A book is a list of leaves; the first lies alone on the right, after that they come in pairs. *Bitir* stamps what was
+  written since the last time as one memory. The list of memories is made from the leaves and never kept on its own.
+- A locked book is encrypted with AES-256 (GCM) under a random key. That key is kept twice, once under the six digits and once
+  under the answer to the question, both through PBKDF2 (SHA-256, 600 000 rounds), on a thread of its own. So a forgotten
+  password can be replaced without the answer ever being written. After five wrong tries there is a wait that grows.
+- What this does not do: six digits are a million, so whoever has the file and patience can try them all outside Smooth. The
+  waiting only holds within the program. Name, cover, number of memories, day of the last one and the moods are readable.
+- An open book that has a lock is shut when its window closes or the screens go dark. Text copied from a page is marked so that
+  neither the list of Windows nor ours keeps it.
+- Nothing here uses the network, and `--uninstall` leaves the folder alone unless you say that your lists shall go too.
+
+A cover, a page and the door of the safe are turned by the compositor (`parts::Turn`): two painted sides around their left edge,
+over a page that is already painted as it will be. `desk.swing` has a number, and a surface plays each number once.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its
@@ -523,6 +550,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `config.toml` | settings; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `discord.bin` | what lets Smooth in at Discord, encrypted; of no use on another computer |
+| `diary` | `shelf.json` with covers and moods, and a file for each diary, encrypted if it has a lock |
 | `stash` | the pictures that were copied |
 | `lyrics` | the words of songs, a file each, and by how much they are late |
 | `taskbar.txt` | there only while the taskbar is hidden |
@@ -537,7 +565,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `lyrics`, `lyrics-pill`, `switcher`, `settings-look`, `widget-ai`, `lights-open`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `lyrics`, `lyrics-pill`, `aeri-lyrics`, `aeri-queue`, `switcher`, `settings-look`, `widget-ai`, `lights-open`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
+    pub const SHUFFLE: char = '\u{E8B1}';
+    pub const REPEAT: [char; 3] = ['\u{F5E7}', '\u{E8EE}', '\u{E8ED}'];
     pub const SETTINGS: char = '\u{E713}';
     pub const SEARCH: char = '\u{E721}';
     pub const REFRESH: char = '\u{E72C}';
@@ -216,12 +218,23 @@ impl Sung {
     }
 }
 
+/// The strip at the right of a list that its bar has for itself.
+pub const BAR: f32 = 18.0;
+/// Where the bar runs, within the box of the list.
+pub fn bar_track(a: Rect) -> Rect {
+    rect(a.right() - 12.0, a.y + 4.0, 6.0, a.h - 8.0)
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    /// It has a bar on its right that can be dragged, `BAR` wide.
+    pub bar: bool,
+    /// What the scrolled part goes along with, unless somebody scrolls it.
+    pub follow: Option<Rect>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,

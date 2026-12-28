@@ -311,6 +311,11 @@ impl Lyrics {
         let ms = (seconds.max(0.0) * 1000.0) as u32;
         self.lines.partition_point(|l| l.at <= ms).checked_sub(1)
     }
+    /// Where the song has to be for a line to begin, with words that come `late` tenths of a second later.
+    pub fn begins(&self, line: usize, late: i32) -> Option<f64> {
+        // A hair later, or rounding could leave it in the line before.
+        self.lines.get(line).filter(|_| self.timed).map(|l| (l.at as f64 / 1000.0 + late as f64 / 10.0 + 0.005).max(0.0))
+    }
     /// How long until another line begins, in seconds of the song.
     pub fn next_in(&self, seconds: f64) -> Option<f64> {
         let next = self.line_at(seconds).map_or(0, |i| i + 1);
@@ -367,10 +372,6 @@ impl Lyrics {
             None => vec![],
         };
         Some(Part { line: i, part: k, began, letters, pace: PACE.min(whole * 0.92 / all.max(1) as f64) as f32, left: until.map(|u| (u - seconds).max(0.0)) })
-    }
-    /// Without times: how many pages of `n` lines.
-    pub fn pages(&self, n: usize) -> usize {
-        self.lines.len().div_ceil(n.max(1)).max(1)
     }
 }
 
@@ -699,11 +700,14 @@ mod tests {
         assert_eq!([at(-5.0), at(0.0), at(9.999)], [None; 3]);
         assert_eq!([at(10.0), at(19.9), at(20.0), at(29.0), at(30.0), at(1e9)], [Some(0), Some(0), Some(2), Some(2), Some(3), Some(3)]);
         assert_eq!([l.next_in(4.0), l.next_in(10.0), l.next_in(25.0), l.next_in(30.0)], [Some(6.0), Some(10.0), Some(5.0), None]);
+        for late in [-20, 0, 7, 15] {
+            assert_eq!(l.line_at(l.begins(3, late).unwrap() - late as f64 / 10.0), Some(3));
+        }
+        assert_eq!((l.begins(0, -200), l.begins(4, 0)), (Some(0.0), None));
         // With a delay the song may not have begun yet.
         assert_eq!(l.next_in(-2.0), Some(12.0));
         let p = Lyrics::plain("a\n\n b  c \n♪\n", "x").unwrap();
         assert_eq!((show(&p.lines), p.line_at(50.0), p.next_in(0.0)), (vec![(0, "a"), (0, "b c")], None, None));
-        assert_eq!((p.pages(1), p.pages(5), p.pages(0)), (2, 1, 2));
         assert!(Lyrics::synced(lrc("[00:01.00]\n[00:02.00]♪"), "x").is_none() && Lyrics::plain(" \n", "x").is_none());
     }
 

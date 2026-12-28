@@ -1,4 +1,4 @@
-//! Aeri, a player for YouTube Music, as it speaks to a Stream Deck: what it says of itself, and the two things it is asked to do.
+//! Aeri, a player for YouTube Music, as it speaks to a Stream Deck: what it says of itself, and the few things it is asked to do.
 //! After `src/remote.rs` of github.com/grapedjuice/ytm-rs.
 use serde_json::{json, Value};
 
@@ -17,6 +17,53 @@ pub struct Snapshot {
     pub liked: Option<bool>,
     /// 0–1.
     pub volume: Option<f32>,
+    pub shuffle: Option<bool>,
+    pub repeat: Option<Repeat>,
+    /// The songs to come.
+    pub next: Vec<Next>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+impl Repeat {
+    fn name(self) -> &'static str {
+        match self {
+            Repeat::Off => "off",
+            Repeat::All => "all",
+            Repeat::One => "one",
+        }
+    }
+    /// The order in which its own button goes.
+    pub fn turned(self) -> Repeat {
+        match self {
+            Repeat::Off => Repeat::All,
+            Repeat::All => Repeat::One,
+            Repeat::One => Repeat::Off,
+        }
+    }
+}
+/// A song that waits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Next {
+    /// Its place in the queue, which moves when the queue changes.
+    pub index: usize,
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    /// 0 if it is not known.
+    pub seconds: u32,
+}
+/// It sends no more than this, and no more is kept.
+const MOST: usize = 50;
+fn next(v: &Value) -> Option<Next> {
+    let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().chars().take(200).collect::<String>();
+    let index = usize::try_from(v.get("index")?.as_u64()?).ok()?;
+    let id = v.get("id")?.as_str().filter(|i| is_id(i))?.to_string();
+    let seconds = v.get("duration").and_then(Value::as_u64).and_then(|d| u32::try_from(d).ok()).unwrap_or(0);
+    Some(Next { index, id, title: text("title"), artist: text("artist"), seconds }).filter(|n| !n.title.trim().is_empty())
 }
 impl Snapshot {
     pub fn read(text: &str) -> Option<Snapshot> {
@@ -24,7 +71,10 @@ impl Snapshot {
         let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let volume = v.get("volume").and_then(Value::as_f64).filter(|v| (0.0..=1.0).contains(v)).map(|v| v as f32);
         let id = Some(text("id")).filter(|i| is_id(i));
-        Some(Snapshot { id, title: text("title"), artist: text("artist"), liked: v.get("liked").and_then(Value::as_bool), volume })
+        let on = |k: &str| v.get(k).and_then(Value::as_bool);
+        let repeat = [Repeat::Off, Repeat::All, Repeat::One].into_iter().find(|r| r.name() == text("repeat"));
+        let next = v.get("up_next").and_then(Value::as_array).map(|a| a.iter().take(MOST).filter_map(next).collect()).unwrap_or_default();
+        Some(Snapshot { id, title: text("title"), artist: text("artist"), liked: on("liked"), volume, shuffle: on("shuffle"), repeat, next })
     }
     /// Is this the song somebody else knows by that title and artist? Without both names there is no telling.
     pub fn is(&self, title: &str, artist: &str) -> bool {
@@ -41,6 +91,17 @@ pub fn is_id(s: &str) -> bool {
 /// Like what is playing, or take it back. The state is said outright: “the other one” could cross with a click in Aeri.
 pub fn like(on: bool) -> String {
     json!({ "cmd": "like", "value": on }).to_string()
+}
+/// Play a song of the queue. It does so only if that song is still in that place.
+pub fn jump(index: usize, id: &str) -> String {
+    json!({ "cmd": "jump", "value": index, "id": id }).to_string()
+}
+/// The other one: it cannot be told which.
+pub fn shuffle() -> String {
+    json!({ "cmd": "shuffle" }).to_string()
+}
+pub fn repeat(r: Repeat) -> String {
+    json!({ "cmd": "repeat", "value": r.name() }).to_string()
 }
 /// Volumes go in steps of a hundredth.
 pub fn step(v: f32) -> f32 {
@@ -76,7 +137,19 @@ mod tests {
     #[test]
     fn reads_what_plays() {
         let s = Snapshot::read(SONG).unwrap();
-        assert_eq!(s, Snapshot { id: Some("dQw4w9WgXcQ".into()), title: "Song".into(), artist: "Artist".into(), liked: Some(true), volume: Some(0.97) });
+        assert_eq!(
+            s,
+            Snapshot {
+                id: Some("dQw4w9WgXcQ".into()),
+                title: "Song".into(),
+                artist: "Artist".into(),
+                liked: Some(true),
+                volume: Some(0.97),
+                shuffle: Some(false),
+                repeat: Some(Repeat::Off),
+                next: vec![Next { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), seconds: 0 }]
+            }
+        );
         assert!(s.is("Song", "Artist") && s.is(" Song ", "Artist"));
         assert!(!s.is("Song", "") && !s.is("Next", "B") && !s.is("song", "Artist") && !s.is("Song", "Artist & B"));
         for bad in ["../../x", "a.b", "", "C:x", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] {
@@ -109,7 +182,32 @@ mod tests {
         }
     }
     #[test]
+    fn songs_to_come_are_kept_only_if_they_can_be_played() {
+        let read = |s: &str| Snapshot::read(&format!(r#"{{"up_next":{s}}}"#)).unwrap().next;
+        for bad in [
+            "null",
+            "7",
+            "{}",
+            "[]",
+            "[7,null]",
+            r#"[{"index":-1,"id":"a","title":"x"}]"#,
+            r#"[{"index":1,"id":"../a","title":"x"}]"#,
+            r#"[{"index":1,"id":"a","title":" "}]"#,
+            r#"[{"id":"a","title":"x"}]"#,
+        ] {
+            assert_eq!(read(bad), [], "{bad}");
+        }
+        let one = format!(r#"{{"index":4,"id":"a-b_1","title":"{}","artist":null,"duration":61}}"#, "ş".repeat(900));
+        let all = read(&format!("[{}]", vec![one; 70].join(",")));
+        assert_eq!((all.len(), all[0].title.chars().count(), all[0].seconds, all[0].artist.as_str()), (50, 200, 61, ""));
+        assert_eq!(Snapshot::read(r#"{"repeat":"twice","shuffle":1}"#), Some(Snapshot::default()));
+    }
+    #[test]
     fn asks_in_its_words() {
+        assert_eq!(jump(7, "abc"), r#"{"cmd":"jump","value":7,"id":"abc"}"#);
+        assert_eq!(shuffle(), r#"{"cmd":"shuffle"}"#);
+        assert_eq!(repeat(Repeat::Off.turned()), r#"{"cmd":"repeat","value":"all"}"#);
+        assert_eq!(Repeat::Off.turned().turned().turned(), Repeat::Off);
         assert_eq!([like(true), like(false)], [r#"{"cmd":"like","value":true}"#, r#"{"cmd":"like","value":false}"#]);
         assert_eq!(set_volume(0.5), r#"{"cmd":"set_volume","value":0.5}"#);
         assert_eq!([set_volume(0.351), set_volume(7.0), set_volume(-1.0), set_volume(f32::NAN)].map(|s| s[28..].to_string()), ["0.35}", "1.0}", "0.0}", "0.0}"]);

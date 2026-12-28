@@ -13,6 +13,11 @@ pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
+/// Whether the button for the diaries stands in its own corner. With the bar at the top that is a place of the bar.
+pub fn cornered(st: &State) -> bool {
+    st.cfg.diary.corner && st.cfg.bar.edge == Edge::Bottom
+}
+
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
@@ -22,6 +27,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| !matches!(i.kind, Island::Tray | Island::Battery | Island::Discord) || i.w > 0.0);
+    // Alone in its corner it takes nothing from the bar.
+    let mut alone = None;
+    if cornered(st) {
+        if let Some(n) = items.iter().position(|i| i.kind == Island::Diary) {
+            let it = items.remove(n);
+            alone = (!st.corner_taken.contains(&ctx.monitor)).then_some(it);
+        }
+    }
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     let arrow = if smooth_core::tasks::any_shut(&st.all_tasks_on(ctx.monitor)) { bar::ARROW } else { 0.0 };
@@ -87,7 +100,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
-    placed.into_iter().map(place).collect()
+    placed.into_iter().map(place).chain(alone.map(|i| (i.kind, rect(MARGIN, MARGIN, i.w, i.w)))).collect()
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -260,6 +273,7 @@ mod tests {
         (st.main, st.cfg.bar.tray_pins) = (7, vec!["a".into()]);
         for (monitor, s) in st.displays.clone() {
             ctx.monitor = monitor;
+            st.cfg.diary.corner = false;
             for i in Island::ALL.iter().copied() {
                 // One in the middle keeps it company.
                 let other = if i == Island::Cpu { Island::Memory } else { Island::Cpu };
@@ -312,6 +326,22 @@ mod tests {
         }
     }
     #[test]
+    fn the_diary_has_a_corner_of_its_own() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let before = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.order.push(Island::Diary);
+        let all = islands(&st, &sh, &mut ctx, None);
+        assert_eq!((&all[..before.len()], all.last().unwrap()), (&before[..], &(Island::Diary, rect(MARGIN, MARGIN, 40.0, 40.0))));
+        // A window there needs that corner more.
+        st.corner_taken = vec![ctx.monitor];
+        assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+        // On the bar it is one of the others.
+        (st.cfg.diary.corner, st.corner_taken) = (false, vec![]);
+        let r = islands(&st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Diary).unwrap().1;
+        assert!(r.y > 900.0);
+    }
+    #[test]
     fn a_bar_has_one_clock() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
@@ -327,7 +357,7 @@ mod tests {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
         // One that may stand apart from the row has a test of its own.
-        st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::ShowDesktop).collect();
+        st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::ShowDesktop && *i != Island::Diary).collect();
         for w in [1920.0, 1366.0, 1080.0, 800.0] {
             let mut ctx = screen(w, 900.0).0;
             let v = islands(&st, &sh, &mut ctx, None);

@@ -74,6 +74,9 @@ pub enum Msg {
     Headset(String, smooth_core::battery::Event),
     /// We are known to the bridge now, or why not.
     Paired(Result<smooth_core::hue::Secret, os::hue::NoPair>),
+    /// Which diary, whether by the answer to its question, and what was in it if that was right.
+    DiaryOpened(u64, bool, Option<Box<(smooth_core::diary::Book, crate::diary::Safe)>>),
+    DiarySafe(u64, Option<Box<crate::diary::Safe>>),
     /// And whether somebody wanted to know.
     Batteries(Vec<Reading>, bool),
     Mouse(Reading),

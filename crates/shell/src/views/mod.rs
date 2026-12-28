@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod diary;
 pub mod home;
 pub mod lights;
 pub mod menu;
@@ -70,6 +71,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
+        What::Diary => "Günlük".into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
@@ -87,7 +89,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Clock) => CLOCK | TIMER | MEDIA,
         What::Island(I::Status) => TIMER | MEDIA | PAYMENTS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
-        What::Island(I::ShowDesktop | I::Lights) => 0,
+        What::Island(I::ShowDesktop | I::Lights | I::Diary) => 0,
         What::Widget(I::Lights) => LAMPS | VIEW,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
@@ -115,6 +117,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(Menu::Person(_) | Menu::People) => VIEW | VOICE,
         What::Menu(_) => VIEW | ICONS,
         What::Tip(_) | What::Number(_) => 0,
+        What::Diary => VIEW | EDIT,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | LAMPS | VOICE,
     }
 }
@@ -161,11 +164,21 @@ pub fn key(st: &State, w: &What) -> Key {
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
+        // Another song begins at the top of its words again.
+        What::Music => ("music".into(), format!("{}{}", home::queue(st), st.track.as_ref().map_or("", |t| t.title.as_str()))),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        // From the safe to the book everything stays where it is.
+        What::Diary => (
+            match st.desk.room {
+                crate::diary::Room::Vault(_) | crate::diary::Room::Open => "book".into(),
+                r => format!("diary{r:?}"),
+            },
+            String::new(),
+        ),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -191,6 +204,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Number(_) => (190.0, 190.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
+        What::Diary => diary::size(ctx),
     }
 }
 
@@ -252,6 +266,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
+        What::Diary => diary::draw(ui),
     }
     if folds(w) {
         // In the margin over the page, so no page has to make room for it.
@@ -272,11 +287,13 @@ fn folds(w: &What) -> bool {
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
+        What::Music => home::music_body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
+        What::Diary => diary::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

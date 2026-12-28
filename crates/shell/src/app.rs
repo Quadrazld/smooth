@@ -99,6 +99,8 @@ pub enum Tick {
     Update,
     /// What an update has left behind can go.
     Clean,
+    /// What swung in the window of the diaries is there.
+    Diary,
     Save,
     Restyle,
     Display,
@@ -150,6 +152,10 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    /// What stands on the shelf of the diaries, the open one, and what is ready to be written.
+    pub shelf: bool,
+    pub book: bool,
+    pub diaries: Vec<(PathBuf, Vec<u8>)>,
     /// By how much the words of a song are late.
     pub late: Option<(smooth_core::song::Song, i32)>,
 }
@@ -1090,6 +1096,10 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
+        // However the window was closed: nothing of a diary stays open without it.
+        if !self.shown.staying().is_some_and(|p| p.what == What::Diary) {
+            self.shut_diary();
+        }
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -1443,6 +1453,7 @@ impl App {
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
+            Tick::Diary => self.diary_landed(),
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
@@ -1491,7 +1502,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if self.panel().is_some_and(stays) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1541,6 +1552,9 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                if !on {
+                    self.guard_diary();
+                }
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => {
@@ -1725,7 +1739,7 @@ impl App {
             Msg::AeriLyrics(id, l) => {
                 let Some(a) = st.words.aeri.as_mut().filter(|a| a.0 == id) else { return };
                 a.1 = true;
-                (st.words.search, st.words.late, st.words.page) = (Search::Found(l), 0, 0);
+                (st.words.search, st.words.late) = (Search::Found(l), 0);
                 self.dirty |= topic::LYRICS | topic::PILL;
             }
             Msg::Hue(n, h) => {
@@ -1744,6 +1758,8 @@ impl App {
                 }
             }
             Msg::Paired(r) => self.paired(r),
+            Msg::DiaryOpened(id, by_answer, r) => self.diary_opened(id, by_answer, r),
+            Msg::DiarySafe(id, s) => self.diary_safe(id, s),
             Msg::Aeri(n, h) => {
                 if self.aeri.is_some() && n == self.aeri_number {
                     self.aeri_said(h);
@@ -2444,8 +2460,21 @@ impl App {
             }
         }
         self.covered = covered;
+        let taken: Vec<isize> = if self.st.shows(Island::Diary) && crate::layout::cornered(&self.st) {
+            let corner = |s: &crate::overlay::Overlay| {
+                let q = ((crate::layout::MARGIN + crate::views::bar::PILL_H) * s.scale) as i32;
+                (s.m.x, s.m.y, s.m.x + q, s.m.y + q)
+            };
+            self.screens.iter().filter(|s| self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, corner(s)))).map(|s| s.m.id).collect()
+        } else {
+            vec![]
+        };
+        if taken != self.st.corner_taken {
+            self.st.corner_taken = taken;
+            self.dirty |= topic::VIEW;
+        }
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.staying().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
+        if self.shown.staying().is_some_and(|p| matches!(p.what, What::Settings(_) | What::Diary) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close_all();
         }
         self.aside();
@@ -2679,6 +2708,7 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
+            What::Diary => self.diary_ready(),
             What::Home => {
                 self.st.months = false;
                 self.st.day = self.st.today();
@@ -3428,7 +3458,8 @@ impl App {
     }
 
     pub fn save(&mut self) {
-        let u = std::mem::take(&mut self.unsaved);
+        self.pack_diary();
+        let mut u = std::mem::take(&mut self.unsaved);
         let st = &self.st;
         let mut ok = true;
         if u.config {
@@ -3445,6 +3476,11 @@ impl App {
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+        }
+        u.diaries.retain(|(p, b)| store::write_atomic(p, b).is_err());
+        ok &= u.diaries.is_empty();
+        if u.shelf {
+            ok &= self.write_shelf();
         }
         if let Some((song, late)) = &u.late {
             ok &= jobs::keep_late(song, *late).is_ok();

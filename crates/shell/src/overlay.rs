@@ -73,12 +73,12 @@ pub fn clock_on(st: &State, monitor: isize) -> Island {
     [Island::Clock, Island::Status].into_iter().find(|i| order.contains(i)).unwrap_or(Island::Pill)
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+    stays(w) || *w == What::Switcher
 }
 
 /// These are windows of their own: they stay until somebody closes them, whatever else is opened.
 pub fn stays(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_))
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Diary)
 }
 
 /// How much of the bar a screen shows.
@@ -694,6 +694,9 @@ impl Overlay {
     /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
     /// desktop has all of its corner.
     fn to_the_edge(&self, st: &State, i: Island, r: Rect) -> Rect {
+        if i == Island::Diary && layout::cornered(st) {
+            return rect(0.0, 0.0, r.right(), r.bottom());
+        }
         let corner = i == Island::ShowDesktop && r.right() > self.ctx.w - layout::MARGIN - 1.0;
         let r = if corner { rect(r.x, r.y, self.ctx.w - r.x, r.h) } else { r };
         match st.cfg.bar.edge {

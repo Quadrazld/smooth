@@ -13,6 +13,10 @@ those who use Smooth: what they will notice, in plain words.
 - Hava durumunda yenile düğmesi.
 - Işıklar panelinde hangi odaların görüneceği ve hangisinin en üstte duracağı ayarlardan seçilir.
 - Discord'da ekran paylaşırken adada işaret çıkar, sağ tık menüsünden yayın başlatılıp durdurulur. Varsayılan kapalıdır ve Discord'dan yeni bir izin ister.
+- Büyütülmüş müzik adasında sözlerin tamamı görünür, yanındaki çubukla ya da tekerlekle gezilir. Bir satıra basınca şarkı oraya gider.
+- Aeri'de sıradaki şarkılar listelenir, basınca o şarkı çalar. Yanında karışık çalma ve tekrar düğmeleri var. Ayarlardan Aeri bağlantısı açık olmalı.
+- Günlük: Ayarlar > Genel'den açılır, sol üst köşede yuvarlak bir + düğmesi çıkar. Kapak rengi, kilit, kâğıt, yazı tipi, yazı rengi ve sticker seçilir. "Bitir" yazdıklarını tarihi ve saatiyle arşivler, tarihe basınca o sayfa açılır.
+- Günlük istenirse 6 haneli şifreyle kilitlenir. Şifre unutulursa güvenlik sorusuyla açılır. Yazılar yalnızca bu bilgisayarda durur.
 
 ### Farklı
 
@@ -26,6 +30,8 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Bilinen
 
+- Günlüğün hem şifresi hem güvenlik sorusunun cevabı unutulursa yazılar geri getirilemez.
+- Günlüğün adı, anı sayısı, son yazı günü ve günün ruh hali kilitliyken de görünür.
 - Discord yalnızca senin yayınını bildirir, odadaki öbür kişilerinkini bildirmez.
 - Aeri'de sözler şarkının önünde gidebilir, çünkü Aeri Windows'a şarkının yüklenmeye başladığı anı bildirir. Gecikme şarkıya göre elle ayarlanabilir.
 

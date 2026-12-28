@@ -34,6 +34,16 @@ pub struct TextStyle {
     pub wrap: bool,
 }
 
+/// A hand to write a page in: any typeface, with lines that are all as far apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Script<'a> {
+    pub family: &'a str,
+    pub size: f32,
+    pub line: f32,
+}
+/// Where the letters stand, as a part of the line.
+const FOOT: f32 = 0.8;
+
 type Key = (u32, u16, Align, bool, bool);
 
 /// Fonts; the same for every device.
@@ -155,6 +165,55 @@ impl Shared {
         }
         out
     }
+    fn script(&self, text: &str, s: &Script, w: f32) -> Result<IDWriteTextLayout> {
+        unsafe {
+            let f = self.dwrite.CreateTextFormat(&HSTRING::from(s.family), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, s.size, &*self.locale.borrow())?;
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            f.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, s.line, s.line * FOOT)?;
+            self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, w, 1e5)
+        }
+    }
+    /// How many characters have room in so many lines.
+    pub fn script_fits(&self, text: &str, s: &Script, w: f32, lines: usize) -> usize {
+        let all = text.chars().count();
+        let Ok(l) = self.script(text, s, w) else { return all };
+        let mut n = 0;
+        let mut m = vec![DWRITE_LINE_METRICS::default(); text.chars().count() + 2];
+        if unsafe { l.GetLineMetrics(Some(&mut m), &mut n) }.is_err() || n as usize <= lines {
+            return all;
+        }
+        let units = m[..lines].iter().map(|m| m.length as usize).sum();
+        // Only the end of a line is too much: what comes after it has no letters yet, but the caret is there.
+        chars(text, units).min(all.saturating_sub(1))
+    }
+    /// The place of the caret in front of a character: where it is, and as high as a line.
+    pub fn script_caret(&self, text: &str, s: &Script, w: f32, at: usize) -> Rect {
+        let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+        if let Ok(l) = self.script(text, s, w) {
+            let _ = unsafe { l.HitTestTextPosition(units(text, at), false, &mut x, &mut y, &mut m) };
+        }
+        rect(x, (y / s.line).round() * s.line, 0.0, s.line)
+    }
+    /// Which character is at a point.
+    pub fn script_at(&self, text: &str, s: &Script, w: f32, x: f32, y: f32) -> usize {
+        let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+        let Ok(l) = self.script(text, s, w) else { return 0 };
+        if unsafe { l.HitTestPoint(x, y, &mut trail, &mut inside, &mut m) }.is_err() {
+            return 0;
+        }
+        chars(text, m.textPosition as usize + if trail.as_bool() { m.length as usize } else { 0 })
+    }
+    /// The boxes behind the characters from `a` to `b`, one for each line.
+    pub fn script_marks(&self, text: &str, s: &Script, w: f32, a: usize, b: usize) -> Vec<Rect> {
+        let Ok(l) = self.script(text, s, w) else { return vec![] };
+        let (from, to) = (units(text, a), units(text, b));
+        let mut m = vec![DWRITE_HIT_TEST_METRICS::default(); 64];
+        let mut n = 0;
+        if unsafe { l.HitTestTextRange(from, to - from, 0.0, 0.0, Some(&mut m), &mut n) }.is_err() {
+            return vec![];
+        }
+        m[..n as usize].iter().map(|m| rect(m.left, (m.top / s.line).round() * s.line, m.width.max(4.0), s.line)).collect()
+    }
     /// Which character is at `x`.
     pub fn char_at(&self, text: &str, size: f32, weight: u16, x: f32) -> usize {
         unsafe {
@@ -173,6 +232,20 @@ impl Shared {
                 .count()
         }
     }
+}
+
+/// Characters as UTF-16 counts them, and back.
+fn units(text: &str, at: usize) -> u32 {
+    text.chars().take(at).map(char::len_utf16).sum::<usize>() as u32
+}
+fn chars(text: &str, units: usize) -> usize {
+    let mut n = 0;
+    text.chars()
+        .take_while(|c| {
+            n += c.len_utf16();
+            n <= units
+        })
+        .count()
 }
 
 /// An image in main memory; uploaded once per device.
@@ -373,6 +446,15 @@ impl<'a> Painter<'a> {
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
+    /// A page of text, broken into lines at the width of `a`.
+    pub fn script(&self, text: &str, a: Rect, s: &Script, col: Color) {
+        if text.is_empty() || !self.sees(a) {
+            return;
+        }
+        if let (Ok(l), Some(b)) = (self.gfx.shared.script(text, s, a.w), self.brush(col)) {
+            unsafe { self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) }
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {

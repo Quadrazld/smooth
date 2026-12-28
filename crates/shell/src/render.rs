@@ -326,6 +326,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Music
             }
         }
+        "aeri-queue" | "aeri-lyrics" => {
+            sing(st, name);
+            aeri(st, true);
+            st.queue = name == "aeri-queue";
+            What::Music
+        }
         "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-pill-aeri" | "lyrics-settings" => {
             sing(st, name);
             if name == "lyrics-pill-aeri" {
@@ -422,6 +428,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             } else {
                 What::Settings(Page::Bar)
             }
+        }
+        n if n.starts_with("diary") => {
+            diaries(st, n.strip_prefix("diary").unwrap_or(""));
+            What::Diary
         }
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
@@ -591,7 +601,27 @@ fn aeri(st: &mut State, liked: bool) {
     st.cfg.home.aeri = true;
     if let Some(t) = &mut st.track {
         t.app = "ytm-rs.exe".into();
-        st.aeri = Some(smooth_core::aeri::Snapshot { id: None, title: t.title.clone(), artist: t.artist.clone(), liked: Some(liked), volume: Some(0.62) });
+        let songs = [
+            ("Paper Boats", "Harbour Lane", 201),
+            ("Kuzey Işıkları", "Sessiz Saatler", 184),
+            ("Slow Morning", "The Quiet Hours", 245),
+            ("A Rather Long Name for a Song That Does Not Fit Beside Its Length", "Somebody", 0),
+        ];
+        let next = (3..15).map(|index| {
+            let (title, artist, seconds) = songs[index % 4];
+            smooth_core::aeri::Next { index, id: format!("song{index}"), title: title.into(), artist: artist.into(), seconds }
+        });
+        let next = next.collect();
+        st.aeri = Some(smooth_core::aeri::Snapshot {
+            id: None,
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            liked: Some(liked),
+            volume: Some(0.62),
+            shuffle: Some(liked),
+            repeat: Some(smooth_core::aeri::Repeat::All),
+            next,
+        });
     }
 }
 
@@ -608,6 +638,15 @@ fn sing(st: &mut State, how: &str) {
         "lyrics-plain" => {
             l = Lyrics::plain(&[1, 2, 3, 4, 5, 6, 7].map(|n| format!("Zamanı olmayan satır {n}")).join("\n"), "Unison").unwrap_or_default();
             (l.by, l.link) = ("omnyx".into(), "https://unison.betterlyrics.org".into());
+        }
+        "aeri-lyrics" => {
+            let more: String = (0..8)
+                .map(|i| {
+                    format!("\n[{:02}:{:02}.00]Gece uzun, yol kısa\n[{:02}:{:02}.00]Bir tek biz kaldık bu şehirde", 1 + (40 + i * 8) / 60, (40 + i * 8) % 60, 1 + (44 + i * 8) / 60, (44 + i * 8) % 60)
+                })
+                .collect();
+            l = Lyrics::synced(lrc(&format!("{WORDS}{more}")), "Aeri").unwrap_or_default();
+            st.words.late = -200;
         }
         "lyrics-start" => st.words.late = 150,
         "lyrics" => st.words.late = -5,
@@ -751,6 +790,81 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
     Ok(())
 }
 
+/// A shelf with a few books, or one of them.
+fn diaries(st: &mut State, what: &str) {
+    use crate::diary::{Room, Step, Tool};
+    use smooth_core::diary::*;
+    st.cfg.general.name = "Deniz".into();
+    let d = &mut st.desk;
+    if what == "-empty" {
+        return;
+    }
+    let book = |id, title: &str, color, lock, sealed, memories| Cover { id, title: title.into(), color, lock, sealed, memories, last: "2026-05-12".into(), ..Default::default() };
+    d.shelf.books = vec![
+        book(1, "Günlüğüm", 8, Lock::Heart, true, 4),
+        book(2, "Yaz tatili", 5, Lock::Buckle, false, 12),
+        book(3, "Rüya defteri", 7, Lock::Star, true, 3),
+        book(4, "Fikirler", 1, Lock::None, false, 0),
+        book(5, "Okul", 4, Lock::Digits, true, 1),
+        book(6, "Uzun isimli bir günlük denemesi", 9, Lock::Padlock, false, 1),
+        book(7, "Kırmızı", 0, Lock::Round, true, 1),
+    ];
+    let today = Date::of(st.now);
+    if what != "-ask" {
+        d.shelf.moods.insert(today.key(), 1);
+    }
+    d.id = 1;
+    d.draft = d.shelf.books[0].clone();
+    st.drafts.insert(Field::DiaryTitle, TextBox::new("Günlüğüm"));
+    let old = |back: i64, text: &str, mood| Leaf {
+        day: today.add(-back).key(),
+        mood: Some(mood),
+        text: text.into(),
+        font: 0,
+        ink: 1,
+        size: 1,
+        touched: st.now - back * 86400,
+        kept: st.now - back * 86400 - 3000 * back,
+        ..Default::default()
+    };
+    match what {
+        "-new" => (d.room, d.draft) = (Room::Edit, Cover { color: 10, lock: Lock::Star, ..Default::default() }),
+        "-edit" => d.room = Room::Edit,
+        "-vault" => d.room = Room::Vault(Step::Enter),
+        "-wrong" => (d.room, d.said, d.bad) = (Room::Vault(Step::Enter), "Şifre yanlış".into(), true),
+        "-choose" => d.room = Room::Vault(Step::Choose),
+        "-question" => d.room = Room::Vault(Step::Question),
+        "-forgot" => (d.room, d.asked) = (Room::Vault(Step::Answer), QUESTIONS[0].into()),
+        "-first" | "-open" | "-stickers" | "-memories" => {
+            (d.room, d.open) = (Room::Open, true);
+            d.book.leaves = vec![
+                old(40, "Bugün yeni bir deftere başladım.\n\nSahilde uzun uzun yürüdük, akşam da çay içtik. Çok güzel bir gündü!", 0),
+                old(3, "Sabah erkenden kalktım. Şarkı dinleyerek kahvaltı hazırladım, sonra kitabımın son bölümünü okudum.\n\nÖğleden sonra yağmur yağdı.", 3),
+                Leaf { font: 3, ink: 9, size: 2, ..old(1, "Süslü yazıyla bir sayfa: ğüşıöç İĞÜŞÖÇ.\n\nYarın erken kalkılacak.", 2) },
+            ];
+            d.book.leaves[1].stickers = vec![Sticker { kind: 0, x: 850, y: 420, size: 44 }, Sticker { kind: 28, x: 220, y: 700, size: 70 }];
+            d.spread = (what != "-first") as usize;
+            d.leaf = if what == "-first" { 0 } else { 1 };
+            d.tool = match what {
+                "-stickers" => Tool::Stickers,
+                "-memories" => Tool::Memories,
+                _ => Tool::Letters,
+            };
+            if what == "-stickers" {
+                d.picked = Some((1, 1));
+            }
+            if what == "-open" {
+                let mut t = TextBox::page(&d.book.leaves[1].text);
+                t.place(30, false);
+                t.place(120, true);
+                st.drafts.insert(Field::Leaf(1), t);
+                st.field = Some(Field::Leaf(1));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn new_version(newer: bool) -> Update {
     let own = Version::own();
     let item = |t: &str| Note::Item(t.into());
@@ -812,8 +926,20 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
             p.fill_gradient(*r, 9.0, &[(0.0, rgb(0x2b3350)), (1.0, rgb(0x10131f))], false);
         }
         if let Some((r, h)) = out.body {
+            // Where it would have gone by itself, and its bar.
+            let mut at = 0.0;
+            if out.bar && h > r.h {
+                p.inner(rect(r.x, r.y - 1e5, r.w, h), |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    views::body(&mut ui, w);
+                    at = ui.out.follow.map_or(0.0, |f| f.cy() - r.h * 0.42).clamp(0.0, h - r.h);
+                });
+                let t = bar_track(r);
+                let k = t.h * r.h / h;
+                p.fill(rect(t.x, t.y + (t.h - k) * at / (h - r.h), t.w, k), 3.0, st.pal.dim);
+            }
             p.clip(r);
-            p.inner(rect(r.x, r.y, r.w, h), |p| {
+            p.inner(rect(r.x, r.y - at, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;

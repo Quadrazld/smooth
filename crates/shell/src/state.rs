@@ -54,6 +54,8 @@ pub enum What {
     Number(u32),
     Settings(Page),
     Welcome(u8),
+    /// The diaries.
+    Diary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +151,10 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    DiaryTitle,
+    DiaryAnswer,
+    /// A page of the open diary.
+    Leaf(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -278,6 +284,14 @@ pub enum Act {
     MuteApp(String, bool),
     /// Like the song Aeri plays, or not any more.
     Like(bool),
+    /// Go to where this line of the words is sung.
+    Verse(usize),
+    /// Play a song of the queue of Aeri: its place there, and which it is.
+    Jump(usize, String),
+    Shuffle,
+    Repeat(smooth_core::aeri::Repeat),
+    /// Show the songs to come instead of the words.
+    Queue(bool),
     /// Switch a light or a group.
     Light(smooth_core::hue::Target, bool),
     /// Show the lights of a group, or not any more.
@@ -311,6 +325,7 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    Diary(crate::diary::Dia),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -410,7 +425,6 @@ pub struct Words {
     pub tries: u32,
     /// Tenths of a second by which the words come later.
     pub late: i32,
-    pub page: usize,
     /// The video whose words were looked for among those Aeri keeps, and whether they were there.
     pub aeri: Option<(String, bool)>,
 }
@@ -534,6 +548,9 @@ pub struct State {
     pub screen_tab: u32,
     /// How far the settings were dragged from the middle, until the program ends.
     pub sheet_by: (f32, f32),
+    pub desk: crate::diary::Desk,
+    /// Screens where a window has the corner at the top left.
+    pub corner_taken: Vec<isize>,
     pub look: os::util::SystemLook,
     pub pal: Palette,
     /// Taken from the wallpaper.
@@ -623,6 +640,8 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    /// The panel of the music shows the songs to come, not the words.
+    pub queue: bool,
     pub day: Date,
     pub month: bool,
     /// The twelve months are there to choose from, in place of the days.
@@ -702,6 +721,8 @@ impl State {
             payments_lit: false,
             screen_tab: 0,
             sheet_by: (0.0, 0.0),
+            desk: Default::default(),
+            corner_taken: vec![],
             lamps: Lamps::default(),
             voice: Voice::default(),
             aeri: None,
@@ -729,6 +750,7 @@ impl State {
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
+            queue: false,
             day: Date::of(now),
             month: false,
             months: false,
@@ -941,6 +963,10 @@ impl State {
     pub fn aeri_likes(&self) -> Option<bool> {
         let t = self.track.as_ref().filter(|_| self.aeri_plays())?;
         self.aeri.as_ref().filter(|a| a.is(&t.title, &t.artist))?.liked
+    }
+    /// What it says of itself, while it is the player.
+    pub fn aeri_says(&self) -> Option<&smooth_core::aeri::Snapshot> {
+        self.aeri.as_ref().filter(|_| self.aeri_plays())
     }
     /// The name of a program, as the app it belongs to.
     pub fn program_name(&self, exe: &str) -> String {

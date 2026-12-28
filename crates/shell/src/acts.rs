@@ -176,7 +176,6 @@ impl App {
                         self.unsaved.late = Some((song.clone(), w.late));
                         self.after(Tick::Save, 400);
                     }
-                    (Search::Found(l), _) => w.page = w.page.saturating_add_signed(n as isize).min(l.pages(crate::views::home::PAGE) - 1),
                     _ => {}
                 }
                 self.dirty |= topic::LYRICS | topic::PILL;
@@ -392,6 +391,7 @@ impl App {
                 let off = self.st.lamps.state(&t).is_some_and(|s| !s.0);
                 self.light(t, smooth_core::hue::Change::Tint(tint, off));
             }
+            Act::Diary(d) => self.diary(d),
             Act::HuePair => {
                 self.commit_field();
                 self.pair_hue();
@@ -423,6 +423,21 @@ impl App {
                 if self.st.aeri_likes() == Some(!on) {
                     self.tell_aeri(smooth_core::aeri::like(on));
                 }
+            }
+            Act::Verse(i) => {
+                let at = self.st.words.timed().and_then(|l| l.begins(i, self.st.words.late));
+                if let (Some(at), Some(t)) = (at, self.st.track.as_mut().filter(|t| t.can_seek)) {
+                    (t.position, t.at) = (at.min(t.duration), Instant::now());
+                    let _ = self.to.media.send(media::Cmd::Seek(t.position));
+                    self.dirty |= topic::MEDIA | topic::LYRICS | topic::PILL;
+                }
+            }
+            Act::Jump(index, id) => self.tell_aeri(smooth_core::aeri::jump(index, &id)),
+            Act::Shuffle => self.tell_aeri(smooth_core::aeri::shuffle()),
+            Act::Repeat(r) => self.tell_aeri(smooth_core::aeri::repeat(r)),
+            Act::Queue(on) => {
+                self.st.queue = on;
+                self.dirty |= topic::VIEW;
             }
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
@@ -696,7 +711,8 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Leaf(_) => {}
+            Field::DiaryTitle | Field::DiaryAnswer => self.diary(crate::diary::Dia::Save),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

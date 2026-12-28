@@ -36,6 +36,10 @@ pub enum Grab {
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
+    /// A sticker of the diary: where it was pressed, and whether it has moved.
+    Sticker(f32, f32, bool),
+    /// The bar beside a list, and how far below the upper end of its handle.
+    Bar(Slot, f32),
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
@@ -156,6 +160,11 @@ impl App {
                         self.hide_tip();
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
+                        // In its own corner there is nothing to put it between.
+                        if i == Island::Diary && crate::layout::cornered(&self.st) {
+                            self.grab = Grab::None;
+                            return;
+                        }
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
                     }
@@ -181,7 +190,20 @@ impl App {
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
-                self.place_caret(n, slot, f, x, true);
+                self.place_caret(n, slot, f, x, y, true);
+            }
+            Grab::Sticker(px, py, moved) => {
+                if !*moved && (x - *px).hypot(y - *py) <= TAKE_DRAG {
+                    return;
+                }
+                self.grab = Grab::Sticker(*px, *py, true);
+                if let Some(r) = self.screens[n].surface(Slot::Sheet).map(|s| s.rect) {
+                    self.drag_sticker((r.w, r.h), (x - r.x, y - r.y));
+                }
+            }
+            Grab::Bar(slot, grip) => {
+                let (slot, grip) = (*slot, *grip);
+                self.pull(n, slot, grip, y);
             }
             Grab::App(..) => self.drag_app(n, x),
             Grab::Island(i) => {
@@ -396,6 +418,14 @@ impl App {
         }
         let Some((slot, place)) = hit else { return };
         self.uncover(slot);
+        if button == Button::Left {
+            let grip = self.screens[n].surface(slot).and_then(|s| s.page.grip(x - s.rect.x, y - s.rect.y));
+            if let Some(grip) = grip {
+                win::capture(Some(h));
+                self.grab = Grab::Bar(slot, grip);
+                return self.pull(n, slot, grip, y);
+            }
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -425,7 +455,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && self.panel().is_some_and(stays) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -437,8 +467,12 @@ impl App {
             }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
-                self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
+                self.place_caret(n, slot, *f, x, y, win::held(VK_SHIFT));
                 Grab::Text(*f, slot)
+            }
+            (Act::Diary(d @ crate::diary::Dia::Sticker(..)), Button::Left) => {
+                self.diary(*d);
+                Grab::Sticker(x, y, false)
             }
             _ => {
                 if button == Button::Left && matches!(slot, Slot::Bar(_)) {
@@ -539,6 +573,7 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Sheet { moved, .. } => self.drop_sheet(n, moved),
+            Grab::Sticker(_, _, true) => self.drop_sticker(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -576,7 +611,8 @@ impl App {
                 }
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) | Grab::Sheet { .. } => {}
+            Grab::Sticker(_, _, true) => self.drop_sticker(),
+            Grab::Text(..) | Grab::Bar(..) | Grab::Sheet { .. } | Grab::Sticker(..) => {}
         }
     }
 
@@ -631,6 +667,12 @@ impl App {
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
+    }
+    fn pull(&mut self, n: usize, slot: Slot, grip: f32, y: f32) {
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+            let what = s.what.clone();
+            s.page.pull(cx, &what, y - s.rect.y, grip)
+        });
     }
     fn slide_end(&mut self, s: &Slide) {
         // A song is moved once, when the finger lifts.
@@ -777,6 +819,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Diary if self.st.desk.room == crate::diary::Room::Open && !self.st.desk.flying => Some(Field::Leaf(self.st.desk.leaf)),
             _ => None,
         }
     }
@@ -802,17 +845,29 @@ impl App {
         self.cancel_ime();
         self.commit_field();
         self.st.field = f;
+        if let Some(Field::Leaf(i)) = f {
+            self.open_leaf(i);
+        }
         if let Some(f) = f {
             self.st.drafts.entry(f).or_default();
         }
         self.dirty |= topic::EDIT;
     }
-    fn place_caret(&mut self, n: usize, slot: Slot, f: Field, x: f32, select: bool) {
+    fn place_caret(&mut self, n: usize, slot: Slot, f: Field, x: f32, y: f32, select: bool) {
         if self.composing() {
             self.cancel_ime();
         }
-        let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
+        let Some((left, top, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, r.y + s.rect.y, q))) else { return };
         let sh = self.gfx.shared.clone();
+        if let Field::Leaf(i) = f {
+            use crate::views::diary::{script, TEXT_W};
+            let how = script(self.st.desk.book.leaf(i), 1.0);
+            let Some(t) = self.st.drafts.get_mut(&f) else { return };
+            // For a page `size` is by how much it is smaller than it should be.
+            t.place(sh.script_at(&t.text, &how, TEXT_W, (x - left) / size, (y - top) / size), select);
+            self.dirty |= topic::EDIT;
+            return;
+        }
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
         let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
         t.place(sh.char_at(&shown, size, 400, x - left), select);
@@ -886,7 +941,7 @@ impl App {
         if self.key_used || c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
         }
-        if self.shown.menu.is_some() {
+        if self.shown.menu.is_some() || self.vault_typed(c) {
             return;
         }
         if self.st.field.is_none() {
@@ -909,6 +964,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Leaf(i) => self.leaf_edited(i),
             _ => {}
         }
     }
@@ -945,8 +1001,9 @@ impl App {
                 }
                 return;
             }
-            _ if self.clips_key(k, ctrl) => return,
+            _ if self.clips_key(k, ctrl) || self.vault_key(k) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
+            _ if !menu && self.leaf_key(k, ctrl, shift) => return,
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len().min(crate::views::start::ROWS);
@@ -1404,7 +1461,7 @@ impl App {
             }
             (Ask::Text(t), Act::Field(f)) => {
                 self.set_field(Some(*f));
-                self.st.drafts.insert(*f, TextBox::new(&t));
+                self.st.drafts.insert(*f, if matches!(f, Field::Leaf(_)) { TextBox::page(&t) } else { TextBox::new(&t) });
                 self.dirty |= topic::EDIT;
                 self.edited(*f);
             }

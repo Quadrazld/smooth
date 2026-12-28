@@ -212,6 +212,16 @@ fn put(format: u32, data: &[u8]) -> bool {
         SetClipboardData(format, Some(HANDLE(g.0))).is_ok()
     }
 }
+/// Text for the next paste only: neither Windows nor any program that keeps what was copied may have it.
+pub fn write_quietly(owner: isize, text: &str) -> bool {
+    write(owner, &Clip::Text(text.into()))
+        && unsafe {
+            let Some(_open) = Open::new(owner) else { return false };
+            put(RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")), &[0; 4]);
+            put(RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")), &[0; 4]);
+            put(RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")), &[0; 4])
+        }
+}
 pub fn write(owner: isize, c: &Clip) -> bool {
     unsafe {
         let Some(_open) = Open::new(owner) else { return false };

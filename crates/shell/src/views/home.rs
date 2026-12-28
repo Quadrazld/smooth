@@ -13,10 +13,12 @@ const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 /// The words of a song, and what is said when there are none.
-const WORDS: f32 = 164.0;
+const BOX: f32 = 264.0;
 const NO_WORDS: f32 = 34.0;
-/// So many lines without times are shown at once.
-pub const PAGE: usize = 5;
+/// Words or songs, shuffle, repeat.
+const CHOICE: f32 = 36.0;
+/// A song that waits.
+const SONG: f32 = 44.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -55,8 +57,11 @@ pub fn card(st: &State) -> Option<Rect> {
     st.track.is_some().then(|| rect(PAD, PAD, W - 2.0 * PAD, media_height(st)))
 }
 pub fn music_size(st: &State) -> (f32, f32) {
-    let words = words_height(st);
-    (W, 2.0 * PAD + if st.track.is_some() { media_height(st) + if words > 0.0 { 10.0 + words } else { 0.0 } } else { 120.0 })
+    if st.track.is_none() {
+        return (W, 2.0 * PAD + 120.0);
+    }
+    let more = [if st.aeri_says().is_some() { CHOICE } else { 0.0 }, box_height(st)];
+    (W, 2.0 * PAD + media_height(st) + more.iter().filter(|h| **h > 0.0).map(|h| h + 10.0).sum::<f32>())
 }
 pub fn music(ui: &mut Ui) {
     let st = ui.st;
@@ -66,18 +71,75 @@ pub fn music(ui: &mut Ui) {
         return ui.empty(a, g::VOLUME[3], "Çalan bir şey yok", "Bir oynatıcı başlatınca burada görünür");
     }
     media(ui, a.cut_top(media_height(st)));
-    if words_height(st) > 0.0 {
+    if st.aeri_says().is_some() {
         a.cut_top(10.0);
-        words(ui, a);
+        choice(ui, a.cut_top(CHOICE));
+    }
+    if box_height(st) > 0.0 {
+        a.cut_top(10.0);
+        under(ui, a);
     }
 }
 
-/// How high the words are; 0 if nobody wants them.
-fn words_height(st: &State) -> f32 {
+/// Whether there is a queue to show at all.
+fn queued(st: &State) -> bool {
+    st.aeri_says().is_some_and(|a| !a.next.is_empty())
+}
+/// Whether the songs to come are on show: they were asked for, or nobody wants the words.
+pub fn queue(st: &State) -> bool {
+    queued(st) && (st.queue || st.words.song.is_empty())
+}
+fn words_found(st: &State) -> Option<&lyrics::Lyrics> {
     match &st.words.search {
-        _ if st.words.song.is_empty() => 0.0,
-        Search::Found(l) if !l.wordless() => WORDS,
-        _ => NO_WORDS,
+        Search::Found(l) if !l.wordless() && !st.words.song.is_empty() => Some(l),
+        _ => None,
+    }
+}
+/// How high the box under the player is; 0 if there is nothing for it.
+fn box_height(st: &State) -> f32 {
+    if queue(st) || words_found(st).is_some() {
+        BOX
+    } else if st.words.song.is_empty() {
+        0.0
+    } else {
+        NO_WORDS
+    }
+}
+/// Words or queue, and the two buttons for the order of the songs.
+fn choice(ui: &mut Ui, mut r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(a) = st.aeri_says() else { return };
+    let mut button = |ui: &mut Ui, glyph, on: bool, label: &str, act| {
+        let b = r.cut_right(36.0);
+        r.cut_right(6.0);
+        ui.p.fill(b, 12.0, if on { music_color(st).alpha(0.26) } else { c.well });
+        ui.p.icon(glyph, b, 14.0, if on { c.text } else { c.dim });
+        let s = ui.spot(b, label, 12.0, act);
+        s.role = Role::Toggle(on);
+        s.tip = Some(label.into());
+    };
+    if let Some(now) = a.repeat {
+        use smooth_core::aeri::Repeat;
+        let (glyph, label) = match now {
+            Repeat::Off => (g::REPEAT[0], "Tekrar kapalı"),
+            Repeat::All => (g::REPEAT[1], "Listeyi tekrarlıyor"),
+            Repeat::One => (g::REPEAT[2], "Şarkıyı tekrarlıyor"),
+        };
+        button(ui, glyph, now != Repeat::Off, label, Act::Repeat(now.turned()));
+    }
+    if let Some(on) = a.shuffle {
+        button(ui, g::SHUFFLE, on, "Karışık çal", Act::Shuffle);
+    }
+    let q = queue(st);
+    let mut items = vec![];
+    if !st.words.song.is_empty() {
+        items.push(("Sözler".to_string(), !q, Act::Queue(false)));
+    }
+    if queued(st) {
+        items.push((format!("Sıradakiler  {}", a.next.len()), q, Act::Queue(true)));
+    }
+    if !items.is_empty() {
+        ui.segments(r, &items);
     }
 }
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -301,37 +363,47 @@ fn loudness(ui: &mut Ui, mut r: Rect, s: &smooth_platform::audio::Session, aeri:
     super::quick::session_slider(ui, r.center(r.w, 20.0), &format!("{name} ses düzeyi"), s, slide);
 }
 
-/// The words of the song: with times the line that is sung in the middle, without them a page to turn.
-fn words(ui: &mut Ui, r: Rect) {
+/// The words of the song or the songs to come, with a bar to go through them.
+fn under(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.p.fill(r, 18.0, music_color(st).alpha(0.07));
-    let l = match &st.words.search {
-        Search::Found(l) if !l.wordless() => l,
-        s => {
-            let say = match s {
-                Search::Waiting | Search::Asking => "Sözler aranıyor…",
-                Search::Nothing => "Bu şarkının sözleri bulunamadı",
-                Search::Found(_) => "Bu parçada söz yok",
-            };
-            return ui.center(say, r.inset(14.0, 0.0), 12.5, 400, c.faint);
-        }
-    };
-    let mut a = r.inset(16.0, 9.0);
-    let mut foot = a.cut_bottom(26.0);
-    let (value, up, down) = if l.timed {
-        (lyrics::delay(st.words.late), ("Sözler yarım saniye daha geç gelsin", 1), ("Sözler yarım saniye daha erken gelsin", -1))
+    let mut a = rect(r.x + 8.0, r.y + 6.0, r.w - 12.0, r.h - 12.0);
+    let total = if queue(st) {
+        st.aeri_says().map_or(0, |a| a.next.len()) as f32 * SONG
+    } else if let Some(l) = words_found(st) {
+        foot(ui, a.cut_bottom(28.0).inset(8.0, 0.0), l);
+        l.lines.iter().map(|x| verse_height(ui, &x.text, l.timed, a.w - BAR)).sum()
     } else {
-        (format!("{}/{}", st.words.page + 1, l.pages(PAGE)), ("Önceki sayfa", -1), ("Sonraki sayfa", 1))
+        let say = match &st.words.search {
+            Search::Waiting | Search::Asking => "Sözler aranıyor…",
+            Search::Nothing => "Bu şarkının sözleri bulunamadı",
+            Search::Found(_) => "Bu parçada söz yok",
+        };
+        return ui.center(say, r.inset(14.0, 0.0), 12.5, 400, c.faint);
     };
-    let mut keys = foot.cut_right(114.0);
-    for (r, glyph, (label, by)) in [(keys.cut_right(26.0), g::UP, up), (keys.cut_left(26.0), g::DOWN, down)] {
-        ui.p.icon(glyph, r, 12.0, c.dim);
-        let s = ui.spot(r, label, 13.0, Act::Lyrics(by));
-        s.tip = Some(label.into());
-        s.detail = value.clone();
+    if total > a.h {
+        ui.p.fill(bar_track(a), 3.0, c.track);
     }
-    ui.center(&value, keys, 11.5, 400, if st.words.late != 0 && l.timed { c.text } else { c.faint });
-    foot.cut_right(8.0);
+    ui.out.bar = true;
+    ui.out.body = Some((a, total.max(a.h)));
+}
+/// Whose words these are, and how much later they come.
+fn foot(ui: &mut Ui, r: Rect, l: &lyrics::Lyrics) {
+    let (st, c) = (ui.st, ui.c);
+    let mut foot = rect(r.x, r.y + 2.0, r.w, 26.0);
+    if l.timed {
+        let value = lyrics::delay(st.words.late);
+        let mut keys = foot.cut_right(114.0);
+        let (later, sooner) = ("Sözler yarım saniye daha geç gelsin", "Sözler yarım saniye daha erken gelsin");
+        for (r, glyph, label, by) in [(keys.cut_right(26.0), g::UP, later, 1), (keys.cut_left(26.0), g::DOWN, sooner, -1)] {
+            ui.p.icon(glyph, r, 12.0, c.dim);
+            let s = ui.spot(r, label, 13.0, Act::Lyrics(by));
+            s.tip = Some(label.into());
+            s.detail = value.clone();
+        }
+        ui.center(&value, keys, 11.5, 400, if st.words.late != 0 { c.text } else { c.faint });
+        foot.cut_right(8.0);
+    }
     let from = if l.by.is_empty() { l.source.clone() } else { format!("{} · {}", l.source, l.by) };
     let from = if l.timed { from } else { format!("Senkron değil · {from}") };
     let w = (ui.p.measure(&from, 11.5, 400) + 1.0).min(foot.w);
@@ -340,30 +412,65 @@ fn words(ui: &mut Ui, r: Rect) {
     if !l.link.is_empty() {
         ui.spot(foot.inset(-6.0, 2.0), &format!("Sözlerin kaynağı: {from}"), 9.0, Act::Url(l.link.clone()));
     }
-
-    const ROW: f32 = 21.0;
-    if !l.timed {
-        for x in l.lines.iter().skip(st.words.page * PAGE).take(PAGE) {
-            ui.text(&x.text, a.cut_top(ROW + 2.0), 13.0, 400, c.dim);
+}
+/// The size of the letters and how heavy they are. The line that is sung is only brighter, so that nothing moves.
+fn verse_style(timed: bool) -> (f32, u16) {
+    if timed {
+        (15.5, 600)
+    } else {
+        (13.5, 400)
+    }
+}
+/// How high a line of the words is, all of it, however long, in a list so wide.
+fn verse_height(ui: &Ui, text: &str, timed: bool, w: f32) -> f32 {
+    let (size, weight) = verse_style(timed);
+    let one = size * 1.36;
+    let w = w - 16.0;
+    // Most fit in a row, and how wide a text is, is remembered.
+    let h = if ui.p.measure(text, size, weight) < w - 1.0 { one } else { ui.p.height(text, size, weight, w).max(one) };
+    h.ceil() + if timed { 11.0 } else { 5.0 }
+}
+pub fn music_body(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    a.w -= BAR;
+    if queue(st) {
+        for n in st.aeri_says().into_iter().flat_map(|a| &a.next) {
+            let r = a.cut_top(SONG);
+            let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
+            let s = ui.spot(hit, &format!("Çal: {}", n.title), 10.0, Act::Jump(n.index, n.id.clone()));
+            s.detail = n.artist.clone();
+            let mut r = r.inset(8.0, 0.0);
+            if n.seconds > 0 {
+                ui.right(&countdown(n.seconds as i64), r.cut_right(48.0), 11.5, 400, c.faint);
+                r.cut_right(8.0);
+            }
+            let artist = if n.artist.is_empty() { tr("Unknown artist") } else { &n.artist };
+            ui.text(&n.title, rect(r.x, r.y + 4.0, r.w, 20.0), 13.5, 600, c.text);
+            ui.text(artist, rect(r.x, r.y + 23.0, r.w, 16.0), 11.5, 400, c.dim);
         }
         return;
     }
+    let Some(l) = words_found(st) else { return };
     let now = l.line_at(st.sung());
-    let text = |i: usize| l.lines.get(i).map_or("", |l| if l.text.is_empty() { "♪" } else { l.text.as_str() });
-    let before = a.cut_top(ROW);
-    if let Some(i) = now.and_then(|n| n.checked_sub(1)) {
-        ui.text(text(i), before, 12.5, 400, c.faint);
-    }
-    // Before the first line there is only music.
-    let line = now.map_or("♪", text);
-    // Two rows at most: a long line is set smaller, and ends in dots if that is not enough.
-    let size = if ui.p.height(line, 17.0, 600, a.w) <= 48.0 { 17.0 } else { 14.0 };
-    let h = ui.p.height(line, size, 600, a.w).min(48.0).ceil();
-    ui.p.text(line, a.cut_top(h + 4.0), smooth_compose::TextStyle { size, weight: 600, align: Align::Left, color: c.text, wrap: true });
-    let mut next = now.map_or(0, |n| n + 1);
-    while a.h >= ROW && next < l.lines.len() {
-        ui.text(text(next), a.cut_top(ROW), 12.5, 400, c.faint);
-        next += 1;
+    let seek = l.timed && st.track.as_ref().is_some_and(|t| t.can_seek);
+    let (size, weight) = verse_style(l.timed);
+    for (i, x) in l.lines.iter().enumerate() {
+        let r = a.cut_top(verse_height(ui, &x.text, l.timed, a.w));
+        let text = if x.text.is_empty() { "♪" } else { x.text.as_str() };
+        let here = now == Some(i);
+        let color = match l.timed {
+            false => c.dim,
+            true if here => c.text,
+            true => c.faint,
+        };
+        ui.p.text(text, r.inset(8.0, 0.0), smooth_compose::TextStyle { size, weight, align: Align::Left, color, wrap: true });
+        if here {
+            ui.out.follow = Some(r);
+        }
+        if seek {
+            ui.spot(rect(r.x, r.y + 1.0, r.w, r.h - 2.0), &format!("Buradan çal: {text}"), 9.0, Act::Verse(i));
+        }
     }
 }
 

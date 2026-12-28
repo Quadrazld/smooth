@@ -228,6 +228,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Diary => "Günlük",
     }
 }
 
@@ -238,6 +239,7 @@ fn island_sub(i: Island) -> &'static str {
         Island::Rates => "Serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayıp seç",
         Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
         Island::Lights => "Philips Hue ve Govee. Yalnızca paneli açıkken bağlanır",
+        Island::Diary => "Yeri \"Genel > Günlük\" altında",
         Island::Discord => "Ses kanalındayken ya da oda düğmesi varsa görünür. Ayarı Hesaplar'da",
         _ => "",
     }
@@ -255,6 +257,31 @@ fn players(st: &State) -> Vec<(String, String)> {
         }
     }
     all
+}
+
+/// The button for the diaries, and where it stands.
+fn diary(l: &mut List) {
+    let st = l.ui.st;
+    l.section("Günlük");
+    let shown = st.shows(Island::Diary);
+    let (screens, chosen): (Vec<Screen>, _) = (st.displays.iter().map(|s| s.1).collect(), st.chosen_screen());
+    let turn = move |c: &mut Config| {
+        if shown {
+            screens.iter().for_each(|s| c.bar.put(*s, Island::Diary, Seated::Off));
+        } else {
+            c.bar.put(chosen, Island::Diary, Seated::Left);
+        }
+    };
+    l.switch("Günlük", "Yuvarlak + düğmesi. Yazdıkların yalnızca bu bilgisayarda durur", shown, Act::Set(Rc::new(turn)));
+    if shown {
+        let corner = st.cfg.diary.corner;
+        l.choose(
+            "Düğmenin yeri",
+            "Köşedeyken üstüne pencere gelince çekilir",
+            &[("Sol üst köşe".into(), corner, Act::Set(Rc::new(|c| c.diary.corner = true))), ("Çubukta".into(), !corner, Act::Set(Rc::new(|c| c.diary.corner = false)))],
+        );
+        l.button("Günlükler", "Çalışırken Win tuşuna basıp \"günlük\" yazarak da açılır", "Aç", Act::Open(What::Diary));
+    }
 }
 
 /// The voice channel at Discord: the island, what lets us in, and what is said there.
@@ -342,6 +369,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            diary(l);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);

@@ -211,7 +211,7 @@ macro_rules! islands {
         }
     };
 }
-islands!(Status, Clock, Pill, Apps, Memory, Cpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Tray, ShowDesktop);
+islands!(Status, Clock, Pill, Apps, Memory, Cpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Diary, Tray, ShowDesktop);
 
 impl Island {
     /// The pill and the apps are the bar itself; without room for all the rest goes first. The clock is asked for by itself,
@@ -239,6 +239,7 @@ pub struct Config {
     pub govee: GoveeCfg,
     pub lights: LightsCfg,
     pub discord: DiscordCfg,
+    pub diary: DiaryCfg,
     pub ai: Ai,
     /// Lines the user adds to the menus of apps.
     pub actions: Vec<Action>,
@@ -553,6 +554,18 @@ impl Default for DiscordCfg {
     }
 }
 
+/// The button for the diaries: whether it stands alone in the corner at the top left, or with the other islands.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiaryCfg {
+    pub corner: bool,
+}
+impl Default for DiaryCfg {
+    fn default() -> Self {
+        DiaryCfg { corner: true }
+    }
+}
+
 /// Whose prices the island of prices has, and which of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -819,6 +832,7 @@ impl Config {
             hue: section(&t, "hue"),
             govee: section(&t, "govee"),
             discord: section(&t, "discord"),
+            diary: section(&t, "diary"),
             ai: section(&t, "ai"),
             actions: t.get("actions").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.clone().try_into().ok()).collect(),
         };
