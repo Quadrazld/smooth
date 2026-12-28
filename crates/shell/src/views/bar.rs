@@ -120,8 +120,14 @@ fn detail(st: &State, i: Island) -> String {
             format!("{}, {}: {}", from.name(), from.kind_name(kind).to_lowercase(), all.join("; "))
         }),
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Clock => when(st),
         _ => String::new(),
     }
+}
+
+/// The date and the time in full.
+fn when(st: &State) -> String {
+    smooth_core::i18n::long_date(Date::of(st.now)) + ", " + &st.clock(minutes(st.now))
 }
 
 /// Islands that are one big button: what they are called and what they open.
@@ -150,6 +156,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
+        Island::Clock => Some((tr("Home").to_string(), Act::Toggle(What::Home))),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
@@ -524,12 +531,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
-                f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
-            });
+            // One clock on a bar is enough.
+            if !st.cfg.bar.order_for(st.screen_of(ctx.monitor)).contains(&Island::Clock) {
+                chunk(f, tr("Home"), when(st), Act::Toggle(What::Home), &mut |f| {
+                    f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                    f.gap(7.0);
+                    f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                });
+            }
             f.gap(6.0);
             return;
         }
@@ -537,6 +546,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     f.gap(10.0);
     match i {
+        Island::Clock => {
+            // Above each other, as that takes the least room.
+            let (time, date) = (st.clock(minutes(st.now)), smooth_core::i18n::short_date(day));
+            let wide = |s: &str, size, weight| f.sh.measure(s, size, weight, None).0.ceil() + 1.0;
+            let w = wide(&st.clock(20 * 60), 13.5, 600).max(wide(&date, 10.5, 400));
+            f.gap(1.0);
+            f.add(w, |ui, r| {
+                ui.center(&time, rect(r.x, r.y + 4.0, r.w, 18.0), 13.5, 600, ui.c.text);
+                ui.center(&date, rect(r.x, r.y + 21.0, r.w, 14.0), 10.5, 400, ui.c.dim);
+            });
+            f.gap(11.0);
+            return;
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };

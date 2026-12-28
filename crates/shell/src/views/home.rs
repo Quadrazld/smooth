@@ -545,11 +545,14 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
     let title = smooth_core::i18n::month_year(st.day);
-    let w = ui.p.measure(&title, 14.0, 600) + 34.0;
-    let mut t = head.cut_left(w);
+    // Forms want the number of the month.
+    let number = format!("({}. ay)", st.day.m);
+    let (w, more) = (ui.p.measure(&title, 14.0, 600) + 8.0, ui.p.measure(&number, 13.0, 400) + 2.0);
+    let mut t = head.cut_left(w + more + 26.0);
     ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
     ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
-    ui.text(&title, t, 14.0, 600, c.text);
+    ui.text(&title, t.cut_left(w), 14.0, 600, c.text);
+    ui.text(&number, t, 13.0, 400, c.dim);
 
     let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
     let names = a.cut_top(22.0).columns(7, 4.0);

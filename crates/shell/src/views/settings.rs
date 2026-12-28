@@ -187,6 +187,7 @@ macro_rules! picks {
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
+        Island::Clock => "Saat ve tarih",
         Island::Tray => tr("Tray icons"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
@@ -209,6 +210,7 @@ pub fn island_name(i: Island) -> &'static str {
 /// Said under the name of an island that goes online or asks something else for more than this computer knows.
 fn island_sub(i: Island) -> &'static str {
     match i {
+        Island::Clock => "Yalnızca saat ve tarih. Açıkken \"Saat ve durum\" kendi saatini göstermez",
         Island::Rates => "Serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayıp seç",
         Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
         Island::Lights => "Philips Hue ve Govee. Yalnızca paneli açıkken bağlanır",

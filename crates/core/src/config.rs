@@ -174,7 +174,7 @@ fn once(v: &mut Vec<Island>) {
     v.retain(|i| seen.insert(*i));
 }
 /// Whether an island is on a screen, and where.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Seated {
     Off,
     Left,
@@ -211,12 +211,13 @@ macro_rules! islands {
         }
     };
 }
-islands!(Status, Pill, Apps, Memory, Cpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Tray, ShowDesktop);
+islands!(Status, Clock, Pill, Apps, Memory, Cpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Tray, ShowDesktop);
 
 impl Island {
-    /// The pill and the apps are the bar itself; without room for all the rest goes first.
+    /// The pill and the apps are the bar itself; without room for all the rest goes first. The clock is asked for by itself,
+    /// and the status leaves its own out then.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status | Island::Clock)
     }
 }
 
@@ -412,6 +413,31 @@ impl Bar {
             Seated::Right => own.right.push(i),
             _ => {}
         }
+    }
+    /// An island was dragged to between two others. It belongs with them then: next to those at an edge it is one of the edge, too.
+    pub fn carry(&mut self, s: Screen, i: Island, after: Option<Island>, before: Option<Island>) {
+        let own = self.seat(s, i);
+        // The button for the desktop stands in its corner whatever is next to it.
+        let near = |x: Option<Island>| x.filter(|x| *x != Island::ShowDesktop).map(|x| self.seat(s, x));
+        let (from, to) = (near(after).unwrap_or(Seated::Left), near(before).unwrap_or(Seated::Right));
+        let seat = if i == Island::ShowDesktop || own == Seated::Off || from > to { own } else { own.clamp(from, to) };
+        let mut order = self.order_for(s).to_vec();
+        let with = |x: &Option<Island>| x.is_some_and(|x| self.seat(s, x) == seat);
+        // The list also has the islands of the other places in between, so only one of the same place says where it goes.
+        let next = match (after.filter(|_| with(&after)), before.filter(|_| with(&before))) {
+            (Some(a), _) => Some((a, 1)),
+            (None, Some(b)) => Some((b, 0)),
+            _ => None,
+        };
+        if let Some((x, by)) = next {
+            order.retain(|o| *o != i);
+            let at = order.iter().position(|o| *o == x).map_or(order.len(), |n| n + by);
+            order.insert(at, i);
+        }
+        if order != self.order_for(s) {
+            self.arrange(s, order);
+        }
+        self.put(s, i, seat);
     }
     /// Is the island on the bar of any of these? What it shows then has to be kept up to date.
     pub fn shows(&self, screens: &[Screen], i: Island) -> bool {
@@ -922,6 +948,36 @@ mod tests {
         let mut c = Config::default();
         c.bar.arrange(THIRD, Island::ALL.to_vec());
         assert_eq!(again(&c).bar.order_for(THIRD), Island::ALL);
+    }
+    #[test]
+    fn a_dragged_island_joins_those_next_to_it() {
+        use Island::{Apps, Battery, Discord, Pill, ShowDesktop, Status};
+        let mut b = Bar::default();
+        b.arrange(MAIN, vec![Apps, Pill, Discord, Battery, Status, ShowDesktop]);
+        [Discord, Battery, Status].iter().for_each(|i| b.put(MAIN, *i, Seated::Right));
+        let is = |b: &Bar, i, seat, order: &[Island]| assert_eq!((b.seat(MAIN, i), b.order_for(MAIN)), (seat, order));
+        let first = b.clone();
+        b.carry(MAIN, Pill, Some(Apps), Some(Discord));
+        assert_eq!(b, first, "nothing was passed");
+        b.carry(MAIN, Pill, Some(Discord), Some(Battery));
+        is(&b, Pill, Seated::Right, &[Apps, Discord, Pill, Battery, Status, ShowDesktop]);
+        // Between the two it stays where it was, and on the far side of the other it is in the middle again.
+        b.carry(MAIN, Pill, Some(Apps), Some(Discord));
+        is(&b, Pill, Seated::Right, &[Apps, Pill, Discord, Battery, Status, ShowDesktop]);
+        b.carry(MAIN, Pill, None, Some(Apps));
+        is(&b, Pill, Seated::Middle, &[Pill, Apps, Discord, Battery, Status, ShowDesktop]);
+        // The corner is next to the last one, but no place to go to.
+        b.carry(MAIN, Discord, Some(Status), Some(ShowDesktop));
+        is(&b, Discord, Seated::Right, &[Pill, Apps, Battery, Status, Discord, ShowDesktop]);
+        // Without any at the edges everything stays in the middle.
+        let mut b = Bar::default();
+        b.arrange(MAIN, vec![Apps, Pill, Status]);
+        b.carry(MAIN, Pill, Some(Status), None);
+        is(&b, Pill, Seated::Middle, &[Apps, Status, Pill]);
+        b.carry(MAIN, Pill, None, Some(Apps));
+        is(&b, Pill, Seated::Middle, &[Pill, Apps, Status]);
+        b.carry(MAIN, Discord, Some(Apps), None);
+        assert_eq!(b.seat(MAIN, Discord), Seated::Off);
     }
     #[test]
     fn screens_are_repaired_one_by_one() {

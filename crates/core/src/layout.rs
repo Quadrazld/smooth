@@ -44,6 +44,24 @@ pub fn pinned<K: Copy>(left: &[Item<K>], right: &[Item<K>], width: f32, gap: f32
     out
 }
 
+/// Islands at both edges and a row between them. That is in the middle of the screen, unless one of the edges needs the place.
+/// `taken`: what something else needs at the right edge.
+pub fn seated<K: Copy>([left, middle, right]: [&[Item<K>]; 3], width: f32, taken: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let mut out = pinned(left, &[], width, gap, margin);
+    let from = out.last().map_or(margin, |p| p.x + p.w + gap);
+    let end = pinned(&[], right, width - taken, gap, margin);
+    let to = end.first().map_or(width - margin, |p| p.x - gap);
+    let mut row = row(middle, width, gap);
+    if let (Some(a), Some(z)) = (row.first().map(|p| p.x), row.last().map(|p| p.x + p.w)) {
+        // With too little for all, it is the right edge that is covered.
+        let by = 0f32.min(to - z).max(from - a);
+        row.iter_mut().for_each(|p| p.x = (p.x + by).floor());
+    }
+    out.extend(row);
+    out.extend(end);
+    out
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -170,6 +188,19 @@ mod tests {
         assert_eq!((at('a'), at('b')), ((8.0, 100.0), (116.0, 50.0)));
         assert_eq!((at('c'), at('d')), ((884.0, 60.0), (952.0, 40.0)));
         assert!(pinned::<char>(&[], &[], 1000.0, 8.0, 8.0).is_empty());
+    }
+    #[test]
+    fn the_row_in_the_middle_steps_aside_for_the_edges() {
+        let at = |v: &[Placed<char>], k| v.iter().find(|p| p.kind == k).unwrap().x;
+        let row = [it('a', 200.0), it('p', 200.0)];
+        let lay = |l: f32, r: f32| seated([&[it('l', l)], &row, &[it('r', r)]], 1000.0, 0.0, 8.0, 8.0);
+        assert_eq!(at(&lay(50.0, 50.0), 'a'), 296.0, "with room for all it is in the middle");
+        let v = lay(50.0, 400.0);
+        assert_eq!((at(&v, 'p') + 200.0 + 8.0, at(&v, 'r')), (592.0, 592.0));
+        assert_eq!(at(&lay(400.0, 50.0), 'a'), 416.0);
+        assert_eq!(at(&lay(400.0, 400.0), 'a'), 416.0, "too much for the screen");
+        assert_eq!(at(&seated([&[], &row, &[]], 1000.0, 50.0, 8.0, 8.0), 'a'), 296.0, "the corner does not move the middle");
+        assert_eq!(seated::<char>([&[], &[], &[it('r', 50.0)]], 1000.0, 0.0, 8.0, 8.0).len(), 1);
     }
     fn even(p: &[Placed<char>]) -> bool {
         p.windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3)

@@ -183,7 +183,11 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
-- The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
+- The islands are one row in the middle of the screen, and others can sit at its edges. If those at an edge need the place, the row steps aside
+  just so far (`layout::seated`). Any island can be dragged, the pill too unless it shows something that is not its own. One dropped among those at an edge
+  belongs to that edge from then on, and one dropped among those in the middle to the middle (`Bar::carry`).
+- The clock can be an island of its own (`clock`), the date below the time. On a bar that has it, the status leaves its own clock out.
+- A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
 - Each screen has islands of its own, in `[bar.screens.G27Q2]`, by the name of the monitor: `order`, and `left` and `right` for those of them that sit at its edges.
   With more than one screen each gets its entry as soon as it is seen (`Bar::adopt`), from what it shows then: the main one `bar.order`, the others `bar.other`. So

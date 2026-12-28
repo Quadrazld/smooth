@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island, Pin};
-use smooth_core::layout::{fit_apps, grow, pinned, row, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, seated, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -50,9 +50,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // `taken`: what the corner needs at the right edge.
     let lay = |items: &[Item<Island>], taken: f32| {
         let on = |p: Option<Pin>| -> Vec<Item<Island>> { items.iter().filter(|i| pin(i.kind) == p).copied().collect() };
-        let mut out = row(&on(None), width, GAP);
-        out.extend(pinned(&on(Some(Pin::Left)), &[], width, GAP, MARGIN));
-        out.extend(pinned(&[], &on(Some(Pin::Right)), width - taken, GAP, MARGIN));
+        let mut out = seated([&on(Some(Pin::Left)), &on(None), &on(Some(Pin::Right))], width, taken, GAP, MARGIN);
         out.sort_by(|a, b| a.x.total_cmp(&b.x));
         out
     };
@@ -289,6 +287,40 @@ mod tests {
                 assert_eq!(there(&st, &mut ctx), None);
             }
         }
+    }
+    #[test]
+    fn islands_at_an_edge_never_lie_under_those_in_the_middle() {
+        use smooth_core::config::Seated;
+        let sh = shared();
+        let mut st = screen(0.0, 0.0).1;
+        let main = st.main_screen();
+        let many = [Island::Status, Island::Cpu, Island::Memory, Island::Network, Island::Rates, Island::Disk];
+        for side in [Seated::Right, Seated::Left] {
+            for corner in [false, true] {
+                st.cfg.bar.screens.clear();
+                let row = [Island::Apps, Island::Pill].into_iter().chain(many).chain(corner.then_some(Island::ShowDesktop));
+                st.cfg.bar.arrange(main, row.collect());
+                many.iter().for_each(|i| st.cfg.bar.put(main, *i, side));
+                for w in [2560.0, 1920.0, 1536.0, 1366.0, 1100.0] {
+                    let v = islands(&st, &sh, &mut screen(w, 900.0).0, None);
+                    for two in v.windows(2) {
+                        assert!(two[1].1.x - two[0].1.right() >= GAP - 1.0, "{two:?} on {w}, {side:?}");
+                    }
+                    assert!(v[0].1.x >= MARGIN - 1.0 && v[v.len() - 1].1.right() <= w - MARGIN + 1.0, "{w}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_bar_has_one_clock() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let mut wide = |st: &State, i| islands(st, &sh, &mut ctx, None).into_iter().find(|x| x.0 == i).map(|x| x.1.w);
+        let (before, none) = (wide(&st, Island::Status).unwrap(), wide(&st, Island::Clock));
+        assert_eq!(none, None, "it is off until somebody wants it");
+        st.cfg.bar.order.push(Island::Clock);
+        let (after, clock) = (wide(&st, Island::Status).unwrap(), wide(&st, Island::Clock).unwrap());
+        assert!(after < before && clock < 120.0, "{before} {after} {clock}");
     }
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {

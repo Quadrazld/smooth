@@ -346,6 +346,11 @@ pub fn long_date(d: crate::date::Date) -> String {
     let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
     current().head().long_date.replace("{weekday}", weekday(d.weekday())).replace("{day}", &d.d.to_string()).replace("{month}", month)
 }
+/// `Mon 28 December`: as short as it gets with the name of the month.
+pub fn short_date(d: crate::date::Date) -> String {
+    let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
+    format!("{} {} {month}", weekday_short(d.weekday()), d.d)
+}
 
 pub fn span(secs: i64) -> String {
     duration_units(crate::date::span(secs))
@@ -376,6 +381,7 @@ mod tests {
         set_language("en");
         assert_eq!((f(1), f(2)), ("1 window".into(), "2 windows".into()));
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24");
+        assert_eq!(short_date(crate::date::Date::new(2026, 12, 24)), "Thu 24 December");
         assert_eq!(tr("Settings"), "Settings");
         assert_eq!((weekday_short(0), weekday_short(7), month(12)), ("Mon", "Mon", "December"));
         assert_eq!(language_code(), "en");

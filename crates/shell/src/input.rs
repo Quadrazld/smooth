@@ -150,7 +150,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.at_rest(n, *i) && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -667,19 +667,23 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
+    /// The pill can also show what is not its own, such as a notification.
+    fn at_rest(&self, n: usize, i: Island) -> bool {
+        i != Island::Pill || matches!(self.screens[n].surface(Slot::Bar(i)).map(|s| &s.what), Some(What::Island(_)))
+    }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        // The ones on either side of the pointer.
+        let others = || self.screens[n].bar.iter().filter(|b| b.0 != i).map(|b| (b.0, b.1.rect.cx()));
+        let before = others().filter(|o| o.1 > x).min_by(|a, b| a.1.total_cmp(&b.1)).map(|o| o.0);
+        let after = others().filter(|o| o.1 <= x).max_by(|a, b| a.1.total_cmp(&b.1)).map(|o| o.0);
         // The screen decides whose list is being arranged.
         let screen = self.st.screen_of(self.screens[n].m.id);
-        let mut order = self.st.cfg.bar.order_for(screen).to_vec();
-        order.retain(|o| *o != i);
-        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
-        order.insert(at, i);
-        if order.as_slice() != self.st.cfg.bar.order_for(screen) {
-            self.set(|c| c.bar.arrange(screen, order));
+        let mut bar = self.st.cfg.bar.clone();
+        bar.carry(screen, i, after, before);
+        if bar != self.st.cfg.bar {
+            self.set(|c| c.bar = bar);
         }
     }
 

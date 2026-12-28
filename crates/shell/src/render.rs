@@ -209,6 +209,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "clock" => What::Island(Island::Clock),
         "rates" => What::Island(Island::Rates),
         "battery" => What::Island(Island::Battery),
         "battery-muted" => {
