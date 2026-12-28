@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.102
+
+### Yeni
+
+- Discord adası: ses kanalındaki kişiler, kimin konuştuğu, mikrofon ve sağırlaştır düğmeleri. Ayarlar'dan açılır, kapalı gelir.
+- Işıklar adasında Govee ışıkları. Govee Home uygulamasında ışığın "LAN Control" ayarı açık olmalı. Gerçek ışıkla henüz denenmedi.
+- "Tüm ışıklar" kartı: Govee ve Hue ışıklarını birlikte açar, kapatır ve kısar.
+- Işıklara renk seçme: dört beyaz, dört renk. Hepsine birden ya da tek tek.
+- Pil adasında SteelSeries Arctis Nova 4 ve Rival 3 Wireless Gen 2. Gerçek cihazda henüz denenmedi.
+- Kurlar adasında yenile düğmesi.
+
+### Düzeltilen
+
+- Aeri'de Ctrl ve tekerlekle ses %100 yapılsa bile kısık kalabiliyordu.
+- Discord açılışta hazır değilse ada sonradan yeniden dener.
+
 ## 0.6.101
 
 ### Yeni
