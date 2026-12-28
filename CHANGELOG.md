@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.104
+
+### Yeni
+
+- Discord adasında mikrofonu ya da kulaklığı kapalı olanların yanında simgesi görünür.
+
+### Farklı
+
+- Discord adasında ilk sırada her zaman siz varsınız, yanınızda en fazla üç kişi daha.
+- Şarkı sözleri, süresi biraz farklı olan kayıtlarda da aranır. Bulunamamış şarkılar bir kez daha sorulur.
+
+### Düzeltilen
+
+- Spotify'da şarkı başladıktan hemen sonra sözlerin kaybolması.
+- Bir ekranda oyun açıkken öbür ekrandaki şarkı sözlerinin durması.
+
 ## 0.6.103
 
 ### Yeni
