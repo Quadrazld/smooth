@@ -223,11 +223,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "aeri" | "aeri-liked" | "pill-aeri" => {
-            st.cfg.home.aeri = true;
-            if let Some(t) = &mut st.track {
-                t.app = "ytm-rs.exe".into();
-                st.aeri = Some(smooth_core::aeri::Snapshot { title: t.title.clone(), artist: t.artist.clone(), liked: Some(name == "aeri-liked"), volume: Some(0.62) });
-            }
+            aeri(st, name == "aeri-liked");
             if name == "pill-aeri" {
                 (st.volume_until, st.volume_of) = (Some(Instant::now() + Duration::from_secs(60)), Some(smooth_core::song::AERI.into()));
                 What::Island(Island::Pill)
@@ -235,10 +231,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Home
             }
         }
-        "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-settings" => {
+        "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-pill-aeri" | "lyrics-settings" => {
             sing(st, name);
+            if name == "lyrics-pill-aeri" {
+                aeri(st, true);
+            }
             match name {
-                "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" => What::Island(Island::Pill),
+                "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-pill-aeri" => What::Island(Island::Pill),
                 "lyrics-settings" => What::Settings(Page::Home),
                 _ => What::Home,
             }
@@ -281,6 +280,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// Aeri plays the song.
+fn aeri(st: &mut State, liked: bool) {
+    st.cfg.home.aeri = true;
+    if let Some(t) = &mut st.track {
+        t.app = "ytm-rs.exe".into();
+        st.aeri = Some(smooth_core::aeri::Snapshot { title: t.title.clone(), artist: t.artist.clone(), liked: Some(liked), volume: Some(0.62) });
+    }
 }
 
 /// Words for the song that is playing, made up like the song.

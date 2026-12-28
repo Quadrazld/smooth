@@ -214,14 +214,9 @@ fn media(ui: &mut Ui, r: Rect) {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
-    if let Some(liked) = st.aeri_likes() {
+    if st.aeri_likes().is_some() {
         let b = top.cut_right(30.0);
-        let b = rect(b.x, b.y, 28.0, 28.0);
-        let label = if liked { "Beğeniyi kaldır" } else { "Beğen" };
-        ui.p.icon(g::HEART[liked as usize], b, 15.0, if liked { c.bad } else { c.dim });
-        let s = ui.spot(b, label, 14.0, Act::Like(!liked));
-        s.role = Role::Toggle(liked);
-        s.tip = Some(label.into());
+        heart(ui, rect(b.x, b.y, 28.0, 28.0));
     }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
@@ -253,6 +248,17 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+/// Whether Aeri likes the song on show; nothing if that is not certain.
+pub(super) fn heart(ui: &mut Ui, r: Rect) {
+    let c = ui.c;
+    let Some(liked) = ui.st.aeri_likes() else { return };
+    let label = if liked { "Beğeniyi kaldır" } else { "Beğen" };
+    ui.p.icon(g::HEART[liked as usize], r, 15.0, if liked { c.bad } else { c.dim });
+    let s = ui.spot(r, label, r.h.min(r.w) / 2.0, Act::Like(!liked));
+    s.role = Role::Toggle(liked);
+    s.tip = Some(label.into());
 }
 
 /// How loud the program that plays is. Its picture and name say that this is not the volume of everything.

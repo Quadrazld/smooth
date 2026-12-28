@@ -225,6 +225,10 @@ pub struct App {
     aeri_number: u32,
     /// The last try to reach it failed.
     aeri_silent: bool,
+    /// And there will be no more.
+    aeri_gone: bool,
+    /// Its card was on the screen at the last look.
+    aeri_card: bool,
     /// When its volume was last changed here: what it says of it is late for a moment.
     pub aeri_turned: Option<Instant>,
     pub grab: crate::input::Grab,
@@ -358,6 +362,8 @@ impl App {
             aeri: None,
             aeri_number: 0,
             aeri_silent: false,
+            aeri_gone: false,
+            aeri_card: false,
             aeri_turned: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
@@ -450,12 +456,20 @@ impl App {
             self.at(Tick::Rates, self.rates_due);
         }
     }
-    /// We are connected to Aeri only while it is the player and its card can be seen, or somebody turns its volume:
-    /// as long as anybody listens, it says every second where the song is.
+    /// We are connected to Aeri only while it is the player and can be seen as that, in the pill or in its card, or
+    /// somebody turns its volume: as long as anybody listens, it says every second where the song is.
     pub fn follow_aeri(&mut self) {
+        let there = |s: &Overlay| matches!(s.side, Side::Here | Side::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some();
+        let pill = self.visible && !self.game && self.st.pill() == Pill::Media && self.screens.iter().any(there);
         let card = self.visible && self.st.cfg.home.media && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
-        let wanted = self.st.aeri_plays() && (card || self.waiting(Tick::Mixer));
+        let wanted = self.st.aeri_plays() && (pill || card || self.waiting(Tick::Mixer));
+        // Opening the card is a reason to try once more.
+        if card && !std::mem::replace(&mut self.aeri_card, card) && self.aeri_gone {
+            self.aeri = None;
+        }
+        self.aeri_card = card;
         if wanted && self.aeri.is_none() {
+            self.aeri_gone = false;
             self.aeri_number = self.aeri_number.wrapping_add(1);
             let n = self.aeri_number;
             let link = std::sync::Mutex::new(self.link.clone());
@@ -487,7 +501,7 @@ impl App {
             }
             // The line stays when it has given up, so that nobody tries again before the card is opened anew.
             Heard::Lost | Heard::GaveUp => {
-                self.aeri_silent = true;
+                (self.aeri_silent, self.aeri_gone) = (true, h == Heard::GaveUp);
                 None
             }
         };

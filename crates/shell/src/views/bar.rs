@@ -733,13 +733,32 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
                 }
             });
-            f.gap(14.0);
+            f.gap(12.0);
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let (gl, l) = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
-                ui.icon_button(r.center(30.0, 30.0), gl, l, Act::Media(smooth_platform::media::Cmd::Toggle));
-            });
+            f.gap(6.0);
+            use smooth_platform::media::Cmd;
+            // Close together: the words need the room more.
+            let mut key = |glyph, label, cmd, there| {
+                f.add(26.0, |ui, r| {
+                    if there {
+                        ui.icon_button(r.center(26.0, 30.0), glyph, label, Act::Media(cmd));
+                    }
+                })
+            };
+            // If only one of them works at the moment, the other keeps its place.
+            let turns = t.can_prev || t.can_next;
+            if turns {
+                key(g::PREV, tr("Previous"), Cmd::Prev, t.can_prev);
+            }
+            let (glyph, label) = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+            key(glyph, label, Cmd::Toggle, true);
+            if turns {
+                key(g::NEXT, tr("Next"), Cmd::Next, t.can_next);
+            }
+            // Aeri and Windows name the next song at different moments; the pill does not move for that.
+            if st.aeri_volume().is_some() {
+                f.add(26.0, |ui, r| super::home::heart(ui, r.center(26.0, 30.0)));
+            }
             f.gap(8.0);
         }
         Pill::Timer => {
