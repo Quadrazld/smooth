@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.2.2
+
+### Yeni
+
+- Birden fazla oynatıcı açıkken müzik adasında da küçük bir geçiş düğmesi var, bunun için adayı büyütmek gerekmez.
+
 ## 1.2.1
 
 ### Yeni

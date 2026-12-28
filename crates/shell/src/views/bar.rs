@@ -1050,6 +1050,14 @@ fn pill(f: &mut Flow, st: &State) {
             if st.aeri_volume().is_some() {
                 f.add(26.0, |ui, r| super::home::heart(ui, r.center(26.0, 30.0)));
             }
+            // Smaller than the others, as it is seldom needed, and only where there is something to turn to.
+            if t.sources > 1 {
+                f.add(24.0, |ui, r| {
+                    let r = r.center(24.0, 30.0);
+                    ui.p.icon(g::CAST, r, 12.5, c.dim);
+                    ui.spot(r, tr("Another player"), 12.0, Act::Media(Cmd::Other)).tip = Some(tr("Another player").into());
+                });
+            }
             f.gap(8.0);
         }
         Pill::Timer => {

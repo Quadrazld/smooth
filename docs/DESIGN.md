@@ -211,7 +211,7 @@ reaches it), whether the pointer called it back, whether something of it is open
 ## Going to what plays
 
 The picture in the pill is a place of its own (`Act::Player`); the rest of the pill opens Home. It brings the player to the front with the same matching as the card in Home, and never
-starts one: an app without a window is only opened again if its program runs. If nobody knows whose the music is, the picture is a part of the pill like any other. In a browser the tab
+starts one: an app without a window is only opened again if its program runs. If nobody knows whose the music is, the picture is a part of the pill like any other. With more than one program that plays something, a small button at the end of the pill turns to the next one, as the one in Home does. In a browser the tab
 is looked up by the title of what plays, in what the browser tells screen readers (`platform/tabs.rs`), on a thread of its own and only on that click. Two that fit, or none: then only the window comes.
 
 ## What apps put into their menu
