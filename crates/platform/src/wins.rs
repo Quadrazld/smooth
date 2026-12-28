@@ -45,6 +45,9 @@ struct Owner {
 #[derive(Default)]
 pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
+    /// The screen each was last seen on. Of a minimised window Windows only tells where it would be if it were neither that nor maximised,
+    /// which may be on another.
+    seen: RefCell<HashMap<isize, isize>>,
 }
 
 fn class(h: HWND) -> String {
@@ -138,7 +141,7 @@ impl Lister {
         unsafe {
             let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
         }
-        let mut owners = self.owners.borrow_mut();
+        let (mut owners, mut seen) = (self.owners.borrow_mut(), self.seen.borrow_mut());
         let out: Vec<Win> = all
             .into_iter()
             .filter(|h| on_taskbar(*h))
@@ -148,12 +151,19 @@ impl Lister {
                     return None;
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
-                let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize };
-                Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor })
+                let minimized = unsafe { IsIconic(h).as_bool() };
+                let mut monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize };
+                if !minimized {
+                    seen.insert(id(h), monitor);
+                } else if let Some(was) = seen.get(&id(h)).filter(|m| work(**m).is_some()) {
+                    monitor = *was;
+                }
+                Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized, monitor })
             })
             .collect();
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
         owners.retain(|h, _| live.contains(h));
+        seen.retain(|h, _| live.contains(h));
         out
     }
 }
@@ -200,6 +210,28 @@ pub fn pid(h: HWND) -> u32 {
 }
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
+}
+/// The part of a screen that windows may cover; `None` if it is not there any more.
+fn work(monitor: isize) -> Option<RECT> {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(HMONITOR(monitor as _), &mut i) }.as_bool().then_some(i.rcWork)
+}
+/// Bring it forward on the screen it was last seen on. Windows would open a minimised one where it is when it is not maximised.
+pub fn activate_on(h: isize, monitor: isize) {
+    unsafe {
+        let w = hwnd(h);
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if IsIconic(w).as_bool() && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize != monitor && GetWindowPlacement(w, &mut p).is_ok() {
+            let to = work(monitor).and_then(|r| landing(h, (r.left + r.right) / 2, (r.top + r.bottom) / 2));
+            if let Some(r) = to.map(|l| l.place) {
+                p.rcNormalPosition = RECT { left: r.x as i32, top: r.y as i32, right: r.right() as i32, bottom: r.bottom() as i32 };
+                p.flags = (p.flags & WPF_RESTORETOMAXIMIZED) | WPF_ASYNCWINDOWPLACEMENT;
+                p.showCmd = SW_SHOWMINIMIZED.0 as u32;
+                let _ = SetWindowPlacement(w, &p);
+            }
+        }
+    }
+    activate(h);
 }
 pub fn activate(h: isize) {
     unsafe {

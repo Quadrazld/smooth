@@ -27,7 +27,7 @@ pub struct At {
     pub y: f32,
 }
 
-fn is_discord(exe: &str) -> bool {
+pub fn is_discord(exe: &str) -> bool {
     exe.rsplit('\\').next().is_some_and(|f| ["discord.exe", "discordptb.exe", "discordcanary.exe"].iter().any(|d| f.eq_ignore_ascii_case(d)))
 }
 
@@ -145,7 +145,7 @@ impl App {
             }
             Act::Window(h) => {
                 self.make_way();
-                wins::activate(h);
+                self.forward(h);
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
@@ -166,7 +166,11 @@ impl App {
                         self.dirty |= topic::MEDIA;
                     }
                 }
+                self.sides(c);
                 let _ = self.to.media.send(c);
+                if matches!(c, media::Cmd::Next | media::Cmd::Prev) {
+                    self.goes_on();
+                }
             }
             Act::Lyrics(n) => {
                 let w = &mut self.st.words;
@@ -411,10 +415,9 @@ impl App {
                 // Discord asks what to share, in its own window.
                 let room = self.st.voice.room.as_ref().filter(|r| s == Switch::Stream && r.stream != Stream::On);
                 if let Some(link) = room.map(|r| r.link.as_ref().map(|l| l.address())) {
-                    let all: Vec<isize> = self.st.wins.iter().filter(|w| is_discord(&w.exe)).map(|w| w.hwnd).collect();
-                    if let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) {
+                    if let Some(w) = smooth_core::discord::window(&self.discord_windows(), &self.away, true) {
                         self.make_way();
-                        wins::activate(w);
+                        self.forward(w);
                     } else if let Some(link) = link {
                         // Only in the notification area.
                         self.act(Act::Url(link), at);
@@ -436,7 +439,10 @@ impl App {
                     self.dirty |= topic::MEDIA | topic::LYRICS | topic::PILL;
                 }
             }
-            Act::Jump(index, id) => self.tell_aeri(smooth_core::aeri::jump(index, &id)),
+            Act::Jump(index, id) => {
+                self.sides(media::Cmd::Next);
+                self.tell_aeri(smooth_core::aeri::jump(index, &id));
+            }
             Act::Shuffle if self.st.aeri_says().is_some() => self.tell_aeri(smooth_core::aeri::shuffle()),
             Act::Repeat(r) if self.st.aeri_says().is_some() => self.tell_aeri(smooth_core::aeri::repeat(r)),
             // What comes of it the player says itself.
@@ -582,30 +588,22 @@ impl App {
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    /// A click on an app: start it, bring it forward, put it away, or go to its next window.
+    /// A click on an app: start it, bring it forward or put it away.
     fn app(&mut self, id: &str, monitor: isize) {
-        let w = self.windows_of(id, monitor);
-        let front = w.iter().position(|h| *h == self.st.active);
-        let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
-        let Some(first) = w.first().copied() else {
+        use smooth_core::tasks::Click;
+        let all: Vec<(isize, bool)> = self.st.windows_near(id, monitor).iter().map(|w| (w.hwnd, w.minimized)).collect();
+        let Some(what) = smooth_core::tasks::click(&all, &self.away, self.st.active) else {
             return self.launch(id.to_string(), false);
         };
-        match front.filter(|_| !away) {
-            Some(i) if w.len() == 1 => {
-                self.make_way();
+        self.make_way();
+        match what {
+            Click::Hide(w) => {
                 self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
+                self.put_down(w);
             }
-            Some(_) => {
-                self.make_way();
+            Click::Show(w) => {
                 self.poke(id, Poke::Hop(STEP));
-                // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
-            }
-            None => {
-                self.make_way();
-                self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+                self.forward(w);
             }
         }
     }
@@ -618,7 +616,45 @@ impl App {
         };
         self.make_way();
         self.poke(id, Poke::Hop(STEP));
-        wins::activate(w);
+        self.forward(w);
+    }
+    /// To the front, on the screen it was on.
+    pub fn forward(&self, h: isize) {
+        match self.st.wins.iter().find(|w| w.hwnd == h) {
+            Some(w) => wins::activate_on(h, w.monitor),
+            None => wins::activate(h),
+        }
+    }
+    pub fn put_down(&mut self, h: isize) {
+        // It may have moved since, and once it is minimised nobody can tell where it was.
+        self.windows();
+        self.away.retain(|w| *w != h && wins::exists(*w));
+        self.away.push(h);
+        wins::minimize(h);
+    }
+    /// Front to back, each with whether it is minimised. Without what was popped out of it, which stays on top of everything.
+    fn discord_windows(&self) -> Vec<(isize, bool)> {
+        let all: Vec<_> = self.st.wins.iter().filter(|w| is_discord(&w.exe)).collect();
+        let own = all.iter().any(|w| smooth_core::discord::whole(&w.title));
+        all.iter().filter(|w| !own || smooth_core::discord::whole(&w.title)).map(|w| (w.hwnd, w.minimized)).collect()
+    }
+    /// Bring Discord to the front or minimise it.
+    pub fn move_discord(&mut self, up: bool) {
+        self.windows();
+        match smooth_core::discord::window(&self.discord_windows(), &self.away, up) {
+            Some(w) if up => {
+                self.make_way();
+                self.forward(w);
+            }
+            Some(w) => self.put_down(w),
+            // Only in the notification area: started again it comes out.
+            None if up => {
+                if let Some(id) = crate::views::bar::discord_app(&self.st) {
+                    self.launch(id, false);
+                }
+            }
+            None => {}
+        }
     }
     /// Minimise the window in front if it is one of these, by the app it belongs to and its program.
     fn put_away(&mut self, which: impl Fn(&str, &str) -> bool) -> bool {
@@ -630,7 +666,7 @@ impl App {
         let w = w.hwnd;
         self.make_way();
         self.poke(&owner, Poke::Dip);
-        wins::minimize(w);
+        self.put_down(w);
         true
     }
     /// Bring what is playing to the front, or put it away if it is there. `false`: nobody knows whose it is, or it does not run any more.

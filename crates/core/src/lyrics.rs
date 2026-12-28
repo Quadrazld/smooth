@@ -369,14 +369,6 @@ impl Lyrics {
 /// Seconds for a letter, where there is time enough.
 const SLOWEST: f64 = 0.18;
 
-/// The narrowest of these widths, the widest first, in which no line needs more parts of two rows than in the widest.
-pub fn narrowest(lines: &[Line], widths: &[f32], width: impl Fn(&str) -> f32) -> f32 {
-    let parts = |t: &str, w: f32| rows(t, w, &width).len().div_ceil(2);
-    let long: Vec<(&str, usize)> = lines.iter().map(|l| (l.text.as_str(), parts(&l.text, widths[0]))).collect();
-    let fits = |w: &&f32| long.iter().all(|(t, n)| parts(t, **w) <= *n);
-    widths.iter().take_while(fits).last().copied().unwrap_or(widths[0])
-}
-
 /// The letters of these rows when nobody knows the times of the words: each word gets time by its length.
 pub fn guessed(rows: &[String], pace: f32) -> Vec<Letter> {
     let mut before = 0;
@@ -734,13 +726,6 @@ mod tests {
         assert_eq!([shows(&l, 60.0, &[20, 20]), shows(&l, 99.0, &[20, 20])], [Some((2, 0, Some(3.6))), Some((2, 1, None))]);
         assert_eq!([shows(&l, 12.0, &[40]), shows(&l, 12.0, &[]), shows(&l, 0.0, &[1, 1])], [Some((0, 0, Some(1.85))), Some((0, 0, Some(1.85))), None]);
         assert_eq!((Lyrics::plain("a", "x").unwrap().shown(5.0, |_| vec![1]), Lyrics::default().first_in(1.0)), (None, None));
-    }
-    #[test]
-    fn a_song_takes_no_more_room_than_it_needs() {
-        let of = |s: &str| lrc(&format!("[00:01.00]{s}"));
-        let wide = |l: &[Line]| narrowest(l, &[20.0, 15.0, 10.0], |s| s.chars().count() as f32);
-        assert_eq!([wide(&of("kısa")), wide(&of("on harf on harf on")), wide(&of("on harf on harf on harf on ha"))], [10.0, 10.0, 15.0]);
-        assert_eq!((wide(&of("bir iki üç dört beş altı yedi sekiz dok")), wide(&[])), (20.0, 10.0));
     }
     #[test]
     fn letters_light_up_one_after_the_other_and_are_at_the_top_then() {

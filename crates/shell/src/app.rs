@@ -41,10 +41,18 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
-    /// The button of the lights goes back to what it was.
+    /// Nobody pulls at the button of the lights any more.
     Dial,
-    /// So does the one that shows the desktop.
+    /// Keep how bright they are.
+    Lamps,
+    /// The one that shows the desktop does not say any more when the night ends.
     Sky,
+    /// The sun and the moon go on.
+    Rise,
+    /// So does the logo of Discord.
+    Logo,
+    /// It has been seen for long enough.
+    Sink,
     /// The table of payments may have changed.
     Payments,
     /// The sign of the payments catches the eye.
@@ -53,6 +61,10 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    /// The pill shows a little more of the song as over.
+    Song,
+    /// The player is held aside: the song is wound a little further.
+    Wind,
     /// Nobody turns the volume of the player any more.
     Mixer,
     Windows,
@@ -311,6 +323,11 @@ pub struct App {
     aeri_card: bool,
     /// When its volume was last changed here: what it says of it is late for a moment.
     pub aeri_turned: Option<Instant>,
+    /// When the sky was last moved on.
+    pub sky_at: Instant,
+    pub logo_at: Instant,
+    /// The windows that were put away from the bar, the last one at the end.
+    pub away: Vec<isize>,
     pub grab: crate::input::Grab,
     /// The top of the settings was clicked then; a second click puts them back in the middle.
     pub sheet_click: Option<Instant>,
@@ -402,6 +419,7 @@ impl App {
         let rates_due = Instant::now() + st.rates.as_ref().and_then(|r| st.cfg.rates.source.rests(r, util::now(), false)).unwrap_or_default();
         st.battery = power::battery();
         st.lamps.paired = file(HUE_KEY).exists();
+        st.lamps.last = store::load(&file("lamps.json"));
         st.voice.saved = file(DISCORD_KEY).exists();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -486,6 +504,9 @@ impl App {
             covers_asked: Default::default(),
             aeri_card: false,
             aeri_turned: None,
+            sky_at: Instant::now(),
+            logo_at: Instant::now(),
+            away: vec![],
             grab: crate::input::Grab::None,
             sheet_click: None,
             focus_tray: false,
@@ -536,6 +557,7 @@ impl App {
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
+        os::night::watch(a.link.post(Msg::Night));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
         a.wallpaper();
@@ -1138,7 +1160,20 @@ impl App {
     }
 
     /// Repaint what changed and find out when something happens next.
+    /// What the button of the lights shows.
+    fn lamps_last(&mut self) {
+        let (k, of) = (&self.st.lamps, self.st.cfg.lights.dialled());
+        let last = k.last.now(of, k.dial, k.state(&smooth_core::hue::Target::Group(of.into())));
+        if last != k.last {
+            self.st.lamps.last = last;
+            self.dirty |= topic::LAMPS;
+            // Not at every step of a pull.
+            self.later(Tick::Lamps, 1500);
+        }
+    }
+
     fn settle(&mut self) -> Option<Instant> {
+        self.lamps_last();
         if self.dirty != 0 {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
@@ -1273,6 +1308,12 @@ impl App {
             self.after(Tick::Second, 1000);
         }
         self.follow_words(home, playing);
+        self.cancel(Tick::Song);
+        let seen = playing && self.visible && self.screens.iter().any(|s| s.has_wave());
+        let t = self.st.track.as_ref().filter(|_| seen);
+        if let Some(s) = t.and_then(|t| smooth_core::song::next_step(t.now(), t.duration, crate::views::bar::SONG_STEPS)) {
+            self.after(Tick::Song, (s * 1000.0) as u64 + 5);
+        }
         self.follow_aeri();
         self.follow_hue();
         self.follow_govee();
@@ -1315,6 +1356,8 @@ impl App {
                 }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
+            Tick::Song => self.dirty |= topic::SONG,
+            Tick::Wind => self.wind(),
             Tick::Off => self.look_off(),
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
@@ -1519,10 +1562,17 @@ impl App {
                     self.after(Tick::Update, LOOK);
                 }
             }
-            Tick::Sky => {
-                self.st.sky = None;
-                self.dirty |= topic::LAMPS;
+            Tick::Rise => self.sky_moves(),
+            Tick::Logo => self.logo_moves(),
+            Tick::Sink => {
+                self.st.logo.iter_mut().for_each(|l| _ = l.leave());
+                self.logo_goes();
             }
+            Tick::Sky => {
+                self.st.sky.iter_mut().for_each(|s| s.tell = false);
+                self.sky_goes();
+            }
+            Tick::Lamps => _ = store::save(&file("lamps.json"), &self.st.lamps.last),
             Tick::Dial => {
                 self.st.lamps.dial = None;
                 self.dirty |= topic::LAMPS;
@@ -1771,7 +1821,14 @@ impl App {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
             }
-            Msg::Track(t) => {
+            Msg::Track(mut t) => {
+                // While it is wound it is where the hand has got to, unless it is over.
+                if st.wind.is_some() {
+                    match (&mut t, &st.track) {
+                        (Some(t), Some(old)) if (&t.app, &t.title) == (&old.app, &old.title) => (t.position, t.at) = (old.position, old.at),
+                        _ => st.wind = None,
+                    }
+                }
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
                     Some(p) => {
@@ -1891,6 +1948,7 @@ impl App {
                     self.dirty |= topic::POWER;
                 }
             }
+            Msg::Night(sky) => self.night(sky),
             Msg::InUse(v) => {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;

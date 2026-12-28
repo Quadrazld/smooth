@@ -292,17 +292,28 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Island(Island::Discord),
             }
         }
+        "logo-20" | "logo-50" | "logo-100" => {
+            talk(st, "discord-two");
+            let mut l = smooth_core::discord::Logo::new(true, None);
+            l.pull(50.0);
+            let up = name[5..].parse::<f32>().unwrap_or(0.0) / 100.0;
+            while l.seen < 1.0 || l.up() < up {
+                l.step(if l.seen < 1.0 { 0.002 } else { 0.01 });
+            }
+            st.logo = Some(l);
+            What::Island(Island::Discord)
+        }
         "lights" => What::Island(Island::Lights),
-        "sky-0" | "sky-30" | "sky-60" | "sky-100" => {
-            let up = name[4..].parse::<f32>().unwrap_or(0.0) / 100.0;
-            st.sky = Some(smooth_core::night::Sky { up, on: up > 0.5, until: Some(480) });
+        "sky-0" | "sky-moon" | "sky-30" | "sky-60" | "sky-100" => {
+            let up = name[4..].parse::<f32>().unwrap_or(99.99) / 100.0;
+            let mut sky = smooth_core::night::Sky::new(up > 0.5, Some(480));
+            sky.up = up;
+            sky.told = (up == 1.0) as u8 as f32;
+            st.sky = Some(sky);
             What::Island(Island::ShowDesktop)
         }
         "lights-35" | "lights-90" => {
-            let mut d = smooth_core::hue::Dial::default();
-            d.learn(true, Some(if name == "lights-35" { 0.34 } else { 0.89 }));
-            d.pull(smooth_core::hue::Dial::LONG / 100.0);
-            st.lamps.dial = Some(d);
+            st.lamps.last.percent = name[7..].parse().ok();
             What::Island(Island::Lights)
         }
         "lights-panel" | "lights-open" | "lights-lost" | "lights-stranger" | "lights-new" | "lights-both" | "lights-tints" | "lights-govee" | "lights-none" | "lights-stopped" | "lights-taken"

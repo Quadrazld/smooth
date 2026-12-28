@@ -2,6 +2,7 @@
 //!
 //! <https://docs.discord.com/developers/topics/rpc>. Everything that is said and understood is decided here; `platform/discord.rs` only carries it.
 //! What comes in is not trusted: anything odd counts as nothing.
+use crate::night::Sky;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -1367,8 +1368,87 @@ impl Notes {
     }
 }
 
+/// The logo that comes up in the island as it is pulled up, or goes under in it. Discord goes along.
+#[derive(Clone, Copy, Debug)]
+pub struct Logo {
+    way: Sky,
+    /// How much it covers what else the island says.
+    pub seen: f32,
+    stays: bool,
+}
+impl Logo {
+    /// Taken hold of to go `up` or down, perhaps while the `old` one is still to be seen.
+    pub fn new(up: bool, old: Option<Logo>) -> Logo {
+        Logo { way: Sky::new(!up, None).after(old.map(|o| o.way)), seen: old.map_or(0.0, |o| o.seen), stays: true }
+    }
+    /// 0 is below the island, 1 in the middle of it.
+    pub fn up(&self) -> f32 {
+        self.way.up
+    }
+    /// Pulled up by `dy`: whether Discord is to come now, or to go.
+    pub fn pull(&mut self, dy: f32) -> Option<bool> {
+        self.way.pull(dy).then_some(self.way.on)
+    }
+    pub fn rest(&mut self) {
+        self.way.rest();
+    }
+    /// It has been seen for long enough. `false`: it is on its way out already.
+    pub fn leave(&mut self) -> bool {
+        std::mem::replace(&mut self.stays, false)
+    }
+    pub fn there(&self) -> bool {
+        self.way.there() && self.seen == self.stays as u8 as f32
+    }
+    pub fn jump(&mut self) {
+        self.way.jump();
+        self.seen = self.stays as u8 as f32;
+    }
+    /// `dt` seconds later.
+    pub fn step(&mut self, dt: f32) {
+        self.way.step(dt * 1.5);
+        let by = dt.clamp(0.0, 0.1) / 0.22;
+        self.seen += (self.stays as u8 as f32 - self.seen).clamp(-by, by);
+    }
+}
+/// Is that the window of Discord itself? A call or a stream that was popped out is called by its channel.
+pub fn whole(title: &str) -> bool {
+    title.trim_end().ends_with("Discord")
+}
+/// Which of its windows that is about. `windows` are front to back, each with whether it is minimised; `away` as with `tasks::click`.
+pub fn window(windows: &[(isize, bool)], away: &[isize], up: bool) -> Option<isize> {
+    if !up {
+        return windows.iter().find(|w| !w.1).map(|w| w.0);
+    }
+    away.iter().rev().find(|a| windows.contains(&(**a, true))).copied().or(windows.first().map(|w| w.0))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_logo_comes_and_goes() {
+        let go = |l: &mut Logo| (0..400).for_each(|_| l.step(0.016));
+        let mut l = Logo::new(true, None);
+        assert_eq!((l.up(), l.seen, l.pull(20.0), l.pull(20.0), l.pull(20.0)), (0.0, 0.0, None, Some(true), None));
+        l.rest();
+        go(&mut l);
+        assert!(l.there() && (l.up(), l.seen) == (1.0, 1.0) && l.leave() && !l.leave() && !l.there());
+        go(&mut l);
+        assert!(l.there() && l.seen == 0.0);
+        // Not far enough: it goes back.
+        let mut l = Logo::new(false, None);
+        assert_eq!((l.up(), l.pull(-20.0)), (1.0, None));
+        l.rest();
+        go(&mut l);
+        assert_eq!(l.up(), 1.0);
+        assert_eq!(Logo::new(false, None).pull(-40.0), Some(false));
+    }
+    #[test]
+    fn one_window_of_discord_comes_or_goes() {
+        let two = [(1, false), (2, true), (3, false)];
+        assert_eq!([window(&two, &[2], false), window(&two, &[2], true), window(&two, &[1], true)], [Some(1), Some(2), Some(1)]);
+        assert!(whole("#genel | Sunucu - Discord") && whole("Discord") && !whole("Genel") && !whole(""));
+        assert_eq!([window(&[(2, true)], &[], false), window(&[], &[2], true)], [None, None]);
+    }
     use super::*;
     const APP: &str = "192741864418312192";
     const ME: &str = "53908232506183680";

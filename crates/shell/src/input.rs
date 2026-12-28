@@ -34,12 +34,14 @@ pub enum Grab {
         take: Option<u64>,
         since: Instant,
     },
-    /// The player is pulled sideways, from here, to turn to another song.
-    Swipe(f32),
+    /// The player is pulled sideways, from here, to turn to another song: how far it is now, and whether the song was wound instead.
+    Swipe(f32, f32, bool),
     /// The button of the lights is pulled up or down. The pointer stays where it was pressed, as there is no room below it.
     Dial(i32, i32),
     /// So is the one that shows the desktop, for the night light.
     Sky(i32, i32),
+    /// The same with the island of Discord, which brings it or puts it away.
+    Logo(i32, i32),
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
@@ -68,6 +70,10 @@ const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
 /// The player turns to another song if it is pulled at once, and is moved along the bar if it was held for so long before.
 const HOLD: Duration = Duration::from_millis(350);
+/// Held aside for so long it winds the song instead.
+const WIND: u64 = 500;
+/// So often while it does.
+const WIND_STEP: u64 = 50;
 const TAKE_DRAG: f32 = 6.0;
 const SHEET_DRAG: f32 = 5.0;
 /// The part at the top of the settings they are dragged by.
@@ -187,16 +193,29 @@ impl App {
                         };
                         win::pointer(win::Pointer::Gone);
                         self.cancel(Tick::Sky);
+                        let mut sky = sky.after(self.st.sky);
+                        sky.tell = true;
                         self.st.sky = Some(sky);
-                        self.dirty |= topic::LAMPS;
+                        self.sky_goes();
                         self.grab = Grab::Sky(sx, sy);
+                    }
+                    (Slot::Bar(Island::Discord), None) if far > APP_DRAG && (y - py).abs() > (x - px).abs() => {
+                        let (place, up) = (*place, y < *py);
+                        self.hide_tip();
+                        self.squeeze(n, Slot::Bar(Island::Discord), false);
+                        self.feel(n, Slot::Bar(Island::Discord), place, None);
+                        win::pointer(win::Pointer::Gone);
+                        self.cancel(Tick::Sink);
+                        self.st.logo = Some(smooth_core::discord::Logo::new(up, self.st.logo));
+                        self.logo_goes();
+                        self.grab = Grab::Logo(sx, sy);
                     }
                     (slot, None) if far > ISLAND_DRAG && (x - px).abs() > (y - py).abs() && self.swipes(n, *slot, *px, *py, since.elapsed()) => {
                         let (slot, place, px) = (*slot, *place, *px);
                         self.hide_tip();
                         self.squeeze(n, slot, false);
                         self.feel(n, slot, place, None);
-                        self.grab = Grab::Swipe(px);
+                        self.grab = Grab::Swipe(px, 0.0, false);
                         self.swipe(n, x - px);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && self.at_rest(n, *i) && self.shown.panel.is_none() => {
@@ -261,26 +280,29 @@ impl App {
                 self.set(|c| c.home.words = was + up);
                 self.dirty |= topic::VIEW;
             }
-            Grab::Dial(px, py) | Grab::Sky(px, py) => {
-                let (px, py) = (*px, *py);
-                let night = matches!(self.grab, Grab::Sky(..));
+            &(Grab::Dial(px, py) | Grab::Sky(px, py) | Grab::Logo(px, py)) => {
                 // Where it is now, not where it was: some of what is still to come is from before it was put back.
                 let now = if self.run.hands_off { (sx, sy) } else { util::cursor() };
                 if self.run.hands_off {
-                    self.grab = if night { Grab::Sky(sx, sy) } else { Grab::Dial(sx, sy) };
+                    if let Grab::Dial(x, y) | Grab::Sky(x, y) | Grab::Logo(x, y) = &mut self.grab {
+                        (*x, *y) = (sx, sy);
+                    }
                 } else if now != (px, py) {
                     win::put_pointer(px, py);
                 }
                 let up = (py - now.1) as f32 / self.screens[n].scale;
-                if night {
-                    return self.pull_sky(up);
-                }
-                if up != 0.0 && self.st.lamps.dial.as_mut().is_some_and(|d| d.pull(up)) {
-                    self.dial_says();
+                match self.grab {
+                    Grab::Sky(..) => self.pull_sky(up),
+                    Grab::Logo(..) => self.pull_logo(up),
+                    _ if up != 0.0 && self.st.lamps.dial.as_mut().is_some_and(|d| d.pull(up)) => self.dial_says(),
+                    _ => {}
                 }
             }
-            Grab::Swipe(px) => {
+            Grab::Swipe(px, ..) => {
                 let dx = x - *px;
+                if let Grab::Swipe(_, by, _) = &mut self.grab {
+                    *by = dx;
+                }
                 self.swipe(n, dx);
             }
             Grab::App(..) => self.drag_app(n, x),
@@ -514,7 +536,11 @@ impl App {
             }
             if button == Button::Left && self.swipes(n, slot, x, y, Duration::ZERO) {
                 win::capture(Some(h));
-                self.grab = Grab::Swipe(x);
+                self.grab = Grab::Swipe(x, 0.0, false);
+            } else if button == Button::Left && self.is_island(n, slot) {
+                win::capture(Some(h));
+                self.squeeze(n, slot, true);
+                self.grab = Grab::Press { win: h, slot, place: Place::BARE, label: String::new(), button, x, y, drag: None, take: None, since: Instant::now() };
             }
             let top = self.screens[n].surface(slot).and_then(|s| s.local(x, y)).is_some_and(|p| p.1 < SHEET_TOP);
             if slot == Slot::Sheet && button == Button::Left && self.panel().is_some_and(stays) {
@@ -667,11 +693,21 @@ impl App {
             Grab::Stretch(..) => self.st.stretching = false,
             Grab::Dial(..) => self.dial_ends(),
             Grab::Sky(..) => self.sky_ends(),
-            Grab::Swipe(px) => {
+            Grab::Logo(..) => self.logo_ends(),
+            Grab::Swipe(px, _, wound) => {
+                if let Some((.., w)) = self.st.wind.take() {
+                    if let Some(t) = &mut self.st.track {
+                        (t.position, t.at) = (w.at, Instant::now());
+                    }
+                    let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(w.at));
+                    self.goes_on();
+                }
                 self.swiped();
-                let cmd = self.turn(x - px);
+                let cmd = self.turn(x - px).filter(|_| !wound);
                 if let Some(cmd) = cmd {
+                    self.sides(cmd);
                     let _ = self.to.media.send(cmd);
+                    self.goes_on();
                 }
             }
             _ => {}
@@ -716,6 +752,7 @@ impl App {
             Grab::Swipe(..) => self.swiped(),
             Grab::Dial(..) => self.dial_ends(),
             Grab::Sky(..) => self.sky_ends(),
+            Grab::Logo(..) => self.logo_ends(),
             Grab::Text(..) | Grab::Bar(..) | Grab::Sheet { .. } | Grab::Sticker(..) => {}
         }
     }
@@ -827,7 +864,7 @@ impl App {
             What::Music => crate::views::home::card(&self.st).is_some_and(|c| c.contains(x - s.rect.x, y - s.rect.y)),
             _ => false,
         };
-        there && self.st.track.as_ref().is_some_and(|t| t.can_next || t.can_prev)
+        there && self.st.track.as_ref().is_some_and(|t| t.can_next || t.can_prev || t.can_seek)
     }
     /// The song it would turn to, if the player has one there.
     fn turn(&self, dx: f32) -> Option<smooth_platform::media::Cmd> {
@@ -838,7 +875,48 @@ impl App {
             Turn::Previous => t.can_prev.then_some(smooth_platform::media::Cmd::Prev),
         }
     }
+    /// The next song comes from the side it was asked for.
+    pub fn sides(&mut self, cmd: smooth_platform::media::Cmd) {
+        use smooth_core::song::Turn;
+        let way = match cmd {
+            smooth_platform::media::Cmd::Next => Turn::Next,
+            smooth_platform::media::Cmd::Prev => Turn::Previous,
+            _ => return,
+        };
+        self.st.turned = Some((way, Instant::now()));
+    }
+    /// Whoever looks for a place in a song or for another one wants to hear it, also if it was stopped.
+    pub fn goes_on(&mut self) {
+        if self.st.track.as_ref().is_some_and(|t| !t.playing) {
+            let _ = self.to.media.send(smooth_platform::media::Cmd::Play);
+        }
+    }
+    /// It is still held aside.
+    pub fn wind(&mut self) {
+        let Grab::Swipe(_, dx, wound) = &mut self.grab else { return };
+        let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) else { return };
+        let dx = *dx;
+        match &mut self.st.wind {
+            Some((.., w)) => w.step(dx, WIND_STEP as f64 / 1000.0),
+            // It has become another song meanwhile.
+            None if *wound => return,
+            None => {
+                *wound = true;
+                self.st.wind = Some((t.now(), Instant::now(), smooth_core::song::Wind::new(t.now(), t.duration, dx)));
+            }
+        }
+        (t.position, t.at) = (self.st.wind.map_or(0.0, |w| w.2.at), Instant::now());
+        self.dirty |= topic::MEDIA | topic::PILL;
+        self.after(Tick::Wind, WIND_STEP);
+    }
     fn swipe(&mut self, n: usize, dx: f32) {
+        // The hand decides when it begins, not how often it is heard of.
+        if self.st.wind.is_none() {
+            match smooth_core::song::Turn::of(dx) {
+                Some(_) => self.after(Tick::Wind, WIND),
+                None => self.cancel(Tick::Wind),
+            }
+        }
         if self.motion.reduced {
             return;
         }
@@ -857,17 +935,92 @@ impl App {
         if sky.pull(up) && !smooth_platform::night::turn(sky.on) {
             self.st.sky = None;
         }
-        self.dirty |= topic::LAMPS;
+        self.sky_goes();
     }
     fn sky_ends(&mut self) {
         win::pointer(win::Pointer::Arrow);
         self.st.sky.iter_mut().for_each(|s| s.rest());
-        self.after(Tick::Sky, 2200);
+        self.sky_goes();
+    }
+    /// Windows says how it is. While it is pulled the hand decides.
+    pub fn night(&mut self, sky: smooth_core::night::Sky) {
+        if !matches!(self.grab, Grab::Sky(..)) {
+            self.st.sky = Some(sky.after(self.st.sky));
+            self.sky_goes();
+        }
+    }
+    /// It moves in its own time from here on.
+    pub fn sky_goes(&mut self) {
+        if !self.waiting(Tick::Rise) {
+            self.sky_at = Instant::now();
+            self.after(Tick::Rise, 0);
+        }
+    }
+    pub fn sky_moves(&mut self) {
+        let (reduced, held) = (self.motion.reduced, matches!(self.grab, Grab::Sky(..)));
+        let dt = self.sky_at.elapsed().as_secs_f32();
+        self.sky_at = Instant::now();
+        let Some(sky) = &mut self.st.sky else { return };
+        if reduced {
+            sky.jump();
+        } else {
+            sky.step(dt);
+        }
+        if !sky.there() {
+            self.after(Tick::Rise, 10);
+        } else if sky.tell && !held {
+            self.later(Tick::Sky, 2200);
+        }
         self.dirty |= topic::LAMPS;
     }
+    fn pull_logo(&mut self, up: f32) {
+        let Some(logo) = self.st.logo.as_mut().filter(|_| up != 0.0) else { return };
+        let to = logo.pull(up);
+        self.logo_goes();
+        if let Some(up) = to {
+            self.move_discord(up);
+        }
+    }
+    fn logo_ends(&mut self) {
+        win::pointer(win::Pointer::Arrow);
+        self.st.logo.iter_mut().for_each(|l| l.rest());
+        self.logo_goes();
+    }
+    pub fn logo_goes(&mut self) {
+        if !self.waiting(Tick::Logo) {
+            self.logo_at = Instant::now();
+            self.after(Tick::Logo, 0);
+        }
+    }
+    pub fn logo_moves(&mut self) {
+        let (reduced, held) = (self.motion.reduced, matches!(self.grab, Grab::Logo(..)));
+        let dt = self.logo_at.elapsed().as_secs_f32();
+        self.logo_at = Instant::now();
+        let Some(logo) = &mut self.st.logo else { return };
+        if reduced {
+            logo.jump();
+        } else {
+            logo.step(dt);
+        }
+        if !logo.there() {
+            self.after(Tick::Logo, 10);
+        } else if logo.seen == 0.0 {
+            self.st.logo = None;
+        } else if !held {
+            self.later(Tick::Sink, 600);
+        }
+        self.dirty |= topic::VOICE;
+    }
     fn swiped(&mut self) {
+        self.cancel(Tick::Wind);
+        // Given up: it goes on where it would be without that.
+        if let Some((at, since, _)) = self.st.wind.take() {
+            if let Some(t) = &mut self.st.track {
+                (t.position, t.at) = (at + if t.playing { since.elapsed().as_secs_f64() } else { 0.0 }, Instant::now());
+            }
+        }
         self.shown.pulled = None;
-        self.dirty |= topic::VIEW;
+        self.dirty |= topic::VIEW | topic::MEDIA | topic::PILL;
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));

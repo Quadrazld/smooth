@@ -43,6 +43,24 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// What a click on an app does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Click {
+    Show(isize),
+    Hide(isize),
+}
+/// `windows` are front to back, each with whether it is minimised; `away` are those that were hidden, the last one at the end.
+/// The one in use is hidden, or else the one that was used last is shown. If all are minimised the last one comes back first.
+/// `None`: there is none.
+pub fn click(windows: &[(isize, bool)], away: &[isize], active: isize) -> Option<Click> {
+    if windows.contains(&(active, false)) {
+        return Some(Click::Hide(active));
+    }
+    let open = windows.iter().find(|w| !w.1).map(|w| w.0);
+    let last = || away.iter().rev().find(|a| windows.iter().any(|w| w.0 == **a)).copied();
+    open.or_else(last).or(windows.first().map(|w| w.0)).map(Click::Show)
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -424,5 +442,14 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+
+    #[test]
+    fn a_click_shows_an_app_or_hides_it() {
+        assert_eq!(click(&[], &[1], 1), None);
+        assert_eq!([click(&[(1, false)], &[], 1), click(&[(1, false)], &[], 9), click(&[(1, true)], &[1], 1)], [Some(Click::Hide(1)), Some(Click::Show(1)), Some(Click::Show(1))]);
+        // Of two the one in use goes, then the other is shown, and hidden, and so on.
+        assert_eq!([click(&[(1, false), (2, false)], &[], 2), click(&[(1, false), (2, true)], &[2], 9)], [Some(Click::Hide(2)), Some(Click::Show(1))]);
+        assert_eq!([click(&[(1, true), (2, true)], &[1, 2], 9), click(&[(1, true), (2, true)], &[], 9)], [Some(Click::Show(2)), Some(Click::Show(1))]);
     }
 }

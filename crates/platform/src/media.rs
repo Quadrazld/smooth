@@ -76,6 +76,8 @@ pub enum Cmd {
     /// Title or cover changed.
     Song,
     Toggle,
+    /// Go on, if it is stopped.
+    Play,
     Next,
     Prev,
     Seek(f64),
@@ -262,7 +264,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             Ok(())
         }));
         let mut watch: Option<Watch> = None;
-        let mut picked: Option<String> = None;
+        // A trial never touches what somebody is listening to.
+        let only = std::env::var("SMOOTH_TEST_PLAYER").ok().filter(|_| std::env::var_os("SMOOTH_TEST").is_some());
+        let mut picked: Option<String> = only.clone();
         let mut song = (String::new(), String::new(), None);
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
@@ -300,7 +304,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 picked = Some(name(&all[(at + 1) % all.len()]));
             }
             if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok().filter(|_| only.is_none()));
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
@@ -311,6 +315,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 let s = &w.session;
                 let _ = match cmd {
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
+                    Cmd::Play => s.TryPlayAsync().map(|_| ()),
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),

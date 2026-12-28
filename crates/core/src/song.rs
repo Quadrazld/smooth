@@ -365,6 +365,16 @@ pub const AERI: &str = "aeri";
 pub const SPOTIFY: &str = "spotify";
 /// Whichever browser it is: people change them, and the song is the same.
 pub const BROWSER: &str = "browser";
+/// How far a song is, from 0 to 1; nothing if nobody says how long it is.
+pub fn part(now: f64, length: f64) -> Option<f32> {
+    (length.is_finite() && length > 0.0 && now.is_finite()).then(|| (now / length).clamp(0.0, 1.0) as f32)
+}
+/// Seconds until a picture of that in so many `steps` changes, at least one; nothing at the end.
+pub fn next_step(now: f64, length: f64, steps: u32) -> Option<f64> {
+    part(now, length)?;
+    let at = (now / length).clamp(0.0, 1.0) * steps as f64;
+    (at < steps as f64).then(|| ((at.floor() + 1.0 - at) * length / steps as f64).max(1.0))
+}
 /// Is this program a browser?
 pub fn browser(exe: &str) -> bool {
     player(exe) == BROWSER
@@ -419,6 +429,39 @@ impl Turn {
     }
 }
 
+/// Winding: the player is held where it was pulled to, to the right for forwards and to the left for backwards, as on the line of a player.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wind {
+    /// Where the song would go on, in seconds.
+    pub at: f64,
+    pub length: f64,
+    /// The way it goes at the moment.
+    pub forward: bool,
+    /// For so many seconds, as it gets faster.
+    held: f64,
+}
+impl Wind {
+    /// Nearer to where it was pressed it stands still, so that a place can be found.
+    const REST: f32 = 30.0;
+    pub fn new(at: f64, length: f64, dx: f32) -> Wind {
+        Wind { at, length, forward: dx > 0.0, held: 0.0 }
+    }
+    /// It is pulled so far, and `dt` seconds have gone by.
+    pub fn step(&mut self, dx: f32, dt: f64) {
+        if dx.abs() < Self::REST {
+            self.held = 0.0;
+            return;
+        }
+        if self.forward != (dx > 0.0) {
+            (self.forward, self.held) = (dx > 0.0, 0.0);
+        }
+        self.held += dt;
+        let by = (8.0 + 8.0 * self.held).min(40.0) * dt;
+        // Not to the very end: that would be another song.
+        self.at = (self.at + if self.forward { by } else { -by }).clamp(0.0, (self.length - 2.0).max(0.0));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,6 +470,29 @@ mod tests {
     fn a_song_is_turned_only_by_a_clear_pull() {
         assert_eq!([-200.0, -60.0, -59.0, 0.0, 59.0, 60.0].map(Turn::of), [Some(Turn::Next), Some(Turn::Next), None, None, None, Some(Turn::Previous)]);
         assert!(Turn::gives(-60.0, true) < -15.0 && Turn::gives(5000.0, true) <= 30.0 && Turn::gives(5000.0, false) <= 8.0);
+    }
+    #[test]
+    fn a_player_that_is_held_aside_winds() {
+        let mut w = Wind::new(60.0, 200.0, 80.0);
+        let run = |w: &mut Wind, dx, n| (0..n).for_each(|_| w.step(dx, 0.05));
+        run(&mut w, 80.0, 20);
+        let first = w.at - 60.0;
+        assert!((8.0..20.0).contains(&first), "{first}");
+        run(&mut w, 80.0, 20);
+        assert!(w.at - 60.0 - first > first, "it gets faster");
+        // Back near the start it stands still, on the other side it goes back, slowly at first.
+        let at = w.at;
+        run(&mut w, -10.0, 40);
+        assert_eq!(w.at, at);
+        w.step(-70.0, 0.05);
+        assert!(!w.forward && at - w.at < 1.0 && w.at < at);
+        run(&mut w, -70.0, 1000);
+        assert_eq!(w.at, 0.0);
+        run(&mut w, 70.0, 1000);
+        assert_eq!(w.at, 198.0);
+        let mut short = Wind::new(0.5, 1.0, 70.0);
+        run(&mut short, 70.0, 10);
+        assert_eq!(short.at, 0.0);
     }
     #[test]
     fn titles_lose_what_is_not_part_of_them() {
@@ -537,6 +603,12 @@ mod tests {
         assert!(!same_artist("Queen", "Duman") && !same_artist("", "Duman") && !same_artist("!!!", "Duman"));
         assert!(same_title("APT.", "Apt") && same_title("Song (Official Video)", "song") && same_title("Işıklar", "ISIKLAR"));
         assert!(!same_title("Creep (Acoustic)", "Creep") && !same_title("", ""));
+    }
+    #[test]
+    fn a_song_fills_in_steps() {
+        assert_eq!([part(50.0, 200.0), part(300.0, 200.0), part(-1.0, 200.0), part(5.0, 0.0), part(5.0, f64::NAN)], [Some(0.25), Some(1.0), Some(0.0), None, None]);
+        assert_eq!([next_step(0.0, 200.0, 50), next_step(3.0, 200.0, 50), next_step(6.0, 200.0, 50)], [Some(4.0), Some(1.0), Some(2.0)]);
+        assert_eq!([next_step(200.0, 200.0, 50), next_step(1.0, 10.0, 50), next_step(1.0, 0.0, 50)], [None, Some(1.0), None]);
     }
     #[test]
     fn players_have_one_name() {

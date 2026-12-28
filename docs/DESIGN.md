@@ -66,6 +66,15 @@ Three things move on layers of their own, so that they never have to know about 
   pointer is. A carrier that is called back halfway turns around where it is.
 - An app icon is two visuals. The outer one glides along the bar and grows under the pointer, by an expression; the inner one is squashed by a click
   and hops.
+- One song in the pill follows another as if they lay side by side on a belt (`Surface::pass`). The belt has one spring, so turning again before it rests goes on from there.
+- Pulled aside and held for half a second, the player winds the song (`song::Wind`). Only what is shown moves meanwhile; the player is told once, on letting go.
+- Behind what the pill says of a song it fills with the colour of the cover as the song goes on. It is drawn again only when that is a step more (`song::next_step`),
+  at most once a second, and not at all while the pill cannot be seen or the song is stopped.
+- The island of Discord is pulled like that too (`Grab::Logo`, `discord::Logo`): up brings its window to the front, or starts it if it is only in the notification area, down
+  minimises it. Its logo comes out of the ground in the island or goes under, and then the room is back. The picture is the one of the installed app. What was popped out of
+  Discord is left where it is (`discord::whole`).
+- A click on an app shows its window or, if that is the one in use, minimises it (`tasks::click`). That is about the windows on the screen of that bar; those on another
+  only count if it has none. The others are in its preview.
 - The highlight of a button is squeezed, and a round light clipped to the button spreads from the click. It is thrown away afterwards.
 
 To put a moving value somewhere *at once*, start an animation of a millisecond (`glass::put`). Stopping the old one and setting the value looks right
@@ -271,6 +280,9 @@ letting go changes nothing: over the bar, over the place the preview came from, 
 corrected for the scale of the other screen, and its invisible edges do not count. A maximised one has to be restored first:
 Windows keeps it on its screen otherwise. Everything is posted, never sent, so a program that hangs cannot take the bar with it.
 
+A window that is maximised on one screen may have its ordinary place on another, and that is where Windows opens it again once it was minimised. So `Lister` remembers the screen
+each was last seen on, and `wins::activate_on` moves the ordinary place there first.
+
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
 ## Notification-area icons
@@ -313,7 +325,7 @@ It is off from the start, because somebody else learns what is playing. Nothing 
 can be seen: in the home panel, or in the pill. The clock is not polled either. The position Windows told is carried on, and there is one timer, for the moment the next line begins;
 paused or out of sight there is none.
 
-With words the pill keeps one width. A line too long for one row takes two, the second in place of the name of the song; what does not fit there either
+If it may show words the pill has the same width for every song, with words or without. A line too long for one row takes two, the second in place of the name of the song; what does not fit there either
 comes in a second part, at a moment guessed from the letters, as nobody says when single words are sung.
 
 The pill lights a line up as it is sung, the way Aeri does it (GPL like Smooth, and it has it from the browser extension Better Lyrics): the line is there a little
@@ -375,13 +387,15 @@ songs to come are there only with Aeri.
 ## Night light
 
 The button that shows the desktop can be pulled up for the night light of Windows and down to end it (`Grab::Sky`, `night::Sky`); a click is still the desktop. The moon comes up as the sun leaves, and it is switched
-near either end only, so nothing flickers in the middle. Nothing is watched: it is read when the button is pulled. When it ends is up to the plan in the settings of Windows, and is only shown.
+near either end only, so nothing flickers in the middle. However fast the hand is, the sky takes its time (`Sky::step`): sun and moon change their size, so here the button is painted again for every frame, about two seconds
+long and only then. Then the button keeps the sun or the moon, whichever is so. Windows switches it by itself too, so a thread sleeps until that value changes (`night::watch`). When it ends is up to the plan in the settings of Windows, and is only shown.
 
 Windows has no door for this. Smooth writes the value that Windows' own switch writes (`core/night.rs`), and only if what is there looks exactly as known. If not, the page of the settings opens instead.
 With `SMOOTH_TEST` it is another key.
 
 ## Lights
 
+The button of the lights shows how bright they were when that was last known (`hue::Last`); it does not ask them for it.
 The button of the lights can be pulled up and down to turn them (`Grab::Dial`, `hue::Dial`): all, or the one card that was chosen for it in the panel (`lights.dial`). If that one is away nothing is turned. Pressing it opens the lines to the lights, as nobody
 knows how bright they are before; what was pulled until they answer is added then. There is no room below the button, so the pointer is put back where it was
 pressed after every move and is not to be seen meanwhile. The button fills up with the level and goes back to the lamp shortly after, and the lines close.
@@ -572,6 +586,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `payments.json` | which reminder of payments was said last, which was looked at, and what was put off |
 | `config.toml` | settings; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
+| `lamps.json` | how bright the lights were last |
 | `discord.bin` | what lets Smooth in at Discord, encrypted; of no use on another computer |
 | `diary` | `shelf.json` with covers and moods, and a file for each diary, encrypted if it has a lock |
 | `stash` | the pictures that were copied |

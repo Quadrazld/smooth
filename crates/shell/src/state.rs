@@ -377,6 +377,7 @@ pub struct Lamps {
     pub open: Option<String>,
     /// Their button on the bar is being pulled up or down, or was a moment ago.
     pub dial: Option<smooth_core::hue::Dial>,
+    pub last: smooth_core::hue::Last,
 }
 
 impl Lamps {
@@ -598,8 +599,14 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
-    /// The button that shows the desktop is pulled for the night light, or was a moment ago.
+    /// The night light, as the button that shows the desktop has it; `None` where Windows keeps it in a way we do not know.
     pub sky: Option<smooth_core::night::Sky>,
+    /// The song is being wound: from where and when it was left, and where it has got to.
+    pub wind: Option<(f64, Instant, smooth_core::song::Wind)>,
+    /// The way somebody has just turned to another song.
+    pub turned: Option<(smooth_core::song::Turn, Instant)>,
+    /// The island of Discord is pulled up or down, or was a moment ago.
+    pub logo: Option<smooth_core::discord::Logo>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -714,6 +721,9 @@ impl State {
             plans: vec![],
             in_use: Default::default(),
             sky: None,
+            wind: None,
+            turned: None,
+            logo: None,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -878,10 +888,24 @@ impl State {
             own
         }
     }
+    /// The windows that a click on an app button of that screen is about. One that is watched on another screen is left alone,
+    /// even where the button stands for all.
+    pub fn windows_near(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
+        let mut all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
+        if all.iter().any(|w| w.monitor == monitor) {
+            all.retain(|w| w.monitor == monitor);
+        }
+        all
+    }
     /// What is left of a timer, when the pill is busy with something else. The clock shows it then.
     pub fn timer_at_clock(&self) -> Option<String> {
         let t = self.timer.as_ref().filter(|_| self.pill() != Pill::Timer)?;
         Some(smooth_core::date::countdown(t.left().as_secs_f32().ceil() as i64))
+    }
+    /// The side the next song comes from. By itself a song is followed by the next one.
+    pub fn way(&self) -> smooth_core::song::Turn {
+        // A player that asks its server takes a while.
+        self.turned.filter(|t| t.1.elapsed() < Duration::from_secs(4)).map_or(smooth_core::song::Turn::Next, |t| t.0)
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();

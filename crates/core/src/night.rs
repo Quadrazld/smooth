@@ -96,30 +96,79 @@ pub fn ends(settings: &[u8]) -> Option<i64> {
     Some(if (set, rise) == (0, 0) { end } else { rise })
 }
 
-/// The sky behind a button that is pulled up for the night and down for the day.
+/// The sky behind a button that is pulled up for the night and down for the day. It takes its time, however fast it is pulled.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sky {
-    /// 0 is day, 1 is night.
+    /// What is seen: 0 is day, 1 is night.
     pub up: f32,
+    speed: f32,
+    /// Where the hand is, on the same scale.
+    hand: f32,
+    was: bool,
     pub on: bool,
     /// When it ends by itself.
     pub until: Option<i64>,
+    /// Whether that is to be said, and how much of it is seen.
+    pub tell: bool,
+    pub told: f32,
 }
 impl Sky {
-    /// From day to night, in units of the interface.
-    pub const LONG: f32 = 70.0;
+    /// How far the hand goes from day to night, in units of the interface.
+    pub const LONG: f32 = 50.0;
+    /// No faster than that, in skies a second.
+    const FAST: f32 = 0.55;
     pub fn new(on: bool, until: Option<i64>) -> Sky {
-        Sky { up: on as u8 as f32, on, until }
+        let up = on as u8 as f32;
+        Sky { up, speed: 0.0, hand: up, was: on, on, until, tell: false, told: 0.0 }
+    }
+    /// Taken hold of again while `old` was still to be seen.
+    pub fn after(self, old: Option<Sky>) -> Sky {
+        old.map_or(self, |o| Sky { up: o.up, speed: o.speed, tell: o.tell, told: o.told, ..self })
     }
     /// Pulled up by `dy`: whether it was switched by that. Around the middle nothing changes, or the whole screen would flicker.
     pub fn pull(&mut self, dy: f32) -> bool {
-        self.up = (self.up + dy / Self::LONG).clamp(0.0, 1.0);
-        let on = if self.on { self.up > 0.3 } else { self.up >= 0.7 };
+        self.hand = (self.hand + dy / Self::LONG).clamp(0.0, 1.0);
+        let on = if self.on { self.hand > 0.3 } else { self.hand >= 0.7 };
         std::mem::replace(&mut self.on, on) != on
     }
     /// Let go: it goes where it is nearer to what is so.
     pub fn rest(&mut self) {
-        self.up = self.on as u8 as f32;
+        self.hand = self.on as u8 as f32;
+    }
+    /// Once it is switched it goes all the way.
+    fn goal(&self) -> f32 {
+        if self.on == self.was {
+            self.hand
+        } else {
+            self.on as u8 as f32
+        }
+    }
+    /// Only below a moon that is nearly up is there room for it.
+    fn words(&self) -> f32 {
+        (self.tell && self.until.is_some() && self.goal() == 1.0 && self.up > 0.7) as u8 as f32
+    }
+    pub fn there(&self) -> bool {
+        self.up == self.goal() && self.told == self.words()
+    }
+    pub fn jump(&mut self) {
+        (self.up, self.speed) = (self.goal(), 0.0);
+        self.told = self.words();
+    }
+    /// `dt` seconds later.
+    pub fn step(&mut self, dt: f32) {
+        let mut left = dt.clamp(0.0, 0.1);
+        while left > 0.0 {
+            let t = left.min(0.01);
+            let want = ((self.goal() - self.up) * 4.0).clamp(-Self::FAST, Self::FAST);
+            self.speed += (want - self.speed) * 16.0 * t;
+            self.up = (self.up + self.speed * t).clamp(0.0, 1.0);
+            left -= t;
+        }
+        if (self.goal() - self.up).abs() < 0.004 {
+            (self.up, self.speed) = (self.goal(), 0.0);
+        }
+        let by = dt.clamp(0.0, 0.1) / 0.5;
+        self.told += (self.words() - self.told).clamp(-by, by);
     }
 }
 
@@ -173,10 +222,41 @@ mod tests {
     #[test]
     fn a_pull_switches_once() {
         let mut s = Sky::new(false, None);
-        assert!(!s.pull(40.0) && s.pull(20.0) && !s.pull(-20.0) && !s.pull(500.0));
-        assert!(s.on && s.up == 1.0 && !s.pull(-30.0));
+        assert!(!s.pull(30.0) && s.pull(10.0) && !s.pull(-20.0) && !s.pull(500.0) && s.on);
         s.rest();
-        assert_eq!(s.up, 1.0);
-        assert!(s.pull(-60.0) && !s.on);
+        assert!(s.pull(-40.0) && !s.on);
+    }
+    #[test]
+    fn the_sky_takes_its_time() {
+        let time = |frame: f32| {
+            let mut s = Sky::new(false, None);
+            s.pull(500.0);
+            let (mut n, mut last) = (0.0, 0.0);
+            while !s.there() {
+                s.step(frame);
+                assert!(s.up >= last && s.up - last <= Sky::FAST * frame + 0.005, "neither back nor in leaps");
+                (n, last) = (n + frame, s.up);
+            }
+            assert_eq!(s.up, 1.0);
+            n
+        };
+        assert!((1.9..3.0).contains(&time(0.016)) && (time(0.016) - time(0.032)).abs() < 0.1, "{} {}", time(0.016), time(0.032));
+        let mut s = Sky::new(false, None);
+        s.pull(20.0);
+        (0..200).for_each(|_| s.step(0.016));
+        assert!(s.there() && s.up == 0.4, "not switched yet, it waits where the hand is");
+        s.rest();
+        (0..200).for_each(|_| s.step(0.016));
+        assert_eq!(s.up, 0.0);
+        let mut moon = Sky::new(true, Some(480));
+        assert!(moon.there());
+        for (tell, told) in [(true, 1.0), (false, 0.0)] {
+            moon.tell = tell;
+            assert!(!moon.there());
+            (0..100).for_each(|_| moon.step(0.016));
+            assert!(moon.there() && moon.told == told && moon.up == 1.0);
+        }
+        let again = Sky::new(true, None).after(Some(s));
+        assert!(again.up == 0.0 && !again.there());
     }
 }

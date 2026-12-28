@@ -51,6 +51,8 @@ pub mod topic {
     pub const LAMPS: u32 = 1 << 27;
     pub const VOICE: u32 = 1 << 28;
     pub const PAYMENTS: u32 = 1 << 29;
+    /// The song has gone on so far that the pill shows it.
+    pub const SONG: u32 = 1 << 30;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -85,7 +87,7 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
+        What::Island(I::Pill) => PILL | MEDIA | SONG | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Clock) => CLOCK | TIMER | MEDIA,
         What::Island(I::Status) => TIMER | MEDIA | PAYMENTS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
@@ -99,7 +101,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::Battery) => BATTERIES,
-        What::Island(I::Discord) => VOICE,
+        What::Island(I::Discord) => VOICE | ICONS,
         What::Island(I::Rates) | What::Widget(I::Rates) => RATES,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
@@ -152,12 +154,18 @@ pub fn change(old: &Key, new: &Key) -> Change {
     }
 }
 
+/// One song in the pill after another: they lie side by side and pass by.
+pub fn passes(old: &Key, new: &Key) -> bool {
+    let song = |k: &Key| k.shell.starts_with("m\n");
+    song(old) && song(new)
+}
+
 pub fn key(st: &State, w: &What) -> Key {
     use smooth_core::config::Island as I;
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
-                Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
+                Pill::Media => format!("m\n{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
                 p => format!("{p:?}"),

@@ -56,6 +56,10 @@ pub enum Place {
     Chrome(usize),
     Body(usize),
 }
+impl Place {
+    /// Between them. An island can be pulled there as well, but a click does nothing.
+    pub const BARE: Place = Place::Chrome(usize::MAX);
+}
 
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
@@ -950,6 +954,8 @@ pub struct Surface {
     pub glass: Glass,
     pub page: Page,
     old: Vec<(Page, Instant)>,
+    /// Songs lie side by side on this, and it is pushed along under the glass. How far it is or will be.
+    belt: Option<(CompositionPropertySet, f32)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
 }
@@ -963,7 +969,7 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], belt: None, rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -981,6 +987,7 @@ impl Surface {
         }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
+        let passing = views::passes(&self.key, &key);
         if change == views::Change::Content {
             // The chrome is painted again where it stands; only the list cross-fades.
             self.key = key;
@@ -1005,6 +1012,10 @@ impl Surface {
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
                 for v in [&next.root, &next.above] {
+                    if passing {
+                        fade(v, Some(0.0), 1.0, into, Duration::ZERO)?;
+                        continue;
+                    }
                     fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
                     // It opens up together with the glass.
                     v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
@@ -1012,6 +1023,11 @@ impl Surface {
                 }
             }
             let was = std::mem::replace(&mut self.page, next);
+            let mut out = out;
+            if passing && !into.is_zero() {
+                self.pass(cx, &was)?;
+                out = cx.motion.turn() * 2;
+            }
             was.leave(out)?;
             self.old.push((was, Instant::now() + out));
         } else if sized || other || dirty & views::topics(what) != 0 {
@@ -1020,9 +1036,35 @@ impl Surface {
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
     }
+    /// The page that has just come lies beside `was`, on the side it was asked for. The belt goes there from wherever it is, as fast
+    /// as it moves, so turning again and again, or back, is one movement.
+    fn pass(&mut self, cx: &Cx, was: &Page) -> Result<()> {
+        let c = &cx.gfx.compositor;
+        if self.belt.is_none() {
+            let set = c.CreatePropertySet()?;
+            set.InsertScalar(h!("x"), 0.0)?;
+            self.belt = Some((set, 0.0));
+        }
+        let Some((set, at)) = &mut self.belt else { return Ok(()) };
+        let lay = |p: &Page, at: f32| -> Result<()> {
+            for v in [&p.root, &p.above] {
+                let x = c.CreateExpressionAnimationWithExpression(h!("at - belt.x"))?;
+                x.SetScalarParameter(h!("at"), at)?;
+                x.SetReferenceParameter(h!("belt"), &*set)?;
+                v.StartAnimation(h!("TransformMatrix._41"), &x)?;
+            }
+            Ok(())
+        };
+        lay(was, *at)?;
+        let wide = was.size.w.max(self.page.size.w);
+        *at += if cx.st.way() == smooth_core::song::Turn::Next { wide } else { -wide };
+        lay(&self.page, *at)?;
+        go(&*set, h!("x"), None, *at, cx.motion.panel(), Duration::ZERO)
+    }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
+        self.belt = None;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

@@ -7,8 +7,23 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Yeni
 
-- Işıklar düğmesi basılı tutulup yukarı çekilince ışıklar açılır, aşağı çekilince kısılır. Hangi odanın ayarlanacağı ışık panelinde, adının yanındaki lamba simgesinden seçilir; seçilmezse hepsi ayarlanır. Düğme mavi dolar ve yüzde sayısını gösterir, en altta ışıklar söner.
-- Masaüstünü göster düğmesi yukarı çekilince Windows'un gece ışığı açılır, aşağı çekilince kapanır. Çekerken güneş batıp ay doğar, altında gece ışığının kendiliğinden kapanacağı saat yazar.
+- Işıklar düğmesi basılı tutulup yukarı çekilince ışıklar açılır, aşağı çekilince kısılır. Hangi odanın ayarlanacağı ışık panelinde, adının yanındaki lamba simgesinden seçilir; seçilmezse hepsi ayarlanır. Düğme gece laciverti dolar ve yüzde sayısını gösterir, sonra da öyle kalır. En altta ışıklar söner.
+- Masaüstünü göster düğmesi yukarı çekilince Windows'un gece ışığı açılır, aşağı çekilince kapanır. Çekerken güneş batıp ay doğar, altında gece ışığının kendiliğinden kapanacağı saat yazar. Düğme sonra da gece ışığı açıkken ay, kapalıyken güneş gösterir.
+- Müzik adasının arkası şarkı ilerledikçe kapağın rengiyle soldan sağa dolar.
+- Şarkı değişince müzik adasındaki yazılar yana kayarak yenisine geçer: sonraki sağdan, önceki soldan gelir. Arka arkaya değiştirilince kaldığı yerden devam eder.
+- Müzik adası yana çekilip tutulunca şarkı sarılır: sağda ileri, solda geri, tuttukça hızlanarak. Ortaya yaklaşınca durur, bırakınca oradan çalar. Çekip hemen bırakmak eskisi gibi şarkı değiştirir.
+- Durdurulmuş şarkı ileri ya da geri sarılınca, sonraki ya da önceki şarkıya geçilince müzik kendiliğinden başlar.
+- Discord adası yukarı çekilince Discord öne gelir, aşağı çekilince simge durumuna küçülür. Çekerken logosu adanın içinde yükselir ya da batar.
+
+### Farklı
+
+- Sözler müzik adasında gösteriliyorsa ada hep aynı boyda durur, şarkı değişince ya da söz gelince küçülüp büyümez.
+- Birden çok penceresi olan uygulamanın simgesine basınca da pencere öne gelir, öndeyse simge durumuna küçülür; eskiden pencereler arasında gezerdi. Yalnızca basılan ekrandaki pencerelere bakılır, öbür ekrandaki yerinde kalır.
+
+### Düzeltilen
+
+- Adalar boş yerlerinden tutulunca da çekilir ve taşınır.
+- Ekranı kaplayan bir pencere simge durumundan geri gelirken artık öbür ekranda değil, en son durduğu ekranda açılır.
 
 ## 1.4.0
 

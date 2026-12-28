@@ -22,8 +22,6 @@ pub const SLOT: f32 = 42.0;
 pub const ARROW: f32 = 18.0;
 /// The room for a line of a song in the pill.
 const LINE_W: f32 = 264.0;
-/// The widths a song can have. It keeps the narrowest one that is enough for all of its lines, so that little is left empty beside the short ones.
-const LINES: [f32; 4] = [LINE_W, 246.0, 228.0, 210.0];
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -599,18 +597,40 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Battery => return batteries(f, st),
-        Island::Discord => return voice(f, st),
+        Island::Discord => {
+            voice(f, st);
+            // So that it is there when it is needed.
+            let app = discord_app(st).filter(|_| f.ui.is_some());
+            let picture = app.and_then(|a| st.icon(&a));
+            if let (Some(ui), Some(l)) = (&mut f.ui, &st.logo) {
+                logo(ui, l, picture.as_deref());
+            }
+            return;
+        }
         Island::Lights => {
-            let level = st.lamps.dial.filter(|d| d.moved).and_then(|d| d.percent());
+            let level = st.lamps.last.percent;
             return f.add(H, |ui, r| {
                 let Some(level) = level else { return ui.p.icon(g::LAMP, r, 18.0, c.text) };
-                // It fills up like a glass.
+                // It fills up like a glass, with the night of the button next to it.
                 let high = r.h * level as f32 / 100.0;
-                ui.p.clip(rect(r.x, r.bottom() - high, r.w, high));
-                ui.p.circle(r.cx(), r.cy(), r.h / 2.0, c.accent.alpha(0.85));
+                let top = r.bottom() - high;
+                let signs = |ui: &mut Ui, col| {
+                    ui.p.icon(g::LAMP, rect(r.x, r.y + 5.0, r.w, 14.0), 12.0, col);
+                    ui.center(&level.to_string(), rect(r.x, r.y + 18.0, r.w, 16.0), 13.0, 700, col);
+                };
+                ui.p.clip(rect(r.x, r.y, r.w, r.h - high));
+                signs(ui, c.text);
                 ui.p.unclip();
-                ui.p.icon(g::LAMP, rect(r.x, r.y + 5.0, r.w, 14.0), 12.0, c.text);
-                ui.center(&level.to_string(), rect(r.x, r.y + 18.0, r.w, 16.0), 13.0, 700, c.text);
+                ui.p.clip(rect(r.x, top, r.w, high));
+                ui.p.circle(r.cx(), r.cy(), r.h / 2.0, NIGHT);
+                if level < 100 {
+                    // As wide as the button is there.
+                    let (q, up) = (r.h / 2.0, r.cy() - top);
+                    let half = (q * q - up * up).max(0.0).sqrt() - 0.8;
+                    ui.p.fill(rect(r.cx() - half, top, half * 2.0, 1.2), 0.0, Color::WHITE.alpha(0.35));
+                }
+                signs(ui, Color::WHITE);
+                ui.p.unclip();
             });
         }
         Island::Diary => return f.add(H, |ui, r| ui.p.icon(g::ADD, r, 17.0, c.text)),
@@ -947,6 +967,9 @@ pub fn greeting(st: &State) -> String {
         format!("{hello}, {name}")
     }
 }
+/// In how many steps the pill fills behind a song.
+pub const SONG_STEPS: u32 = 240;
+
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State) -> Color {
     st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.accent)
@@ -963,26 +986,11 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 pub(super) fn sung_at(st: &State) -> f64 {
     st.sung() + 0.15
 }
-/// Found once for each song, as every line has to be measured.
-fn line_width(l: &lyrics::Lyrics, sh: &Shared) -> f32 {
-    use std::hash::{Hash, Hasher};
-    thread_local!(static KNOWN: std::cell::Cell<(u64, f32)> = const { std::cell::Cell::new((0, LINE_W)) });
-    let mut h = std::hash::DefaultHasher::new();
-    l.lines.iter().for_each(|l| l.text.hash(&mut h));
-    let song = h.finish();
-    let (known, w) = KNOWN.get();
-    if known == song {
-        return w;
-    }
-    // Two less, as the last letter must not touch the edge.
-    let w = lyrics::narrowest(&l.lines, &LINES.map(|w| w - 2.0), |s| sh.measure(s, 13.0, 600, None).0) + 2.0;
-    KNOWN.set((song, w));
-    w
-}
 /// What the pill shows of the line that is sung: one row or two, none in a break.
 fn sung(st: &State, sh: &Shared) -> Option<(Vec<String>, lyrics::Part)> {
     let l = st.pill_words()?;
-    let wide = line_width(l, sh) - 2.0;
+    // Two less, as the last letter must not touch the edge.
+    let wide = LINE_W - 2.0;
     let rows = |t: &str| lyrics::rows(t, wide, |s| sh.measure(s, 13.0, 600, None).0);
     let mut p = l.shown(sung_at(st), |t| rows(t).chunks(2).map(|p| p.iter().map(|r| lyrics::letters(r)).sum()).collect())?;
     let rows = rows(&l.lines[p.line].text).chunks(2).nth(p.part).unwrap_or_default().to_vec();
@@ -1037,6 +1045,13 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
+            f.add(0.0, |ui, _| {
+                let Some(part) = smooth_core::song::part(t.now(), t.duration) else { return };
+                let (a, tint) = (ui.p.area(), music_color(st));
+                ui.p.clip(rect(a.x, a.y, a.w * part, a.h));
+                ui.p.fill_gradient(a, a.h / 2.0, &[(0.0, tint.alpha(0.16)), (1.0, tint.alpha(0.3))], true);
+                ui.p.unclip();
+            });
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
@@ -1051,11 +1066,13 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let words = st.pill_words();
-            // With words it keeps one width, or it would twitch with every line.
-            let shown = if let Some(l) = words { line_width(l, f.sh) } else { w.clamp(60.0, 210.0) };
+            // Where words may come it always has the room for them, or it would grow and shrink with every song.
+            let steady = st.cfg.lyrics.pill;
+            let shown = if steady { LINE_W } else { w.clamp(60.0, 210.0) };
             let sung = sung(st, f.sh).filter(|s| !s.0.is_empty());
             let at = sung_at(st);
+            let wind = st.wind.map(|w| w.2);
+            let shown = if wind.is_some() { shown.max(104.0) } else { shown };
             f.add(shown, |ui, r| {
                 let words = |rows, p: &lyrics::Part| Sung {
                     rows,
@@ -1065,6 +1082,19 @@ fn pill(f: &mut Flow, st: &State) {
                     glow: c.dark.then_some(c.text),
                     clock: Sings::new(at - p.began, t.playing),
                 };
+                // While it is wound only the place in it matters.
+                if let Some(w) = wind {
+                    let mut line = if t.artist.is_empty() { r } else { rect(r.x, 6.0, r.w, 18.0) };
+                    let way = if w.forward { g::NEXT } else { g::PREV };
+                    ui.p.icon(way, line.cut_left(16.0), 11.0, music_color(st));
+                    line.cut_left(4.0);
+                    let time = |s: f64| smooth_core::date::countdown(s as i64);
+                    ui.text(&format!("{} / {}", time(w.at), time(w.length)), line, 13.0, 600, c.text);
+                    if !t.artist.is_empty() {
+                        ui.text(&t.title, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                    }
+                    return;
+                }
                 // A long line takes the place of the name as well; the pill itself never moves.
                 if let Some(([one, two], p)) = sung.as_ref().map(|s| (s.0.as_slice(), &s.1)) {
                     let rows = vec![(rect(r.x, 5.0, r.w, 18.0), one.clone()), (rect(r.x, 22.0, r.w, 18.0), two.clone())];
@@ -1101,7 +1131,7 @@ fn pill(f: &mut Flow, st: &State) {
                 })
             };
             // If only one of them works at the moment, the other keeps its place.
-            let turns = t.can_prev || t.can_next;
+            let turns = steady || t.can_prev || t.can_next;
             if turns {
                 key(g::PREV, tr("Previous"), Cmd::Prev, t.can_prev);
             }
@@ -1288,9 +1318,36 @@ pub fn code(ui: &mut Ui) {
 }
 
 /// The moon comes up from below and the sun leaves above, as they are pulled, and the other way round.
+fn logo(ui: &mut Ui, l: &smooth_core::discord::Logo, picture: Option<&smooth_compose::Bitmap>) {
+    use smooth_core::color::rgb;
+    const BIG: f32 = 30.0;
+    let (a, up) = (ui.p.area(), l.up());
+    let deep = [rgb(0x20233f), rgb(0x3f49b8).mix(rgb(0x6670ff), up)].map(|c| c.alpha(l.seen));
+    ui.p.clip(a);
+    ui.p.fill_gradient(a, a.h / 2.0, &[(0.0, deep[0]), (1.0, deep[1])], false);
+    // It breaks through the ground.
+    let near = 4.0 * up * (1.0 - up);
+    let w = BIG + 46.0 * near;
+    ui.p.fill(rect(a.cx() - w / 2.0, a.bottom() - 3.5, w, 2.5), 1.25, Color::WHITE.alpha(0.55 * near * l.seen));
+    let r = rect(a.cx() - BIG / 2.0, a.cy() - BIG / 2.0 + (1.0 - up) * (a.h + BIG) / 2.0, BIG, BIG);
+    match picture {
+        Some(b) => ui.p.image_fit(b, r, l.seen),
+        None => ui.p.icon(g::HEADPHONES, r, 22.0, Color::WHITE.alpha(l.seen)),
+    }
+    ui.p.unclip();
+}
+/// Discord among the installed apps.
+pub fn discord_app(st: &State) -> Option<String> {
+    let open = st.wins.iter().find(|w| crate::acts::is_discord(&w.exe)).and_then(|w| st.owner.get(&w.hwnd));
+    // `com.squirrel.Discord.Discord`
+    let there = || st.apps.iter().find(|a| crate::acts::is_discord(&a.target) || a.id.to_lowercase().starts_with("com.squirrel.discord")).map(|a| &a.id);
+    open.or_else(there).cloned()
+}
+/// The sky at night.
+const NIGHT: Color = smooth_core::color::rgb(0x1a1f4b);
 fn heaven(ui: &mut Ui, r: Rect, s: &smooth_core::night::Sky) {
     let up = s.up;
-    let air = smooth_core::color::rgb(0x4f9be8).mix(smooth_core::color::rgb(0x1a1f4b), up);
+    let air = smooth_core::color::rgb(0x4f9be8).mix(NIGHT, up);
     ui.p.circle(r.cx(), r.cy(), r.h / 2.0, air);
     // They get smaller towards the edge, so that nothing sticks out of the button.
     let fits = |y: f32, big: f32| ((r.h / 2.0 - 1.0 - (y - r.cy()).abs()) / big).clamp(0.0, 1.0);
@@ -1307,16 +1364,17 @@ fn heaven(ui: &mut Ui, r: Rect, s: &smooth_core::night::Sky) {
             ui.p.circle(r.cx() + 10.0 * k * a.cos(), sun + 10.0 * k * a.sin(), 1.4 * k, col);
         }
     }
-    // Once it is up there is room for when it ends.
-    let until = s.until.filter(|_| up == 1.0).map(|m| ui.st.clock(m));
-    let moon = r.cy() + (1.0 - up) * r.h - if until.is_some() { 6.0 } else { 0.0 };
+    // It makes room for when it ends, while that is said.
+    let until = s.until.map(|m| ui.st.clock(m));
+    let late = s.told * s.told * (3.0 - 2.0 * s.told);
+    let moon = r.cy() + (1.0 - up) * r.h - 6.0 * late;
     let k = fits(moon, 8.0);
     if k > 0.0 {
         ui.p.circle(r.cx(), moon, 8.0 * k, smooth_core::color::rgb(0xf6ecc4));
         ui.p.circle(r.cx() + 4.0 * k, moon - 2.5 * k, 6.8 * k, air);
     }
     if let Some(t) = until {
-        ui.center(&t, rect(r.x, r.y + 22.0, r.w, 13.0), 10.5, 700, Color::WHITE);
+        ui.center(&t, rect(r.x, r.y + 22.0, r.w, 13.0), 10.5, 700, Color::WHITE.alpha(late));
     }
 }
 

@@ -1,5 +1,6 @@
 //! Lights of Philips Hue, as their bridge tells of them (CLIP API v2), and what it is asked to do.
 use crate::tint::{Can, Tint};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 pub use serde_json::Value;
 use std::collections::HashMap;
@@ -423,6 +424,30 @@ pub fn each<'a>(groups: impl Iterator<Item = &'a Group>, c: Change) -> Vec<(Targ
     parts(groups).into_iter().filter_map(|g| Some((Target::Group(g.id.clone()), own(g)?))).collect()
 }
 
+fn bright(on: bool, level: Option<f32>) -> f32 {
+    if on {
+        level.unwrap_or(1.0)
+    } else {
+        0.0
+    }
+}
+/// How bright the lights were when that was last known, and which ones. Their button goes on showing it, as nobody asks them all the time.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Last {
+    pub of: String,
+    pub percent: Option<u32>,
+}
+impl Last {
+    /// Now it is about those `of` that name. `dial` is what somebody turns at the moment, `state` what they said themselves.
+    pub fn now(&self, of: &str, dial: Option<Dial>, state: Option<(bool, Option<f32>)>) -> Last {
+        let turned = dial.filter(|d| d.moved);
+        let said = || state.filter(|_| turned.is_none()).map(|(on, level)| (bright(on, level).clamp(0.0, 1.0) * 100.0).round() as u32);
+        let kept = || self.percent.filter(|p| self.of == of && *p <= 100);
+        Last { of: of.into(), percent: turned.and_then(|d| d.percent()).or_else(said).or_else(kept) }
+    }
+}
+
 /// All lights turned up or down by pulling at their button. How bright they are is only heard a moment after that began.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Dial {
@@ -448,8 +473,7 @@ impl Dial {
     /// How bright they are. Only what is heard first counts, from then on they follow.
     pub fn learn(&mut self, on: bool, level: Option<f32>) {
         if self.level.is_none() {
-            let now = if on { level.unwrap_or(1.0) } else { 0.0 };
-            self.level = Some((now + self.turned).clamp(0.0, 1.0));
+            self.level = Some((bright(on, level) + self.turned).clamp(0.0, 1.0));
         }
     }
     pub fn percent(&self) -> Option<u32> {
@@ -466,6 +490,19 @@ impl Dial {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_last_level_is_kept() {
+        let l = Last::default().now("a", None, None);
+        assert_eq!(l.percent, None);
+        let mut d = Dial::default();
+        d.pull(20.0);
+        assert_eq!(l.now("a", Some(d), Some((true, Some(0.3)))).percent, None, "it is turned, and will be known in a moment");
+        d.learn(true, Some(0.3));
+        let l = l.now("a", Some(d), Some((true, Some(0.9))));
+        assert_eq!((l.percent, l.now("a", None, None).percent, l.now("b", None, None).percent), (Some(40), Some(40), None));
+        assert_eq!([l.now("a", None, Some((true, None))).percent, l.now("a", None, Some((false, Some(0.5)))).percent], [Some(100), Some(0)]);
+        assert_eq!(Last { of: "a".into(), percent: Some(900) }.now("a", None, None).percent, None);
+    }
     #[test]
     fn a_dial_turns_from_where_the_lights_are() {
         let mut d = Dial::default();
