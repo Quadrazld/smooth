@@ -12,6 +12,7 @@ pub mod ghub;
 pub mod hid;
 pub mod hue;
 pub mod image;
+pub mod jumplist;
 pub mod keys;
 pub mod media;
 pub mod net;

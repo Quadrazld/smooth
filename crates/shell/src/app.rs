@@ -15,6 +15,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Screen, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::jumplist::{self, Entry, Section};
 use smooth_core::release::{Memory, News, Version, UPDATES};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -2292,6 +2293,10 @@ impl App {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
+        self.st.lines = match &what {
+            What::Menu(Menu::App(id)) => self.lines(id, monitor),
+            _ => Default::default(),
+        };
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
@@ -2302,6 +2307,29 @@ impl App {
                 }
             }
         }
+    }
+    /// What the app and the user have for its menu. The menu waits for it, since growing under the pointer would be worse, but not for long.
+    fn lines(&self, id: &str, monitor: isize) -> (Vec<Section>, Vec<Entry>) {
+        let st = &self.st;
+        let program = st.app(id).map(|a| a.target.clone()).unwrap_or_default();
+        let wins: Vec<_> = st.wins.iter().filter(|w| st.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
+        let mut ids = vec![id.to_string()];
+        ids.extend(wins.iter().map(|w| w.aumid.clone()));
+        let name = st.app_name(id);
+        let known: Vec<&str> = ids.iter().map(String::as_str).chain([name.as_str()]).collect();
+        let programs: Vec<&str> = wins.iter().map(|w| w.exe.as_str()).chain([program.as_str(), id]).collect();
+        let own = jumplist::own(&st.cfg.actions, &known, &programs);
+        // An app without a name of its own goes by its program.
+        for p in wins.iter().filter(|w| w.aumid.is_empty()).map(|w| w.exe.as_str()).chain([program.as_str(), id]) {
+            if p.contains(":\\") {
+                ids.extend(os::jumplist::ids_of(p));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|i| !i.is_empty() && seen.insert(i.to_lowercase()));
+        let Some(a) = os::jumplist::ask(os::jumplist::Ask { ids, recent: st.cfg.bar.menu_recent, own }) else { return Default::default() };
+        let high = self.screen(monitor).map_or(0.0, |s| s.ctx.h);
+        (jumplist::arrange(a.parts, crate::views::menu::room(high, a.own.len())), a.own)
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {

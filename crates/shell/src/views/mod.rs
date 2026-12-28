@@ -106,7 +106,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(_) => VIEW,
+        What::Menu(_) => VIEW | ICONS,
         What::Tip(_) | What::Number(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | LAMPS,
     }
@@ -276,6 +276,10 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_menu_hears_of_pictures_that_come_after_it_opened() {
+        assert_ne!(topics(&What::Menu(Menu::App("Brave".into()))) & topic::ICONS, 0);
+    }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

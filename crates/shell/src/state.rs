@@ -8,6 +8,7 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::jumplist::{Entry, Section};
 use smooth_core::lyrics::Lyrics;
 use smooth_core::release::{Release, Version};
 use smooth_core::song::Song;
@@ -179,6 +180,8 @@ pub enum Act {
     Windows(String),
     Launch(String),
     Admin(String),
+    /// A line that the app itself or the user has put into its menu.
+    Line(Rc<Entry>),
     NewWindow(String),
     Pin(String),
     Unpin(String),
@@ -440,6 +443,8 @@ pub struct State {
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
+    /// What the app whose menu is open has in it, and what the user has added.
+    pub lines: (Vec<Section>, Vec<Entry>),
     pub active: isize,
     pub attention: HashSet<isize>,
     pub tasks: Vec<Task>,
@@ -541,6 +546,7 @@ impl State {
             wins: vec![],
             owner: Default::default(),
             names: Default::default(),
+            lines: Default::default(),
             active: 0,
             attention: Default::default(),
             agents: None,

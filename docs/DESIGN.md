@@ -207,6 +207,37 @@ The picture in the pill is a place of its own (`Act::Player`); the rest of the p
 starts one: an app without a window is only opened again if its program runs. If nobody knows whose the music is, the picture is a part of the pill like any other. In a browser the tab
 is looked up by the title of what plays, in what the browser tells screen readers (`platform/tabs.rs`), on a thread of its own and only on that click. Two that fit, or none: then only the window comes.
 
+## What apps put into their menu
+
+A right-click on an app also shows what the app itself offers there, such as a new private window or the last games: its tasks first, then its
+categories in its own order, at most 8 lines each and only as many as the screen has room for. The lines of Smooth stay below them.
+
+Windows keeps this in `%APPDATA%\Microsoft\Windows\Recent\CustomDestinations`, one file per app. Neither the name (a CRC-64 of the app's id) nor the format
+is documented. `core/jumplist.rs` reads both as they were found on a real computer and drops everything from the first byte on that looks different.
+Each line is a whole shortcut, which `platform/jumplist.rs` lets Windows take apart. Nothing is watched: the file is looked at when the menu opens, and
+read again only if its time or size has changed. The menu waits for that at most 150 ms (about 20 the first time, 1 after that), because one that
+grows under the pointer is worse; if it takes longer, it opens as it was before.
+
+A line starts exactly the target and the arguments in its shortcut with `ShellExecute`, never through `cmd` or a command line put together from text.
+A line whose program is gone is not shown.
+
+A line has the picture its app gave it. Steam and Windows Terminal put their own logo on most of theirs; `Entry::face` knows a better one from what such a line
+starts: the logo of the game, which Steam keeps on this computer, the icon of the shell, or one of Smooth's signs.
+
+Documents an app had open are a setting of their own (`bar.menu_recent`), off because their names are nobody else's business. They come from
+`IApplicationDocumentLists`, the interface Windows has for them, and only if the app asks for them in its file or has no file. While the setting is off, lines about files
+and folders are also left out of the categories an app fills itself, as Office does. Titles of web pages in the lists of a browser are not files and do show.
+
+Lines of your own go into `config.toml`. `app` is the id of the app, its name or its program, `run` a program or a link; `args` may be left out:
+
+```toml
+[[actions]]
+app = "brave.exe"
+label = "Gizli pencere"
+run = "brave.exe"
+args = "--incognito"
+```
+
 ## The settings
 
 The settings and the welcome are windows, though they are drawn as panels: only the user closes them, with the button or Esc. Starting a program, pointing at a window

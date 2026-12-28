@@ -21,6 +21,11 @@ pub mod g {
     pub const LOCK: char = '\u{E72E}';
     pub const MOON: char = '\u{E708}';
     pub const RESTART: char = '\u{E777}';
+    pub const SHOP: char = '\u{E719}';
+    pub const LIBRARY: char = '\u{E8F1}';
+    pub const PEOPLE: char = '\u{E716}';
+    pub const HEADSET: char = '\u{F119}';
+    pub const CLOUD: char = '\u{E753}';
     pub const SIGN_OUT: char = '\u{F3B1}';
     pub const PLAY: char = '\u{F5B0}';
     pub const PAUSE: char = '\u{F8AE}';

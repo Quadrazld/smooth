@@ -252,6 +252,35 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        // With what the app has put there itself, and a line of the user.
+        "menu-lines" => {
+            use smooth_core::jumplist::{Entry, Section};
+            let exe = r"C:\Windows\System32\shell32.dll";
+            let e = |title: &str, i| Entry { title: title.into(), target: exe.into(), icon: (exe.into(), i), ..Default::default() };
+            let l = |title: &str, args: &str| Entry { args: args.into(), ..e(title, 0) };
+            let s = |title: &str, entries| Section { title: title.into(), entries };
+            st.lines = (
+                vec![
+                    s(
+                        "Görevler",
+                        vec![
+                            e("Yeni not", 1),
+                            e("Yeni pencere", 2),
+                            l("Mağaza", "steam://store"),
+                            l("Kütüphane", "steam://open/games"),
+                            l("Topluluk", "steam://url/CommunityHome"),
+                            l("Arkadaşlar", "steam://open/friends"),
+                            l("VR", "steam://startsteamvr"),
+                            l("Komut İstemi", "-p {0caa0dad-35be-5f56-a8ff-afceeeaa6101}"),
+                            l("Bulut", "-p {b453ae62-4e3d-5e58-b989-0a998ec441b8}"),
+                        ],
+                    ),
+                    s("Sık kullanılanlar", vec![e("Alışveriş", 3), e("Çok uzun bir başlık, menünün enine sığmadığı için sonu kesilen", 4)]),
+                ],
+                vec![e("Gizli pencere", 0)],
+            );
+            What::Menu(Menu::App("Notes".into()))
+        }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-battery" => What::Menu(Menu::Battery),
         "menu-language" => What::Menu(Menu::Language),

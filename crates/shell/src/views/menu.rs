@@ -1,23 +1,40 @@
 //! Right-click menus.
+use crate::icons::LINE;
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::i18n::tr;
+use smooth_core::jumplist::{Entry, Face, Sign};
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
     label: String,
     act: Act,
     bad: bool,
+    /// Shown instead of the glyph.
+    pic: Option<String>,
+}
+impl Item {
+    fn high(&self) -> f32 {
+        if self.glyph == TITLE {
+            HEAD
+        } else {
+            ROW
+        }
+    }
 }
 const ROW: f32 = 34.0;
+const HEAD: f32 = 26.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
+/// The name of the lines below it.
+const TITLE: char = '\u{1}';
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
 
@@ -29,16 +46,58 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
+/// As many lines as an app may add to its menu on a screen of that height, so that the rest still fits.
+pub fn room(high: f32, own: usize) -> usize {
+    let rest = (ROW * (12 + own) as f32) + 4.0 * GAP + 60.0;
+    (((high - rest) / ROW).max(0.0) as usize).min(22)
+}
+fn sign(s: Sign) -> char {
+    match s {
+        Sign::Shop => g::SHOP,
+        Sign::Library => g::LIBRARY,
+        Sign::Community => g::GLOBE,
+        Sign::Friends => g::PEOPLE,
+        Sign::Settings => g::SETTINGS,
+        Sign::Screen => g::SCREEN,
+        Sign::Headset => g::HEADSET,
+        Sign::Cloud => g::CLOUD,
+        Sign::Exit => g::POWER,
+    }
+}
+/// What the app itself has to offer, then what the user has added.
+fn lines(st: &State, id: &str) -> Vec<Option<Item>> {
+    let line = |e: &Entry, pic: String| Some(Item { glyph: NONE, label: e.title.clone(), act: Act::Line(Rc::new(e.clone())), bad: false, pic: Some(pic) });
+    let mut v = vec![];
+    for s in &st.lines.0 {
+        v.push(Some(Item { glyph: TITLE, label: s.title.clone(), act: Act::None, bad: false, pic: None }));
+        v.extend(s.entries.iter().map(|e| match e.face() {
+            Face::Own => line(e, format!("{LINE}{}|{}", e.icon.1, e.icon.0)),
+            Face::Game(n) => line(e, format!("{}{n}", smooth_platform::apps::STEAM)),
+            Face::Program(p) => line(e, format!("{LINE}0|{}\\System32\\{p}", std::env::var("SystemRoot").unwrap_or_default())),
+            Face::Sign(s) => Some(Item { glyph: sign(s), label: e.title.clone(), act: Act::Line(Rc::new(e.clone())), bad: false, pic: None }),
+        }));
+    }
+    if !st.lines.1.is_empty() {
+        if !v.is_empty() {
+            v.push(None);
+        }
+        v.extend(st.lines.1.iter().map(|e| line(e, id.to_string())));
+    }
+    if !v.is_empty() {
+        v.push(None);
+    }
+    v
+}
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, pic: None });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, pic: None });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
             let open = windows > 0;
             let game = id.starts_with("steam:");
-            let mut v = vec![];
+            let mut v = lines(st, id);
             if open && !game {
                 v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
             } else if !open {
@@ -80,7 +139,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, pic: None };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
@@ -168,7 +227,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
+    (w.ceil() + 68.0, v.iter().map(|i| i.as_ref().map_or(GAP, Item::high)).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
@@ -180,7 +239,11 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
             continue;
         };
-        let r = a.cut_top(ROW);
+        let r = a.cut_top(i.high());
+        if i.glyph == TITLE {
+            ui.text(&i.label, r.inset(11.0, 0.0), 11.5, 600, c.dim);
+            continue;
+        }
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
@@ -189,7 +252,9 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
-        if i.glyph != NONE {
+        if let Some(b) = i.pic.as_ref().and_then(|k| ui.st.icon(k)) {
+            ui.p.image_fit(&b, place.center(16.0, 16.0), 1.0);
+        } else if i.glyph != NONE {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);

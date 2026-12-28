@@ -235,6 +235,19 @@ pub struct Config {
     pub lyrics: LyricsCfg,
     pub hue: HueCfg,
     pub ai: Ai,
+    /// Lines the user adds to the menus of apps.
+    pub actions: Vec<Action>,
+}
+
+/// `app` is the id of an app or the name of its program, `run` a program or a link. It is started as it is, without a command line in between.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Action {
+    pub app: String,
+    pub label: String,
+    pub run: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub args: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -307,6 +320,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// The menu of an app also has the documents it had open. Off, since anybody looking on can read their names.
+    pub menu_recent: bool,
 }
 
 impl Bar {
@@ -590,6 +605,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            menu_recent: false,
         }
     }
 }
@@ -676,6 +692,7 @@ impl Config {
             lyrics: section(&t, "lyrics"),
             hue: section(&t, "hue"),
             ai: section(&t, "ai"),
+            actions: t.get("actions").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.clone().try_into().ok()).collect(),
         };
         c.repair();
         c
@@ -704,6 +721,13 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        for a in &mut self.actions {
+            for s in [&mut a.app, &mut a.label, &mut a.run, &mut a.args] {
+                *s = s.replace(|c: char| c.is_control(), " ").trim().to_owned();
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        self.actions.retain(|a| !a.app.is_empty() && !a.label.is_empty() && !a.run.is_empty() && seen.insert((a.app.to_lowercase(), a.label.clone())));
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
@@ -729,6 +753,17 @@ mod tests {
     const THIRD: Screen = Screen { key: "3", number: 3, main: false };
     fn again(c: &Config) -> Config {
         Config::parse(&toml::to_string_pretty(c).unwrap())
+    }
+    #[test]
+    fn actions_of_the_user_are_read_one_by_one() {
+        let c = Config::parse("[general]\nname = \"x\"\n[[actions]]\napp = \" Brave \"\nlabel = \"Gizli pencere\"\nrun = \"brave.exe\"\nargs = \"--incognito\"\n[[actions]]\napp = \"brave\"\nlabel = \"Gizli pencere\"\nrun = \"twice.exe\"\n[[actions]]\napp = \"Steam\"\nlabel = 5\nrun = \"a\"\n[[actions]]\napp = \"Steam\"\nlabel = \"No program\"\n[[actions]]\napp = \"Steam\"\nlabel = \"Mağaza\\n2\"\nrun = \"steam://store\"");
+        let a = |app: &str, label: &str, run: &str, args: &str| Action { app: app.into(), label: label.into(), run: run.into(), args: args.into() };
+        assert_eq!(c.actions, [a("Brave", "Gizli pencere", "brave.exe", "--incognito"), a("Steam", "Mağaza 2", "steam://store", "")]);
+        assert_eq!((again(&c), c.general.name.as_str()), (c.clone(), "x"));
+        for bad in ["actions = 3", "actions = [1, \"x\"]", "[actions]\napp = \"x\""] {
+            assert!(Config::parse(bad).actions.is_empty(), "{bad}");
+        }
+        assert!(!Config::default().bar.menu_recent);
     }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
