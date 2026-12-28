@@ -40,9 +40,7 @@ impl Gauge {
     /// `Arctis Nova 7: %64, şarj oluyor`
     pub fn said(&self) -> String {
         let p = self.power;
-        // A percentage only from who knows one.
-        let level = if p.exact { format!("%{}", p.percent) } else { format!("{}/5 çizgi", p.bars()) };
-        format!("{}: {level}{}", self.name, if p.charging { ", şarj oluyor" } else { "" })
+        format!("{}: {}%{}{}", self.name, if p.exact { "" } else { "yaklaşık " }, p.percent, if p.charging { ", şarj oluyor" } else { "" })
     }
     pub fn warning(&self) -> String {
         let what = match self.kind {
@@ -396,7 +394,7 @@ mod tests {
         assert_eq!([bars(0), bars(1), bars(20), bars(21), bars(64), bars(80), bars(81), bars(100)], [1, 1, 1, 2, 4, 4, 5, 5]);
         assert_eq!(gauge("a", 64, true).said(), "Arctis Nova 7: %64, şarj oluyor");
         let mouse = Gauge { power: Power { percent: 89, exact: false, charging: false }, kind: Kind::Mouse, ..gauge("m", 0, false) };
-        assert_eq!((mouse.said().as_str(), mouse.warning().as_str()), ("Arctis Nova 7: 5/5 çizgi", "Fare pili az"));
+        assert_eq!((mouse.said().as_str(), mouse.warning().as_str()), ("Arctis Nova 7: yaklaşık %89", "Fare pili az"));
     }
     #[test]
     fn kinds() {

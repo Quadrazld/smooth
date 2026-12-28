@@ -303,7 +303,7 @@ fn batteries(f: &mut Flow, st: &State) {
         let bolt = if d.power.charging { 12.0 } else { 0.0 };
         f.add(56.0 + bolt, |ui, r| {
             let s = ui.spot(r.inset(0.0, 4.0), &d.said(), 16.0, Act::None);
-            s.alt = Act::Open(What::Menu(Menu::Bar));
+            s.alt = Act::Open(What::Menu(Menu::Battery));
             s.tip = Some(d.said());
             let mut q = r.inset(7.0, 0.0);
             ui.p.icon(device_glyph(d.kind), q.cut_left(16.0), 15.0, ui.c.text);

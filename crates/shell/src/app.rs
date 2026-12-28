@@ -10,7 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::battery::{Held, Warned};
+use smooth_core::battery::{Heard, Held, Kind, Reading, Warned};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
@@ -108,7 +108,9 @@ const CODE: Duration = Duration::from_secs(45);
 /// How long prices are good for. The source works them out about every ten minutes.
 const RATES: Duration = Duration::from_secs(15 * 60);
 /// How often devices are asked for their battery.
-const BATTERIES: Duration = Duration::from_secs(60);
+const BATTERIES: Duration = Duration::from_secs(5 * 60);
+/// And the least time between two times, however often somebody wants to know.
+const BATTERIES_LEAST: Duration = Duration::from_secs(10);
 /// A song is asked about once it has played for so long: whoever skips through a list wants none of them, and
 /// players tell the length a moment after the title.
 const SETTLED: Duration = Duration::from_millis(800);
@@ -193,6 +195,13 @@ pub struct App {
     rates_due: Instant,
     /// The same for the batteries of devices.
     batteries_due: Instant,
+    /// Somebody asked, so the answer is said aloud, even if nothing has changed.
+    tell_batteries: bool,
+    batteries_asked: Option<Instant>,
+    /// What they said last.
+    readings: Vec<Reading>,
+    /// Waiting for the mouse to move, to ask it while it is awake.
+    awaited: bool,
     held: Held,
     warned: Warned,
     /// When the words of the song are to be looked for, if somebody can see them then.
@@ -324,6 +333,10 @@ impl App {
             agents_at: None,
             rates_due: Instant::now(),
             batteries_due: Instant::now(),
+            tell_batteries: false,
+            batteries_asked: None,
+            readings: vec![],
+            awaited: false,
             held: Held::default(),
             warned: Warned::default(),
             words_due: Instant::now(),
@@ -601,6 +614,7 @@ impl App {
             self.at(Tick::Batteries, self.batteries_due);
         } else {
             self.cancel(Tick::Batteries);
+            self.listen(false);
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -771,8 +785,9 @@ impl App {
                 }
             }
             Tick::Batteries => {
-                jobs::batteries(&self.link);
-                self.batteries_due = Instant::now() + BATTERIES;
+                let now = Instant::now();
+                jobs::batteries(&self.link, std::mem::take(&mut self.tell_batteries));
+                (self.batteries_asked, self.batteries_due) = (Some(now), now + BATTERIES);
                 self.at(Tick::Batteries, self.batteries_due);
             }
             Tick::Rates => {
@@ -882,6 +897,13 @@ impl App {
                     self.wallpaper();
                 }
                 self.after(Tick::Display, 400);
+            }
+            Ev::Stirred => {
+                // Some more of these may still be under way.
+                if self.awaited {
+                    self.listen(false);
+                    jobs::mouse(&self.link);
+                }
             }
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
@@ -1267,13 +1289,24 @@ impl App {
             // Old prices will do for a while; without any, perhaps there is no network yet.
             Msg::Rates(None) if st.rates.is_none() => self.rates_again(Duration::from_secs(60)),
             Msg::Rates(None) => {}
-            Msg::Batteries(all) => {
-                let now = self.held.take(all, util::now());
-                if st.gauges != now {
-                    st.gauges = now;
-                    self.dirty |= topic::BATTERIES;
+            Msg::Batteries(all, wanted) => {
+                self.readings = all;
+                self.take_batteries();
+                // It sleeps, or was not asked, not to wake it.
+                self.listen(self.waiting(Tick::Batteries) && self.readings.iter().any(|r| r.kind == Kind::Mouse && r.heard == Heard::Silence));
+                if wanted {
+                    let all: Vec<_> = self.st.gauges.iter().map(|g| g.said()).collect();
+                    self.say("Şarjlar", &if all.is_empty() { "Pili bilinen cihaz yok".to_string() } else { all.join(", ") });
+                } else {
+                    self.warn_batteries();
                 }
-                self.warn_batteries();
+            }
+            Msg::Mouse(r) => {
+                if let Some(old) = self.readings.iter_mut().find(|o| o.id == r.id) {
+                    *old = r;
+                    self.take_batteries();
+                    self.warn_batteries();
+                }
             }
             Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
@@ -2049,6 +2082,28 @@ impl App {
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
+    }
+    /// Hear of the next move of the mouse, or not any more.
+    fn listen(&mut self, on: bool) {
+        if self.awaited != on {
+            self.awaited = on;
+            os::hid::listen(self.host, on);
+        }
+    }
+    fn take_batteries(&mut self) {
+        let now = self.held.take(self.readings.clone(), util::now());
+        if self.st.gauges != now {
+            self.st.gauges = now;
+            self.dirty |= topic::BATTERIES;
+        }
+    }
+    /// Look now instead of within the next minutes.
+    pub fn ask_batteries(&mut self) {
+        self.tell_batteries = true;
+        let now = Instant::now();
+        self.batteries_due = self.batteries_asked.map_or(now, |t| now.max(t + BATTERIES_LEAST));
+        self.cancel(Tick::Batteries);
+        self.at(Tick::Batteries, self.batteries_due);
     }
     /// Say once which devices are about to run out. While nobody wants to be disturbed it waits.
     fn warn_batteries(&mut self) {

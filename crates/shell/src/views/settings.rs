@@ -201,7 +201,7 @@ pub fn island_name(i: Island) -> &'static str {
 fn island_sub(i: Island) -> &'static str {
     match i {
         Island::Rates => "15 dakikada bir finans.truncgil.com'a sorar",
-        Island::Battery => "Kulaklık, fare ve telefon. Pili bilinen cihazlar görünür",
+        Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
         _ => "",
     }
 }

@@ -67,6 +67,8 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    /// That of the bar, with more for the island of batteries.
+    Battery,
     Power,
     /// The languages to choose from.
     Language,
@@ -154,6 +156,8 @@ pub enum Claude {
 #[derive(Clone)]
 pub enum Act {
     None,
+    /// Ask the devices for their battery now.
+    AskBatteries,
     Open(What),
     Toggle(What),
     Close,

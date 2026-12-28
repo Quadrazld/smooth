@@ -8,6 +8,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::*;
+use windows::Win32::UI::Input::*;
 
 /// A piece of a device that is there now, by its path.
 #[derive(Clone, Debug, PartialEq)]
@@ -129,40 +130,73 @@ impl Talk {
     }
 }
 
-/// The batteries of the devices that have their own receiver and whose language is known. Each is asked once, nothing is ever set.
-pub fn batteries() -> Vec<Reading> {
-    // A mouse that has to wake up first takes about 0.7 s.
-    const SOON: Duration = Duration::from_millis(1000);
-    let mut out = vec![];
-    if let Some(p) = find(STEELSERIES, NOVA_7_GEN_2, "mi_03").first() {
-        let heard = match Talk::open(p).ok().filter(|t| t.usage == (0xffc0, 1)).map(|t| t.ask(&NOVA_ASK, nova_answers, SOON)) {
-            Some(Some(r)) => nova(&r).map_or(Heard::Nothing, Heard::Power),
-            Some(None) => Heard::Silence,
-            None => Heard::Nothing,
-        };
-        out.push(Reading { id: "nova-7-gen-2".into(), name: "Arctis Nova 7 Gen 2".into(), kind: Kind::Headset, heard });
+// Of the devices that have their own receiver, those whose language is known. They are only asked, nothing is ever set.
+
+// One that has to wake up first takes about 0.7 s.
+const SOON: Duration = Duration::from_millis(1000);
+
+/// The battery of the headset; `None` without its receiver.
+pub fn headset() -> Option<Reading> {
+    let all = find(STEELSERIES, NOVA_7_GEN_2, "mi_03");
+    let heard = match Talk::open(all.first()?).ok().filter(|t| t.usage == (0xffc0, 1)).map(|t| t.ask(&NOVA_ASK, nova_answers, SOON)) {
+        Some(Some(r)) => nova(&r).map_or(Heard::Nothing, Heard::Power),
+        Some(None) => Heard::Silence,
+        None => Heard::Nothing,
+    };
+    Some(Reading { id: "nova-7-gen-2".into(), name: "Arctis Nova 7 Gen 2".into(), kind: Kind::Headset, heard })
+}
+/// The battery of the mouse; `None` without its receiver. A question wakes it, so with `ask` off it is left in peace and counts as silent.
+pub fn mouse(ask: bool) -> Option<Reading> {
+    let all = find(LOGITECH, G_PRO_RECEIVER, "mi_02&col02");
+    let place = all.first()?;
+    let heard = if ask { ask_mouse(place) } else { Heard::Silence };
+    Some(Reading { id: "g-pro-wireless".into(), name: "G PRO Wireless".into(), kind: Kind::Mouse, heard })
+}
+fn ask_mouse(p: &Place) -> Heard {
+    let Some(t) = Talk::open(p).ok().filter(|t| t.usage == (0xff00, 2)) else { return Heard::Nothing };
+    for f in Feature::ALL {
+        let ask = f.find();
+        // The receiver drops a question that comes while another program asks, so there is a second try.
+        // Silence after that means it is asleep: it would not answer the other questions either.
+        let once = || t.ask(&ask, |r| hidpp_answers(&ask, r), SOON);
+        let Some(r) = once().or_else(once) else { return Heard::Silence };
+        if let Some(at) = hidpp_place(&ask, &r) {
+            let ask = f.ask(at);
+            return match t.ask(&ask, |r| hidpp_answers(&ask, r), SOON) {
+                Some(r) => f.read(&r).map_or(Heard::Nothing, Heard::Power),
+                None => Heard::Silence,
+            };
+        }
     }
-    if let Some(p) = find(LOGITECH, G_PRO_RECEIVER, "mi_02&col02").first() {
-        let heard = Talk::open(p).ok().filter(|t| t.usage == (0xff00, 2)).map_or(Heard::Nothing, |t| {
-            for f in Feature::ALL {
-                let ask = f.find();
-                // The receiver drops a question that comes while another program asks, so there is a second try.
-                // Silence after that means it is asleep: it would not answer the other questions either.
-                let once = || t.ask(&ask, |r| hidpp_answers(&ask, r), SOON);
-                let Some(r) = once().or_else(once) else { return Heard::Silence };
-                if let Some(at) = hidpp_place(&ask, &r) {
-                    let ask = f.ask(at);
-                    return match t.ask(&ask, |r| hidpp_answers(&ask, r), SOON) {
-                        Some(r) => f.read(&r).map_or(Heard::Nothing, Heard::Power),
-                        None => Heard::Silence,
-                    };
-                }
-            }
-            Heard::Nothing
-        });
-        out.push(Reading { id: "g-pro-wireless".into(), name: "G PRO Wireless".into(), kind: Kind::Mouse, heard });
+    Heard::Nothing
+}
+
+/// Let a window of this program hear of every move of a mouse as `WM_INPUT`, or stop that. Nothing is sent to the mouse for it.
+pub fn listen(window: isize, on: bool) {
+    let (flags, target) = if on { (RIDEV_INPUTSINK, HWND(window as _)) } else { (RIDEV_REMOVE, HWND::default()) };
+    // Page and number of all mice.
+    let mice = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: flags, hwndTarget: target };
+    unsafe {
+        let _ = RegisterRawInputDevices(&[mice], size_of::<RAWINPUTDEVICE>() as u32);
     }
-    out
+}
+/// Does this `WM_INPUT` come from the mouse whose battery we know how to ask for? Then it is awake.
+pub fn stirred(input: isize) -> bool {
+    unsafe {
+        let mut h = RAWINPUTHEADER::default();
+        let head = size_of::<RAWINPUTHEADER>() as u32;
+        let mut n = head;
+        if GetRawInputData(HRAWINPUT(input as _), RID_HEADER, Some((&raw mut h).cast()), &mut n, head) != head || h.hDevice.is_invalid() {
+            return false;
+        }
+        let mut name = [0u16; 300];
+        let mut n = name.len() as u32;
+        let got = GetRawInputDeviceInfoW(Some(h.hDevice), RIDI_DEVICENAME, Some(name.as_mut_ptr().cast()), &mut n);
+        got != u32::MAX && of_mouse(&String::from_utf16_lossy(&name[..(got as usize).min(name.len())]))
+    }
+}
+fn of_mouse(path: &str) -> bool {
+    path.to_lowercase().contains(&format!("vid_{LOGITECH:04x}&pid_{G_PRO_RECEIVER:04x}"))
 }
 
 #[cfg(test)]
@@ -177,5 +211,11 @@ mod tests {
         let mouse = r"\\?\hid#vid_046d&pid_c539&mi_02&col02#8&235dfeeb&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
         assert!(ours(mouse, "vid_046d&pid_c539", "mi_02&col02") && !ours(mouse, "vid_046d&pid_c539", "mi_02"));
         assert!(!ours("", "vid_046d&pid_c539", ""));
+    }
+    #[test]
+    fn only_its_own_moves_wake_the_question() {
+        assert!(of_mouse(r"\\?\HID#VID_046D&PID_C539&MI_01&Col01#8&1cda8a3&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}"));
+        // The one the maker's program makes up, and none.
+        assert!(!of_mouse(r"\\?\HID#VID_046D&PID_C232#2&1#{378de44c-56ef-11d1-bc8c-00a0c91405dd}") && !of_mouse(""));
     }
 }

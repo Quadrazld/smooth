@@ -60,7 +60,9 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Rates(Option<Rates>),
-    Batteries(Vec<Reading>),
+    /// And whether somebody wanted to know.
+    Batteries(Vec<Reading>, bool),
+    Mouse(Reading),
     /// The song that was asked about, under the names it was asked by; `None` if nobody could be reached.
     Lyrics(Vec<Song>, Option<Kept>),
     Limits(Vec<Plan>, Found),
@@ -424,15 +426,25 @@ pub fn keep_late(s: &Song, late: i32) -> std::io::Result<()> {
 }
 
 /// Ask the devices around this computer how much is left in them.
-pub fn batteries(link: &Link) {
+/// The mouse only if somebody wants to know, as it may sleep; otherwise its turn comes with `mouse`.
+pub fn batteries(link: &Link, wanted: bool) {
     let link = link.clone();
     thread("batteries", move || {
-        let own = os::hid::batteries();
+        let own = os::hid::headset().into_iter().chain(os::hid::mouse(wanted));
         let paired = os::net::paired().into_iter().filter_map(|d| {
             let power = Power { percent: d.battery?, exact: true, charging: false };
             Some(Reading { id: d.id, name: d.name.trim().into(), kind: d.kind, heard: Heard::Power(power) })
         });
-        link.send(Msg::Batteries(own.into_iter().chain(paired).collect()))
+        link.send(Msg::Batteries(own.chain(paired).collect(), wanted))
+    });
+}
+/// Ask the mouse alone, now that it is awake.
+pub fn mouse(link: &Link) {
+    let link = link.clone();
+    thread("mouse", move || {
+        if let Some(r) = os::hid::mouse(true) {
+            link.send(Msg::Mouse(r));
+        }
     });
 }
 

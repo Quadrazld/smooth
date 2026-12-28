@@ -74,7 +74,7 @@ fn main() {
                     println!("{d:?}");
                 }
                 println!("bluetooth {:?}", t.elapsed());
-                for r in hid::batteries() {
+                for r in hid::headset().into_iter().chain(hid::mouse(true)) {
                     println!("{r:?}");
                 }
             }

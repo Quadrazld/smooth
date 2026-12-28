@@ -261,10 +261,11 @@ the two sides of a phone by the container Windows puts them in. The battery serv
 
 Receivers are asked over HID, by `platform/hid.rs`. Only the products named there are opened, each for a moment, and only questions are sent: `00 b0` to the Arctis Nova 7 Gen 2,
 and over HID++ to the G PRO Wireless where its battery feature is, then what it says. That mouse has only 0x1001, the voltage; the percentage is worked out with the curve
-from Linux, so the bubble shows its bars instead. The maker's program hears the same answers, so each question carries a number of its own: an answer does not say what was asked, and taken for that of another it would lead astray. Only the first function of a feature is used, which only tells.
-A mouse that rests stays silent; its last level counts for a quarter of an hour.
+from Linux, so the bubble says “about”; the maker's program may use another curve and differ by a little. The maker's program hears the same answers, so each question carries a number of its own: an answer does not say what was asked, and taken for that of another it would lead astray. Only the first function of a feature is used, which only tells.
+A question wakes a mouse that sleeps. So when it is its turn nothing is sent: Smooth listens for its next move, which Windows reports by device, asks then, and stops listening.
+Its last level counts for a quarter of an hour.
 
-Once a minute is enough, and only while the island is on a screen that is on. The word about a low battery comes from the same look, so there is none without the island.
+Every five minutes is enough, and only while the island is on a screen that is on. Its menu can ask sooner, ten seconds after the last time at the earliest, and says what it found. The word about a low battery comes from the same look, so there is none without the island.
 
 ## Uninstalling
 
