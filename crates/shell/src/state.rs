@@ -121,6 +121,8 @@ pub enum Field {
     Calendar,
     /// The address of the bridge of Philips Hue.
     Hue,
+    /// The addresses of lights of Govee.
+    Govee,
     /// The number of the application at Discord.
     Discord,
     /// A file or address with limits.
@@ -315,6 +317,10 @@ pub struct Lamps {
     pub govee: Option<smooth_core::hue::Home>,
     /// Another program is talking to them.
     pub govee_taken: bool,
+    /// Nobody was found, and the firewall may be why.
+    pub govee_stopped: bool,
+    /// What was typed is not an address at home.
+    pub govee_odd: bool,
     /// The group whose lights are shown.
     pub open: Option<String>,
 }

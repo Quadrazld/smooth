@@ -268,7 +268,9 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
-    /// Ask GitHub for new versions.
+    /// Ask GitHub for new versions now and then, without anybody pressing the button. It is written under another name than in the original,
+    /// where it is on from the start and so in the files of those who never chose it.
+    #[serde(rename = "look_for_updates")]
     pub updates: bool,
 }
 
@@ -528,6 +530,8 @@ pub struct HueCfg {
 #[serde(default)]
 pub struct GoveeCfg {
     pub on: bool,
+    /// Where they are, as typed, if they are not found by themselves; `govee::addresses` reads it.
+    pub addresses: String,
 }
 
 /// The words of the song that is playing. Whoever has them is told what is playing, so nothing is asked unless this is on.
@@ -590,7 +594,7 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: true,
+            updates: false,
         }
     }
 }

@@ -16,7 +16,7 @@ use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, 
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::jumplist::{self, Entry, Section};
-use smooth_core::release::{Memory, News, Version, UPDATES};
+use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
@@ -212,6 +212,8 @@ pub struct App {
     rates_last: Option<Instant>,
     /// So many in a row were in vain.
     rates_tries: usize,
+    /// There were some since the start; those of before do not count.
+    rates_new: bool,
     /// Somebody wants to hear what came of it.
     tell_rates: bool,
     /// The same for the batteries of devices.
@@ -357,6 +359,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.rates = store::load::<Option<smooth_core::rates::Rates>>(&file(jobs::RATES_FILE)).filter(|r| r.sound());
         st.battery = power::battery();
         st.lamps.paired = file(HUE_KEY).exists();
         st.voice.saved = file(DISCORD_KEY).exists();
@@ -394,6 +397,7 @@ impl App {
             rates_due: Instant::now(),
             rates_last: None,
             rates_tries: 0,
+            rates_new: false,
             tell_rates: false,
             batteries_due: Instant::now(),
             tell_batteries: false,
@@ -556,12 +560,13 @@ impl App {
         let open = self.visible && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights));
         if !open || !self.st.cfg.govee.on {
             if self.govee.take().is_some() {
-                (self.st.lamps.govee, self.st.lamps.govee_taken) = (None, false);
+                (self.st.lamps.govee, self.st.lamps.govee_taken, self.st.lamps.govee_stopped) = (None, false, false);
             }
         } else if self.govee.is_none() {
             self.govee_number = self.govee_number.wrapping_add(1);
+            let typed = smooth_core::govee::addresses(&self.st.cfg.govee.addresses).unwrap_or_default();
             let (n, link) = (self.govee_number, std::sync::Mutex::new(self.link.clone()));
-            self.govee = Some(os::govee::open(std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Govee(n, h)))));
+            self.govee = Some(os::govee::open(typed, std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Govee(n, h)))));
         }
     }
     fn govee_said(&mut self, h: os::govee::Heard) {
@@ -574,6 +579,7 @@ impl App {
                 self.st.lamps.govee = Some(new);
             }
             os::govee::Heard::Taken => self.st.lamps.govee_taken = true,
+            os::govee::Heard::Stopped => self.st.lamps.govee_stopped = true,
         }
         self.dirty |= topic::LAMPS;
     }
@@ -1296,7 +1302,7 @@ impl App {
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
-                if UPDATES && self.st.cfg.general.updates && !self.st.update.busy() {
+                if self.st.cfg.general.updates && !self.st.update.busy() {
                     crate::update::look(&self.link);
                     self.after(Tick::Update, LOOK);
                 }
@@ -1788,7 +1794,7 @@ impl App {
             Msg::Rates(Some(r)) => {
                 let said = r.said();
                 (st.rates, st.rates_asked, st.rates_failed) = (Some(r), false, false);
-                self.rates_tries = 0;
+                (self.rates_tries, self.rates_new) = (0, true);
                 self.dirty |= topic::RATES;
                 if std::mem::take(&mut self.tell_rates) {
                     self.say("Kurlar yenilendi", &said);
@@ -1797,7 +1803,7 @@ impl App {
             Msg::Rates(None) => {
                 (st.rates_asked, st.rates_failed) = (false, true);
                 // Old prices will do for a while.
-                if let Some(w) = smooth_core::rates::wait(self.rates_tries).filter(|_| st.rates.is_none()) {
+                if let Some(w) = smooth_core::rates::wait(self.rates_tries).filter(|_| !self.rates_new) {
                     self.rates_again(w);
                 }
                 self.rates_tries += 1;
@@ -2513,10 +2519,18 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Hue, &c.hue.address), (Field::Discord, &c.discord.client_id)] {
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::Font, &c.look.font),
+                    (Field::Github, &c.feeds.github),
+                    (Field::Hue, &c.hue.address),
+                    (Field::Govee, &c.govee.addresses),
+                    (Field::Discord, &c.discord.client_id),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 (self.st.voice.odd_id, self.st.voice.said) = (false, "");
+                self.st.lamps.govee_odd = false;
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }
@@ -2912,8 +2926,6 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
-            // A click on it would ask what is new.
-            Some(News::Updated) if !UPDATES => {}
             Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
             Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
@@ -2928,7 +2940,7 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
-        if UPDATES && !self.st.update.busy() {
+        if !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);

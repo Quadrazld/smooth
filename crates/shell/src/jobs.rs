@@ -392,9 +392,18 @@ pub fn pair(link: &Link, at: smooth_core::hue::Lan) {
     let link = link.clone();
     thread("hue", move || link.send(Msg::Paired(os::hue::pair(at))));
 }
+/// The last prices there were.
+pub const RATES_FILE: &str = "rates.json";
 pub fn rates(link: &Link) {
     let link = link.clone();
-    thread("rates", move || link.send(Msg::Rates(os::web::get(rates::SOURCE).ok().and_then(|j| rates::read(&j)))));
+    thread("rates", move || {
+        let new = rates::SOURCES.iter().find_map(|s| rates::read(&os::web::get(s).ok()?));
+        if new.is_some() {
+            // To have something to show after the next start, whether anybody answers by then or not.
+            let _ = smooth_core::store::save(&os::util::data_dir().join(RATES_FILE), &new);
+        }
+        link.send(Msg::Rates(new));
+    });
 }
 
 fn lyrics_file(s: &Song) -> PathBuf {

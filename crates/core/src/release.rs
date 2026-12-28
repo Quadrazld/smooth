@@ -3,11 +3,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-/// Whether this copy looks for new versions and offers to install them. It has things of its own that a release of the
-/// original does not, and that one would take its place. So here nobody is asked and nothing is fetched.
-pub const UPDATES: bool = false;
-/// Where releases come from.
-pub const REPO: &str = "fursonek/smooth";
+/// Where releases come from, and the only place they may come from. This copy has things of its own that a release of the original
+/// (fursonek/smooth) does not, and that one would take its place: do not take its line over from there. A test watches over this.
+pub const REPO: &str = "Quadrazld/smooth";
 /// The file of a release that is the program.
 const FILE: &str = "smooth.exe";
 /// Nothing this program has a reason to be bigger than.
@@ -62,8 +60,9 @@ pub fn read(json: &str) -> Option<Release> {
     }
     let file = v.get("assets")?.as_array()?.iter().find(|a| text(a, "name") == FILE)?;
     let digest = text(file, "digest").to_lowercase();
+    let tag = text(&v, "tag_name");
     let r = Release {
-        version: Version::parse(&text(&v, "tag_name"))?,
+        version: Version::parse(&tag)?,
         notes: notes(&text(&v, "body")),
         url: text(file, "browser_download_url"),
         api: text(file, "url"),
@@ -71,9 +70,9 @@ pub fn read(json: &str) -> Option<Release> {
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
+    let ours = r.url == format!("https://github.com/{REPO}/releases/download/{tag}/{FILE}")
         && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
-        && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
+        && r.page == format!("https://github.com/{REPO}/releases/tag/{tag}");
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
     (ours && whole).then_some(r)
 }
@@ -158,12 +157,12 @@ mod tests {
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/fursonek/smooth/releases/tag/v0.3.0",
+            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/Quadrazld/smooth/releases/tag/v0.3.0",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
                 "name": "smooth.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/fursonek/smooth/releases/assets/1",
-                "browser_download_url": "https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe",
+                "url": "https://api.github.com/repos/Quadrazld/smooth/releases/assets/1",
+                "browser_download_url": "https://github.com/Quadrazld/smooth/releases/download/v0.3.0/smooth.exe",
             }],
         });
         change(&mut v);
@@ -195,9 +194,30 @@ mod tests {
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/fursonek/smooth-shell/releases/download/v0.3.0/smooth.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/Quadrazld/smooth-shell/releases/download/v0.3.0/smooth.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/Quadrazld/smooth/releases/download/v0.3.0/smooth.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
+    }
+    /// The original numbers its versions as it likes, and also calls its program smooth.exe. It must never get here, in whole or in part.
+    #[test]
+    fn the_original_is_not_ours() {
+        assert_eq!(REPO, "Quadrazld/smooth");
+        assert!(answer(|_| {}).is_some());
+        let theirs = |v: &Value| Value::from(v.as_str().unwrap().replace(REPO, "fursonek/smooth"));
+        let page = |v: &mut Value| v["html_url"] = theirs(&v["html_url"]);
+        let file = |v: &mut Value, k: &str| v["assets"][0][k] = theirs(&v["assets"][0][k]);
+        assert_eq!(answer(|v| page(v)), None);
+        assert_eq!(answer(|v| file(v, "url")), None);
+        assert_eq!(answer(|v| file(v, "browser_download_url")), None);
+        let all = |v: &mut Value| {
+            page(v);
+            file(v, "url");
+            file(v, "browser_download_url");
+            v["tag_name"] = "v99.0.0".into();
+        };
+        assert_eq!(answer(all), None);
+        // Nor the file of another version than the one it is offered as.
+        assert_eq!(answer(|v| v["tag_name"] = "v0.4.0".into()), None);
     }
     #[test]
     fn told_once() {

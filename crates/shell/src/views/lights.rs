@@ -67,7 +67,13 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
         Some(Trouble::Refused) => "Köprü bizi tanımıyor",
         Some(Trouble::Busy | Trouble::Odd) => "Köprüden anlaşılır yanıt gelmedi",
         None if k.govee_taken => "Govee meşgul",
-        None if k.govee.as_ref().is_some_and(|h| h.groups.is_empty()) => "Govee bulunamadı",
+        None if k.govee.as_ref().is_some_and(|h| h.groups.is_empty()) => {
+            if k.govee_stopped {
+                "Güvenlik duvarı Govee'yi engelliyor olabilir"
+            } else {
+                "Govee bulunamadı"
+            }
+        }
         None => "",
     };
     let some = k.groups().next().is_some();
@@ -86,7 +92,9 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
             (false, ..) => ui.empty(top, g::LAMP, "Işıklar henüz bağlı değil", "Ayarlarda Hue'yu eşleştir ya da Govee'yi aç"),
             (_, true, _) => ui.empty(top, g::OFFLINE, "Govee'yi başka bir program kullanıyor", "Kapatıp bu paneli yeniden aç"),
             (_, _, None) => return ui.empty(a, g::LAMP, "Govee ışıkları aranıyor…", ""),
-            _ => ui.empty(top, g::OFFLINE, "Govee ışığı bulunamadı", "LAN Control açık mı, aynı ağda mı?"),
+            _ if k.govee_stopped => ui.empty(top, g::SHIELD, "Güvenlik duvarı engelliyor olabilir", "Windows'ta Smooth'a ağ izni ver"),
+            _ if !ui.st.cfg.govee.addresses.is_empty() => ui.empty(top, g::OFFLINE, "Yazdığın adres yanıt vermedi", "Adres doğru mu, LAN Control açık mı?"),
+            _ => ui.empty(top, g::OFFLINE, "Govee ışığı bulunamadı", "IP adresini ayarlara elle yazabilirsin"),
         }
         return settings(ui, foot);
     }

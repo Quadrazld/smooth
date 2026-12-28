@@ -18,6 +18,9 @@ impl Lan {
     pub fn read(s: &str) -> Option<Lan> {
         s.trim().parse().ok().filter(|a: &Ipv4Addr| a.is_private() || a.is_link_local()).map(Lan)
     }
+    pub fn ip(self) -> Ipv4Addr {
+        self.0
+    }
 }
 impl fmt::Display for Lan {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {

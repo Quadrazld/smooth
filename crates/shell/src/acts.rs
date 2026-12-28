@@ -469,7 +469,6 @@ impl App {
             Act::LookForUpdate => self.look_for_update(),
             Act::AskBatteries => self.ask_batteries(),
             Act::AskRates => self.ask_rates(),
-            Act::Update if !smooth_core::release::UPDATES => {}
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
@@ -708,7 +707,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::Hue | Field::Discord => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Hue | Field::Govee | Field::Discord => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -722,6 +721,14 @@ impl App {
                 if self.st.cfg.hue.address != t {
                     self.st.lamps.said = "";
                     self.set(|c| c.hue.address = t);
+                }
+            }
+            Field::Govee => {
+                self.st.lamps.govee_odd = smooth_core::govee::addresses(&t).is_none();
+                self.dirty |= topic::LAMPS;
+                if !self.st.lamps.govee_odd && self.st.cfg.govee.addresses != t {
+                    // Whoever types where they are wants them.
+                    self.set(|c| (c.govee.on, c.govee.addresses) = (c.govee.on || !t.is_empty(), t));
                 }
             }
             Field::Discord => {

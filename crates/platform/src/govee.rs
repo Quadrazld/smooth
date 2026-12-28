@@ -1,11 +1,16 @@
 //! The way to lights of Govee: small packets in the network at home. They answer to a port of ours that is always the same.
+use crate::util::reg_values;
 use crate::Post;
-use smooth_core::govee::{ask, orders, read, scan, Lamps, LONGEST};
+use smooth_core::govee::{ask, orders, read, scan, stops, Lamps, LONGEST};
 use smooth_core::hue::{Change, Home, Lan, Queue, Target};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::os::windows::io::AsRawSocket;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
+use windows::Win32::NetworkManagement::IpHelper::{GetIpAddrTable, MIB_IPADDRROW_XP, MIB_IPADDRTABLE};
+use windows::Win32::Networking::WinSock::{setsockopt, IPPROTO_IP, IP_MULTICAST_IF, SOCKET};
+use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 
 /// Where they listen for the question who is there, where they answer, and where they take orders.
 #[derive(Clone, Copy)]
@@ -25,6 +30,8 @@ pub enum Heard {
     Home(Home),
     /// Another program has the port they answer to.
     Taken,
+    /// The firewall of Windows has a rule against what comes in for us. Said before the empty home.
+    Stopped,
 }
 enum Order {
     Do(Target, Change),
@@ -50,10 +57,11 @@ const SETTLE: Duration = Duration::from_millis(900);
 /// Packets get lost, so the question is repeated soon, and then now and then for one that was just plugged in.
 const SCANS: [u64; 3] = [700, 1500, 10_000];
 
-pub fn open(post: Post<Heard>) -> Line {
-    start(if std::env::var_os("SMOOTH_TEST").is_some() { TEST } else { GOVEE }, post)
+/// Also those at the addresses in `typed`, which may not hear a question to all.
+pub fn open(typed: Vec<Lan>, post: Post<Heard>) -> Line {
+    start(if std::env::var_os("SMOOTH_TEST").is_some() { TEST } else { GOVEE }, typed, post)
 }
-fn start(p: Ports, post: Post<Heard>) -> Line {
+fn start(p: Ports, typed: Vec<Lan>, post: Post<Heard>) -> Line {
     let (tx, rx) = channel();
     let packets = tx.clone();
     std::thread::spawn(move || {
@@ -61,7 +69,7 @@ fn start(p: Ports, post: Post<Heard>) -> Line {
         let over = AtomicBool::new(false);
         std::thread::scope(|s| {
             s.spawn(|| listen(&socket, &over, p, &packets));
-            serve(&socket, p, &rx, &post);
+            serve(&socket, p, typed, &rx, &post);
             over.store(true, Ordering::Relaxed);
             // It waits for a packet, so it gets one.
             let _ = socket.send_to(b"", (Ipv4Addr::LOCALHOST, p.here));
@@ -77,6 +85,7 @@ fn bind(p: Ports) -> Option<UdpSocket> {
         UdpSocket::bind((from, p.here)).ok()
     })?;
     socket.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
+    let _ = socket.set_broadcast(true);
     if p.group.is_multicast() {
         let _ = socket.join_multicast_v4(&p.group, &Ipv4Addr::UNSPECIFIED);
     }
@@ -106,12 +115,53 @@ fn listen(s: &UdpSocket, over: &AtomicBool, p: Ports, tx: &Sender<Order>) {
         }
     }
 }
-fn serve(s: &UdpSocket, p: Ports, rx: &Receiver<Order>, post: &Post<Heard>) {
-    let to = |at: Lan, text: &str| {
-        let ip = if p.group.is_loopback() { p.group.to_string() } else { at.to_string() };
-        if let Ok(ip) = ip.parse::<Ipv4Addr>() {
-            let _ = s.send_to(text.as_bytes(), (ip, p.lamp));
+/// Our addresses in networks at home, each with the one that reaches everybody there.
+fn networks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
+    let mut n = 0;
+    unsafe {
+        let _ = GetIpAddrTable(None, &mut n, false);
+        // Aligned as the table wants it.
+        let mut b = vec![0u32; n as usize / 4 + 1];
+        if GetIpAddrTable(Some(b.as_mut_ptr() as *mut MIB_IPADDRTABLE), &mut n, false) != 0 {
+            return vec![];
         }
+        // SAFETY: Windows has filled the buffer with a count and that many rows, and said that they fit.
+        let rows = std::slice::from_raw_parts(b.as_ptr().add(1) as *const MIB_IPADDRROW_XP, b[0] as usize);
+        let ip = |v: u32| Ipv4Addr::from(v.to_ne_bytes());
+        rows.iter().map(|r| (ip(r.dwAddr), ip(r.dwAddr | !r.dwMask))).filter(|a| a.0.is_private()).collect()
+    }
+}
+/// Ask everybody. Windows sends such a question into one network only, which may be that of a VPN or a virtual machine, so it is asked in
+/// each. Some routers do not pass it on, but do pass on what goes to all.
+fn call(s: &UdpSocket, p: Ports, typed: &[Lan]) {
+    let question = scan();
+    let send = |to: Ipv4Addr| drop(s.send_to(question.as_bytes(), (to, p.scan)));
+    if p.group.is_multicast() {
+        for (own, all) in networks() {
+            unsafe { setsockopt(SOCKET(s.as_raw_socket() as usize), IPPROTO_IP.0, IP_MULTICAST_IF, Some(&own.octets())) };
+            send(p.group);
+            send(all);
+        }
+    } else {
+        send(p.group);
+    }
+    typed.iter().for_each(|a| send(home(*a, p)));
+}
+fn home(at: Lan, p: Ports) -> Ipv4Addr {
+    if p.group.is_loopback() {
+        Ipv4Addr::LOCALHOST
+    } else {
+        at.ip()
+    }
+}
+const RULES: &str = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules";
+fn stopped() -> bool {
+    let exe = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
+    reg_values(HKEY_LOCAL_MACHINE, RULES).iter().any(|r| stops(r, &exe))
+}
+fn serve(s: &UdpSocket, p: Ports, typed: Vec<Lan>, rx: &Receiver<Order>, post: &Post<Heard>) {
+    let to = |at: Lan, text: &str| {
+        let _ = s.send_to(text.as_bytes(), (home(at, p), p.lamp));
     };
     let change = |lamps: &Lamps, t: &Target, c: Change| {
         if let Some(at) = lamps.at(match t {
@@ -120,7 +170,8 @@ fn serve(s: &UdpSocket, p: Ports, rx: &Receiver<Order>, post: &Post<Heard>) {
             orders(c).iter().for_each(|o| to(at, o));
         }
     };
-    let (mut lamps, mut queue, mut told) = (Lamps::default(), Queue::default(), None);
+    let (mut lamps, mut queue, mut told) = (Lamps::new(typed), Queue::default(), None);
+    let mut looked = false;
     let (mut again, mut look, mut scans) = (Instant::now(), Instant::now() + LOOK, 0);
     loop {
         let now = Instant::now();
@@ -150,7 +201,7 @@ fn serve(s: &UdpSocket, p: Ports, rx: &Receiver<Order>, post: &Post<Heard>) {
             look = now + SETTLE;
         }
         if now >= again {
-            let _ = s.send_to(scan().as_bytes(), (p.group, p.scan));
+            call(s, p, lamps.typed());
             again = now + Duration::from_millis(SCANS[scans.min(SCANS.len() - 1)]);
             scans += 1;
         }
@@ -162,6 +213,9 @@ fn serve(s: &UdpSocket, p: Ports, rx: &Receiver<Order>, post: &Post<Heard>) {
             let home = lamps.home();
             if home.groups.is_empty() && told.as_ref() != Some(&home) {
                 told = Some(home.clone());
+                if !std::mem::replace(&mut looked, true) && stopped() {
+                    post(Heard::Stopped);
+                }
                 post(Heard::Home(home));
             }
         }
@@ -177,9 +231,12 @@ mod tests {
         Ports { group: Ipv4Addr::LOCALHOST, scan: n, here: n + 1, lamp: n + 2 }
     }
     fn line(p: Ports) -> (Line, Receiver<Heard>) {
+        line_to(p, vec![])
+    }
+    fn line_to(p: Ports, typed: Vec<Lan>) -> (Line, Receiver<Heard>) {
         let (tx, rx) = channel();
         let tx = std::sync::Mutex::new(tx);
-        (start(p, Arc::new(move |h| drop(tx.lock().unwrap().send(h)))), rx)
+        (start(p, typed, Arc::new(move |h| drop(tx.lock().unwrap().send(h)))), rx)
     }
     fn hear(s: &UdpSocket) -> String {
         let mut b = [0; 500];
@@ -216,6 +273,47 @@ mod tests {
         let (_again, rx) = line(p);
         assert!(hear(&door).contains("scan"));
         assert!(rx.try_recv().is_err());
+    }
+    /// Nobody is at the address of the group, as behind a router that keeps the question to itself.
+    #[test]
+    fn finds_one_by_its_address_alone() {
+        let p = Ports { group: Ipv4Addr::new(127, 0, 0, 2), ..ports(34131) };
+        let [door, lamp] = [p.scan, p.lamp].map(|n| UdpSocket::bind((Ipv4Addr::LOCALHOST, n)).unwrap());
+        door.set_read_timeout(Some(Duration::from_millis(900))).unwrap();
+        lamp.set_read_timeout(Some(Duration::from_secs(6))).unwrap();
+        let (l, _rx) = line(p);
+        assert!(door.recv(&mut [0; 500]).is_err(), "not reached without");
+        drop(l);
+        let (_l, rx) = line_to(p, vec![Lan::read("192.168.0.1").unwrap()]);
+        assert!(hear(&door).contains("scan"));
+        // This one does not answer that, only how it is.
+        assert!(hear(&lamp).contains("devStatus"));
+        lamp.send_to(br#"{"msg":{"cmd":"devStatus","data":{"onOff":1,"brightness":30}}}"#, (Ipv4Addr::LOCALHOST, p.here)).unwrap();
+        let found = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(5)).ok()).find_map(|h| match h {
+            Heard::Home(h) if !h.groups.is_empty() => Some(h),
+            _ => None,
+        });
+        assert_eq!(found.unwrap().groups[0].name, "Govee");
+    }
+    /// Really asks in the network, at ports no lamp listens to.
+    #[test]
+    #[ignore]
+    fn asks_in_every_network() {
+        let p = Ports { group: GOVEE.group, ..ports(34141) };
+        let all = networks();
+        println!("{all:?}");
+        assert!(reg_values(HKEY_LOCAL_MACHINE, RULES).iter().filter(|r| r.contains("|Action=")).count() > 50);
+        let ear = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, p.scan)).unwrap();
+        ear.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        all.iter().for_each(|a| ear.join_multicast_v4(&p.group, &a.0).unwrap());
+        let s = bind(p).unwrap();
+        call(&s, p, &[]);
+        let mut from = vec![];
+        while let Ok((_, a)) = ear.recv_from(&mut [0; 500]) {
+            from.push(a.ip());
+        }
+        println!("{from:?}");
+        assert!(all.iter().all(|a| from.contains(&IpAddr::V4(a.0))));
     }
     #[test]
     fn says_that_nobody_answers_or_the_port_is_taken() {

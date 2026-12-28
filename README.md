@@ -4,8 +4,8 @@
 <p align="center"><a href="https://github.com/Quadrazld/smooth/releases/latest/download/smooth.exe">Windows x64 için indir</a> · <a href="https://github.com/Quadrazld/smooth/releases/latest">Bütün dosyalar</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 > **Bu, [fursonek/smooth](https://github.com/fursonek/smooth) projesinin kişisel bir sürümü.** Üzerine Philips Hue ışıkları, cihaz pilleri, döviz ve gram altın,
-> şarkı sözleri, Aeri desteği ve ekran başına adalar eklendi. Yeni bölümlerin yazıları Türkçe. Kendini güncellemez.
-> This is a personal version of the project linked above, with additions in Turkish. It does not update itself.
+> şarkı sözleri, Aeri desteği ve ekran başına adalar eklendi. Yeni bölümlerin yazıları Türkçe. Güncellemeleri yalnızca bu sayfadan alır.
+> This is a personal version of the project linked above, with additions in Turkish. Its updates come from this page only.
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -143,8 +143,9 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
-**Updates** do not come from inside in this version, since a release of the original would take its additions away. To update, download the new
-`smooth.exe`, run it with `--quit` and then with `--install`. Your settings stay.
+**Updates** come from this repository only, never from the original, whose releases would take the additions away. Press the button beside the version
+in the settings; a switch below it, off at first, looks now and then by itself. Nothing is installed without a click. Your settings stay. Versions up to 0.6.102 have no such button:
+download the new `smooth.exe`, run it with `--quit` and then with `--install`.
 
 ## What it costs
 
@@ -170,10 +171,11 @@ There is no telemetry and no account. Smooth talks to the network only for what 
 |---|---|
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
-| Exchange rates and gold | nothing about you or your computer, to [Truncgil](https://finans.truncgil.com), while the *Kurlar* island is on the bar |
+| Exchange rates and gold | nothing about you or your computer, to [Truncgil](https://finans.truncgil.com), while the *Kurlar* island is on the bar. The last prices are kept on this computer |
 | Song lyrics | artist, title and length of the song that is playing, to [LRCLIB](https://lrclib.net) and, if it does not have them, to [Unison](https://unison.betterlyrics.org); only for the players you choose. In a browser that is every video of up to 15 minutes |
 | Philips Hue | what you do to your lights, to the bridge in your own network whose address you type, while the panel of the *Işıklar* island is open; nothing beyond it |
 | Discord | nothing about you; only the permission you gave is fetched and renewed once a week at discord.com, while the *Discord* island is on. The rest is talk with the Discord program on this computer |
+| New versions | the version you have, to GitHub, when you press the button or switch it on |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
 

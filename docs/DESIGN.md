@@ -341,6 +341,9 @@ whoever answers is a card among the rooms. They answer to port 4002 and to no ot
 the network can switch them or pretend to be one. So an answer counts only from an address at home and only if it is just as described, orders go to where it came from and not to the address it names, and at most 32 are
 remembered. No order is confirmed; how a light is afterwards is asked 0.9 s later. They know their model but not the name they have in Govee's app. With `SMOOTH_TEST` other ports on this computer are used.
 
+Windows sends a question to a group into one network only, so it is asked in each network of this computer, and to everybody there as well. Lights that still do not answer can be given by their address in the settings.
+If nobody is found and the Windows firewall has a rule that blocks Smooth, the panel says that this may be why; the rules are only read.
+
 With more than one card there is one on top for all lights, of both makers. It is no group anywhere: `hue::each` says what every room and every light of Govee is told, and each goes its own way at the same time. A level makes all of
 them equally bright and lights those that are off. Zones are left out, as their lights are in a room already.
 
@@ -405,9 +408,9 @@ process means nothing. An app counts as gone when its entry is, and only then do
 
 ## Updating
 
-In this copy it is off (`UPDATES` in `core/release.rs`): a release of the original would take the place of what was added here. What follows is how it works if it is on.
+A release of the original would take the place of what was added in this copy. So only those of its own repository count (`REPO` in `core/release.rs`): the page, the address of the file and the one for those who signed in all have to be there, under the same version.
 
-`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
+`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version when the button in the settings is pressed. If the switch below it is on, it also does so 40 seconds after it starts and every six hours, and tells about each
 version once. It never installs anything by itself.
 
 A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a

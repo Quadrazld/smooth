@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.103
+
+### Yeni
+
+- Güncelleme düğmesi: Ayarlar > Hakkında > Güncellemeleri denetle. Yalnızca bu projenin sayfasından alır ve siz basmadan kurmaz.
+- Govee ışığı bulunamazsa IP adresi elle yazılabilir: Ayarlar > Hava durumu, hesaplar.
+- Govee bulunamadığında güvenlik duvarı engelliyor olabilirse panel bunu söyler.
+
+### Farklı
+
+- Govee ışıkları artık bilgisayarın bağlı olduğu bütün ağlarda aranır, VPN açıkken de.
+
+### Düzeltilen
+
+- Kurlar, site yanıt vermezse son alınan fiyatları gösterir, Smooth yeniden başlasa bile. Ayrıca sitenin ikinci adresine de sorar.
+
 ## 0.6.102
 
 ### Yeni

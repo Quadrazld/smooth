@@ -108,9 +108,11 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::Rates => st.rates.as_ref().map_or("Henüz fiyat yok".into(), |r| {
+            let today = Date::of(st.now);
+            let day = if r.of(today) { "bugün".into() } else { format!("{} itibarıyla", r.time(today)) };
             let way = |p: &Price| match p.moved() {
-                Ordering::Greater => format!(", bugün {} yükseldi", change(p.today)),
-                Ordering::Less => format!(", bugün {} düştü", change(p.today)),
+                Ordering::Greater => format!(", {day} {} yükseldi", change(p.today)),
+                Ordering::Less => format!(", {day} {} düştü", change(p.today)),
                 Ordering::Equal => String::new(),
             };
             prices(r).map(|(_, name, p)| format!("{name} {} TL{}", lira(p.sells), way(p))).join("; ")

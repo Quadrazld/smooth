@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 pub const LONGEST: usize = 2048;
 /// Whoever says to be more than that is no home.
 const MOST: usize = 32;
+/// Nobody types more than that.
+const TYPED: usize = 16;
 /// So many questions in a row without an answer, and it is gone.
 const PATIENCE: u8 = 3;
 
@@ -32,6 +34,25 @@ pub fn orders(c: Change) -> Vec<String> {
         Change::Tint(t, false) => vec![order("colorwc", t.govee())],
         Change::Tint(t, true) => vec![turn(true), order("colorwc", t.govee())],
     }
+}
+
+/// The addresses somebody has typed, for lights that are not found by themselves. `None` if one of them is not an address at home.
+pub fn addresses(s: &str) -> Option<Vec<Lan>> {
+    let mut all = vec![];
+    for a in s.split([',', ';', ' ']).filter(|a| !a.is_empty()) {
+        let a = Lan::read(a)?;
+        if !all.contains(&a) {
+            all.push(a);
+        }
+    }
+    (all.len() <= TYPED).then_some(all)
+}
+/// Does this rule of the Windows firewall, as it is kept in the registry, stop what comes in for the program? A lamp answers from a
+/// port nobody has asked, so without leave the answer never gets here. Only the rules are looked at, not whether they count in this network.
+pub fn stops(rule: &str, exe: &str) -> bool {
+    let is = |k: &str, v: &str| rule.split('|').filter_map(|p| p.split_once('=')).any(|(a, b)| a.eq_ignore_ascii_case(k) && b.to_lowercase() == v.to_lowercase());
+    let udp = is("Protocol", "17") || !rule.contains("|Protocol=");
+    !exe.is_empty() && is("Action", "Block") && is("Active", "TRUE") && is("Dir", "In") && udp && is("App", exe)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,10 +99,16 @@ struct Lamp {
     state: Option<State>,
     missed: u8,
 }
-/// Those that have answered.
+/// Those that have answered, and the addresses that were typed.
 #[derive(Default)]
-pub struct Lamps(Vec<Lamp>);
+pub struct Lamps(Vec<Lamp>, Vec<Lan>);
 impl Lamps {
+    pub fn new(typed: Vec<Lan>) -> Lamps {
+        Lamps(vec![], typed)
+    }
+    pub fn typed(&self) -> &[Lan] {
+        &self.1
+    }
     /// Where to ask next, if there is something new to know. The address is the one it came from, not the one it names.
     pub fn hear(&mut self, from: Lan, s: Said) -> Option<Lan> {
         match s {
@@ -99,6 +126,10 @@ impl Lamps {
             Said::State { on, level, can, tint } => {
                 if let Some(l) = self.0.iter_mut().find(|l| l.at == from) {
                     (l.state, l.missed) = (Some(State { on, level, can, tint }), 0);
+                } else if self.1.contains(&from) {
+                    // It takes orders but does not say who it is.
+                    let state = Some(State { on, level, can, tint });
+                    self.0.push(Lamp { id: format!("ip:{from}"), model: "Govee".into(), at: from, state, missed: 0 });
                 }
                 None
             }
@@ -108,7 +139,9 @@ impl Lamps {
     pub fn look(&mut self) -> Vec<Lan> {
         self.0.retain(|l| l.missed < PATIENCE);
         self.0.iter_mut().for_each(|l| l.missed += 1);
-        self.0.iter().map(|l| l.at).collect()
+        let known: Vec<Lan> = self.0.iter().map(|l| l.at).collect();
+        let new = self.1.iter().copied().filter(|a| !known.contains(a));
+        known.iter().copied().chain(new).collect()
     }
     pub fn at(&self, id: &str) -> Option<Lan> {
         self.0.iter().find(|l| l.id == id).map(|l| l.at)
@@ -167,6 +200,38 @@ mod tests {
         let status = br#"{"msg":{"cmd":"devStatus","data":{"onOff":1,"brightness":100,"color":{"r":255,"g":0,"b":0},"colorTemInKelvin":7200}}}"#;
         let can = Can { white: true, color: true };
         assert_eq!(read(status), Some(Said::State { on: true, level: Some(1.0), can, tint: Some(Tint::White(7200)) }));
+    }
+    #[test]
+    fn addresses_are_typed_in_many_ways() {
+        assert_eq!(addresses(" 192.168.1.23, 192.168.1.24;192.168.1.23  10.0.0.7 "), Some(vec![at(23), at(24), Lan::read("10.0.0.7").unwrap()]));
+        assert_eq!(addresses(" "), Some(vec![]));
+        for bad in ["8.8.8.8", "192.168.1", "192.168.1.23, H6076", "govee.local", "192.168.1.23:4003", "::1"] {
+            assert_eq!(addresses(bad), None, "{bad}");
+        }
+        assert_eq!(addresses(&(0..99).map(|n| format!("10.0.0.{n} ")).collect::<String>()), None);
+    }
+    #[test]
+    fn a_typed_one_is_asked_and_need_not_say_who_it_is() {
+        let mut l = Lamps::new(vec![at(2), at(3)]);
+        assert_eq!(l.look(), [at(2), at(3)]);
+        l.hear(at(2), state(true, 0.4));
+        l.hear(at(9), state(true, 0.4));
+        assert_eq!(l.home().groups.iter().map(|g| (g.id.clone(), g.name.clone())).collect::<Vec<_>>(), [("ip:192.168.1.2".to_string(), "Govee".to_string())]);
+        assert_eq!((l.at("ip:192.168.1.2"), l.look()), (Some(at(2)), vec![at(2), at(3)]));
+        // Now it does.
+        assert_eq!(l.hear(at(2), here("AA:1", "H1")), Some(at(2)));
+        l.hear(at(2), state(true, 0.4));
+        assert_eq!((l.home().groups.len(), l.home().groups[0].name.as_str()), (1, "H1"));
+    }
+    #[test]
+    fn finds_the_rule_that_stops_us() {
+        let rule = r"v2.10|Action=Block|Active=TRUE|Dir=In|Protocol=17|Profile=Public|App=C:\Users\Ayşe\Programs\Smooth\smooth.exe|Name=smooth.exe|Desc=smooth.exe|".replace(r"\\", r"\");
+        let exe = r"c:\users\ayşe\programs\smooth\SMOOTH.exe".replace(r"\\", r"\");
+        assert!(stops(&rule, &exe));
+        for (a, b) in [("Block", "Allow"), ("TRUE", "FALSE"), ("Dir=In", "Dir=Out"), ("Protocol=17", "Protocol=6"), ("smooth.exe|Name", "other.exe|Name")] {
+            assert!(!stops(&rule.replace(a, b), &exe), "{b}");
+        }
+        assert!(stops(&rule.replace("Protocol=17|", ""), &exe) && !stops(&rule, "") && !stops("", &exe) && !stops("App=|Action", ""));
     }
     #[test]
     fn odd_answers_are_nothing() {

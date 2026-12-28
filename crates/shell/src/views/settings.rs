@@ -6,7 +6,7 @@ use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
-use smooth_core::release::{Version, UPDATES};
+use smooth_core::release::Version;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -581,6 +581,9 @@ fn rows(l: &mut List, p: Page) {
             l.note("Yalnızca ev ağındaki bu adrese bağlanılır. Köprünün sertifikası eşleşirken kaydedilir ve her bağlantıda karşılaştırılır; anahtar bu bilgisayarda şifreli durur. Bağlantıyı kaldırınca buradan silinir, köprünün kendi listesinde kalır.");
             l.section("Govee");
             l.toggle("Govee ışıkları", "Işıklar adasında görünür. Govee Home'da LAN Control açık olmalı", cfg.govee.on, |c| c.govee.on ^= true);
+            let odd = st.lamps.govee_odd;
+            l.field("Işıkların IP adresleri", if odd { "Böyle olmalı: 192.168.1.23, 192.168.1.24" } else { "Boş kalabilir. Işık bulunamazsa yaz, virgülle ayır" }, Field::Govee, "192.168.1.23");
+            l.note("Adres Govee Home'da ışığın ayarlarında, LAN Control ya da Wi-Fi bölümünde yazar; orada yoksa modemin bağlı cihazlar listesinde. Model numarası gerekmez, ışık kendisi söyler.");
             l.note("Işıklar paneli açıkken ev ağında aranır; hesap gerekmez, internete çıkmaz. Windows güvenlik duvarı ilk seferde sorarsa özel ağlar için izin ver, yoksa ışıkların yanıtı gelemez. Govee'nin yerel bağlantısı şifresizdir: ağdaki her cihaz bu ışıkları yönetebilir.");
             discord(l);
         }
@@ -590,7 +593,8 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(if !UPDATES { "Siz açmadıkça hiçbir şey internete çıkmaz: hava durumu (Open-Meteo), eklediğiniz takvim adresleri, GitHub'daki herkese açık katkılar. Web aramaları tarayıcınızda açılır." } else { tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.") });
+            l.note("Siz açmadıkça hiçbir şey internete çıkmaz: hava durumu (Open-Meteo), eklediğiniz takvim adresleri, GitHub'daki herkese açık katkılar. Web aramaları tarayıcınızda açılır.");
+            l.note("Yeni sürüme yalnızca siz düğmeye basınca bakılır; isterseniz arada kendisi de bakar. Kişisel bilgi gitmez, GitHub yalnızca IP adresinizi ve Smooth'un sürümünü görür.");
             l.note("Kurlar adasını çubuğa eklerseniz dolar, euro ve gram altın fiyatları finans.truncgil.com adresinden alınır. Ada kapalıyken istek yapılmaz.");
             l.note("Şarkı sözlerini açarsanız çalan şarkının adı, sanatçısı ve süresi lrclib.net adresine, orada yoksa unison.betterlyrics.org adresine sorulur. Yalnızca seçtiğiniz uygulamalar için; tarayıcı seçiliyse 15 dakikaya kadar her video sorulur. Kapalıyken istek yapılmaz.");
             l.note("Philips Hue köprüsüyle yalnızca Işıklar paneli açıkken ve eşleştirirken konuşulur. Bağlantı ev ağınızda kalır, internete çıkmaz. Govee ışıkları için de böyle, onlar kapalıyken hiç aranmaz.");
@@ -603,7 +607,6 @@ fn rows(l: &mut List, p: Page) {
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
-                _ if !UPDATES => drop(l.row(&title, "Kişisel sürüm. Kendini güncellemez, yeni sürüm de aramaz", 0.0)),
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
                 (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
@@ -611,9 +614,7 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
-            if UPDATES {
-                l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
-            }
+            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

@@ -216,8 +216,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "lights" => What::Island(Island::Lights),
-        "lights-panel" | "lights-open" | "lights-lost" | "lights-stranger" | "lights-new" | "lights-both" | "lights-tints" | "lights-govee" | "lights-none" | "lights-taken" | "hue"
-        | "hue-pairing" | "hue-paired" => {
+        "lights-panel" | "lights-open" | "lights-lost" | "lights-stranger" | "lights-new" | "lights-both" | "lights-tints" | "lights-govee" | "lights-none" | "lights-stopped" | "lights-taken"
+        | "hue" | "hue-pairing" | "hue-paired" => {
             shine(st, name);
             match name.starts_with("hue") {
                 true => What::Settings(Page::Feeds),
@@ -421,11 +421,11 @@ fn shine(st: &mut State, how: &str) {
         light("Tezgâh", false, Some(0.6), true),
     ];
     st.cfg.hue.address = "192.168.1.20".into();
-    st.lamps.paired = !matches!(how, "lights-new" | "lights-govee" | "lights-none" | "lights-taken" | "hue" | "hue-pairing");
+    st.lamps.paired = !matches!(how, "lights-new" | "lights-govee" | "lights-none" | "lights-stopped" | "lights-taken" | "hue" | "hue-pairing");
     st.lamps.pairing = how == "hue-pairing";
     match how {
         "lights-stranger" => st.lamps.trouble = Some(os::hue::Trouble::Stranger),
-        "lights-new" | "lights-govee" | "lights-none" | "lights-taken" => {}
+        "lights-new" | "lights-govee" | "lights-none" | "lights-stopped" | "lights-taken" => {}
         _ => {
             st.lamps.home = Some(Home {
                 groups: vec![group("Mutfak", false, true, None, &[&d, &e]), group("Salon", false, true, Some(0.6), &[&a, &b, &c]), group("Okuma köşesi", true, false, Some(0.4), &[&e])],
@@ -438,12 +438,13 @@ fn shine(st: &mut State, how: &str) {
     if how == "lights-tints" {
         st.lamps.tints = Some(smooth_core::hue::Target::Group(smooth_core::hue::ALL.into()));
     }
-    if matches!(how, "lights-both" | "lights-tints" | "lights-govee" | "lights-none" | "lights-taken") {
+    if matches!(how, "lights-both" | "lights-tints" | "lights-govee" | "lights-none" | "lights-stopped" | "lights-taken") {
         st.cfg.govee.on = true;
         st.lamps.govee_taken = how == "lights-taken";
         let mut both = [group("H6076", false, true, Some(0.55), &[]), group("H619A", false, false, Some(1.0), &[])].to_vec();
         both[1].tint = Some(smooth_core::tint::Tint::Color([170, 0, 255]));
-        both.retain(|_| how != "lights-none");
+        both.retain(|_| !matches!(how, "lights-none" | "lights-stopped"));
+        st.lamps.govee_stopped = how == "lights-stopped";
         st.lamps.govee = (how != "lights-taken").then_some(Home { groups: both });
     }
     if how == "lights-open" {

@@ -71,7 +71,7 @@ fn network_answers() {
         &[r#"{"Update_Date":"2026-12-27 23:26:01","USD":{"Buying":51.6108,"Selling":51.6242},"EUR":{"Buying":55.2617,"Selling":55.2974},"CEYREKALTIN":{"Selling":9957,"Change":-0.4,"Buying":9845}}"#],
         |t| {
             if let Some(r) = rates::read(t) {
-                let _ = (r.time().len(), rates::lira(r.gram.sells), rates::percent(r.gram.today));
+                let _ = (r.time(smooth_core::date::Date::new(2026, 12, 28)).len(), rates::lira(r.gram.sells), rates::percent(r.gram.today));
             }
         },
     );
@@ -114,7 +114,7 @@ fn words_of_songs() {
 fn releases() {
     feed(
         &[
-            r##"{"tag_name":"v0.3.0","html_url":"https://github.com/fursonek/smooth/releases/tag/v0.3.0","body":"Hi\n## New\n- **a** [b](c) `d`\n  e","assets":[{"name":"smooth.exe","size":3000000,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","url":"https://api.github.com/repos/fursonek/smooth/releases/assets/1","browser_download_url":"https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe"}]}"##,
+            r##"{"tag_name":"v0.3.0","html_url":"https://github.com/Quadrazld/smooth/releases/tag/v0.3.0","body":"Hi\n## New\n- **a** [b](c) `d`\n  e","assets":[{"name":"smooth.exe","size":3000000,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","url":"https://api.github.com/repos/Quadrazld/smooth/releases/assets/1","browser_download_url":"https://github.com/Quadrazld/smooth/releases/download/v0.3.0/smooth.exe"}]}"##,
         ],
         |t| drop(release::read(t)),
     );

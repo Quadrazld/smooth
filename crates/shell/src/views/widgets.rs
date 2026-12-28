@@ -373,6 +373,8 @@ fn rates(ui: &mut Ui, mut a: Rect) {
         ui.empty(a, g::GLOBE, "Henüz fiyat yok", if st.rates_failed { "Site yanıt vermedi, yukarıdan yenileyebilirsin" } else { "Bağlantı kurulunca burada görünür" });
         return;
     };
+    let today = Date::of(st.now);
+    let day = if r.of(today) { "bugün" } else { "o gün" };
     for (sign, name, p) in prices(r) {
         let row = a.cut_top(54.0).inset(0.0, 3.0);
         ui.card(row);
@@ -388,14 +390,14 @@ fn rates(ui: &mut Ui, mut a: Rect) {
         ui.right(way, q.cut_right(16.0), 10.0, 400, col);
         let mut price = q.cut_right(110.0);
         if !way.is_empty() {
-            ui.right(&format!("bugün {}", change(p.today)), rect(price.x, price.y + 26.0, price.w, 16.0), 11.5, 400, c.faint);
+            ui.right(&format!("{day} {}", change(p.today)), rect(price.x, price.y + 26.0, price.w, 16.0), 11.5, 400, c.faint);
             price = rect(price.x, price.y + 6.0, price.w, 20.0);
         }
         ui.right(&lira(p.sells), price, 15.0, 600, c.text);
         ui.text(name, q, 13.0, 400, c.text);
     }
     let late = if st.rates_failed { ". Site şu an yanıt vermiyor" } else { "" };
-    ui.text(&format!("finans.truncgil.com, {}{late}", r.time()), a.cut_bottom(16.0), 11.5, 400, c.faint);
+    ui.text(&format!("finans.truncgil.com, {}{late}", r.time(today)), a.cut_bottom(16.0), 11.5, 400, c.faint);
 }
 
 fn github(ui: &mut Ui, mut a: Rect) {
