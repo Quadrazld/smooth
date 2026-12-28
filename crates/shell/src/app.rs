@@ -121,6 +121,8 @@ const HUE_LATE: Duration = Duration::from_millis(2500);
 const CODE: Duration = Duration::from_secs(45);
 /// How long prices are good for. The source works them out about every ten minutes.
 const RATES: Duration = Duration::from_secs(15 * 60);
+/// And not sooner again than this, however often somebody asks.
+const RATES_LEAST: Duration = Duration::from_secs(5);
 /// How often devices are asked for their battery.
 const BATTERIES: Duration = Duration::from_secs(5 * 60);
 /// And the least time between two times, however often somebody wants to know.
@@ -207,6 +209,11 @@ pub struct App {
     agents_at: Option<(u64, std::time::SystemTime)>,
     /// When the prices are to be asked for again, if somebody can see them then.
     rates_due: Instant,
+    rates_last: Option<Instant>,
+    /// So many in a row were in vain.
+    rates_tries: usize,
+    /// Somebody wants to hear what came of it.
+    tell_rates: bool,
     /// The same for the batteries of devices.
     batteries_due: Instant,
     /// Somebody asked, so the answer is said aloud, even if nothing has changed.
@@ -383,6 +390,9 @@ impl App {
             used_up: HashMap::new(),
             agents_at: None,
             rates_due: Instant::now(),
+            rates_last: None,
+            rates_tries: 0,
+            tell_rates: false,
             batteries_due: Instant::now(),
             tell_batteries: false,
             batteries_asked: None,
@@ -1181,8 +1191,10 @@ impl App {
             }
             Tick::Rates => {
                 jobs::rates(&self.link);
-                self.rates_due = Instant::now() + RATES;
+                (self.rates_last, self.rates_due) = (Some(Instant::now()), Instant::now() + RATES);
                 self.at(Tick::Rates, self.rates_due);
+                self.st.rates_asked = true;
+                self.dirty |= topic::RATES;
             }
             Tick::Lyrics => {
                 self.st.words.search = Search::Asking;
@@ -1691,12 +1703,26 @@ impl App {
                 self.dirty |= topic::GITHUB;
             }
             Msg::Rates(Some(r)) => {
-                st.rates = Some(r);
+                let said = r.said();
+                (st.rates, st.rates_asked, st.rates_failed) = (Some(r), false, false);
+                self.rates_tries = 0;
                 self.dirty |= topic::RATES;
+                if std::mem::take(&mut self.tell_rates) {
+                    self.say("Kurlar yenilendi", &said);
+                }
             }
-            // Old prices will do for a while; without any, perhaps there is no network yet.
-            Msg::Rates(None) if st.rates.is_none() => self.rates_again(Duration::from_secs(60)),
-            Msg::Rates(None) => {}
+            Msg::Rates(None) => {
+                (st.rates_asked, st.rates_failed) = (false, true);
+                // Old prices will do for a while.
+                if let Some(w) = smooth_core::rates::wait(self.rates_tries).filter(|_| st.rates.is_none()) {
+                    self.rates_again(w);
+                }
+                self.rates_tries += 1;
+                self.dirty |= topic::RATES;
+                if std::mem::take(&mut self.tell_rates) {
+                    self.say("Kurlar alınamadı", "Site yanıt vermedi, biraz sonra yeniden yenile");
+                }
+            }
             Msg::Batteries(all, wanted) => {
                 self.readings = all;
                 self.take_batteries();
@@ -2027,11 +2053,15 @@ impl App {
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let list = self.lister.list();
-        if let Some(d) = &self.discord {
-            // It has just been started, so there is no need to wait for the next try.
+        if self.discord.is_some() || self.discord_over {
+            // It has just been started, so there is no need to wait for the next try, or another one makes sense again.
             let runs = list.iter().any(|w| w.exe.rsplit('\\').next().is_some_and(|n| n.get(..7).is_some_and(|n| n.eq_ignore_ascii_case("discord"))));
             if runs && !self.discord_runs {
-                d.try_now();
+                match &self.discord {
+                    Some(d) => d.try_now(),
+                    None => self.discord_over = false,
+                }
+                self.dirty |= topic::VOICE;
             }
             self.discord_runs = runs;
         }
@@ -2613,6 +2643,19 @@ impl App {
         self.batteries_due = self.batteries_asked.map_or(now, |t| now.max(t + BATTERIES_LEAST));
         self.cancel(Tick::Batteries);
         self.at(Tick::Batteries, self.batteries_due);
+    }
+    /// The same for the prices. In their panel one sees what comes of it.
+    pub fn ask_rates(&mut self) {
+        if self.st.rates_asked {
+            return;
+        }
+        self.tell_rates = self.panel() != Some(&What::Widget(Island::Rates));
+        let now = Instant::now();
+        self.rates_due = self.rates_last.map_or(now, |t| now.max(t + RATES_LEAST));
+        self.cancel(Tick::Rates);
+        self.at(Tick::Rates, self.rates_due);
+        self.st.rates_asked = true;
+        self.dirty |= topic::RATES;
     }
     /// Say once which devices are about to run out. While nobody wants to be disturbed it waits.
     fn warn_batteries(&mut self) {

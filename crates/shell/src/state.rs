@@ -73,6 +73,8 @@ pub enum Menu {
     Bar,
     /// That of the bar, with more for the island of batteries.
     Battery,
+    /// Of the island of prices.
+    Rates,
     Power,
     /// The languages to choose from.
     Language,
@@ -169,6 +171,7 @@ pub enum Act {
     None,
     /// Ask the devices for their battery now.
     AskBatteries,
+    AskRates,
     /// Bring what is playing to the front, but never start it.
     Player,
     /// Another screen in the settings.
@@ -522,6 +525,9 @@ pub struct State {
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub rates: Option<smooth_core::rates::Rates>,
+    /// On the way, or the last try was in vain.
+    pub rates_asked: bool,
+    pub rates_failed: bool,
     /// The devices whose battery is known.
     pub gauges: Vec<smooth_core::battery::Gauge>,
     pub update: Update,
@@ -620,6 +626,8 @@ impl State {
             found: Default::default(),
             github: vec![],
             rates: None,
+            rates_asked: false,
+            rates_failed: false,
             gauges: vec![],
             update: Update::default(),
             wallpaper: None,

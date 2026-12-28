@@ -155,6 +155,8 @@ pub fn granted(client: &str, code: u32, body: &str, now: i64) -> Result<Tokens, 
             _ if code == 429 || code >= 500 => NoGrant::Later,
             Some("invalid_client" | "unauthorized_client" | "invalid_request" | "invalid_scope") => NoGrant::Setup,
             _ if code == 401 => NoGrant::Setup,
+            // Somebody else has answered, such as a page to log in to a network.
+            None => NoGrant::Later,
             _ => NoGrant::Refused,
         });
     }
@@ -200,6 +202,8 @@ pub enum Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     Client,
+    /// The same, but it has known it before.
+    Unready,
     Denied,
     /// Let in, but not to what we need.
     Scope,
@@ -231,6 +235,7 @@ impl Status {
             Status::Linked => "Ses kanalına girince ada görünür",
             Status::Trouble(w) => match w {
                 Why::Client => "Discord bu uygulama kimliğini tanımadı",
+                Why::Unready => "Discord henüz hazır değil, kendiliğinden yeniden denenecek",
                 Why::Denied => "Onaylanmadı ya da bu hesap uygulamanın sahibi veya test kullanıcısı değil",
                 Why::Scope => "Discord ses bilgisini vermedi. Yetkiyi silip yeniden dene",
                 Why::Setup => "Portalda Public Client açık, Redirect http://127.0.0.1 olmalı",
@@ -483,7 +488,7 @@ impl Talk {
         match op {
             Op::Ping => vec![Do::Say(frame(Op::Pong, body))],
             Op::Close => match v.get("code").and_then(Value::as_i64) {
-                Some(4000) => Talk::stop(Why::Client),
+                Some(4000) => self.stranger(),
                 Some(4003) => Talk::stop(Why::Ended),
                 Some(4002) => Talk::again(Why::Busy),
                 _ => vec![Do::Tell(Heard::Status(Status::Closed)), Do::HangUp(Then::Again)],
@@ -560,11 +565,20 @@ impl Talk {
             Err(NoGrant::Refused) => Talk::stop(if asked { Why::Setup } else { Why::Ended }),
         }
     }
+    /// It does not know the application. But it did when it let us in, so then it has only just started and is not online yet.
+    fn stranger(&self) -> Vec<Do> {
+        match self.goal {
+            Goal::Ask(_) => Talk::stop(Why::Client),
+            Goal::Enter(_) => Talk::again(Why::Unready),
+        }
+    }
     fn error(&mut self, cmd: &str, code: i64) -> Vec<Do> {
         match (self.stage, cmd) {
             (_, "AUTHORIZE") => Talk::stop(if code == 4007 { Why::Client } else { Why::Denied }),
             (Stage::Entering, "AUTHENTICATE") => match &self.goal {
-                _ if code == 4007 => Talk::stop(Why::Client),
+                _ if code == 4007 => self.stranger(),
+                // Nothing is wrong with the permission. Just started, Discord cannot look it up yet.
+                _ if !matches!(code, 4006 | 4009) => Talk::again(Why::Unready),
                 // It may have ended early. New ones are asked for once.
                 Goal::Enter(t) if !self.renewed => {
                     self.stage = Stage::Swapping;
@@ -1021,6 +1035,17 @@ mod tests {
         assert_eq!(read(t.swapped(Err(NoGrant::Refused), NOW)), ["Status(Trouble(Ended))", "hang up Stop"]);
     }
     #[test]
+    fn a_discord_that_has_just_started_is_asked_again() {
+        for code in [1000, 4007, 5000] {
+            let (mut t, _) = Talk::new(APP, Goal::Enter(tokens(NOW + 5)));
+            greet(&mut t);
+            assert_eq!(error(&mut t, "AUTHENTICATE", code), ["Status(Trouble(Unready))", "hang up Again"], "{code}");
+        }
+        // But whoever types a wrong number hears of it.
+        let (mut t, _) = Talk::new(APP, Goal::Ask(proof()));
+        assert_eq!(read(t.hear(Op::Close, br#"{"code": 4000}"#, NOW)), ["Status(Trouble(Client))", "hang up Stop"]);
+    }
+    #[test]
     fn answers_with_tokens_are_read() {
         let good = r#"{"access_token": "A", "token_type": "Bearer", "expires_in": 604800, "refresh_token": "R", "scope": "rpc"}"#;
         let t = granted(APP, 200, good, NOW).ok().unwrap();
@@ -1036,7 +1061,8 @@ mod tests {
             (400, r#"{"error": "invalid_request"}"#, NoGrant::Setup),
             (429, "{}", NoGrant::Later),
             (503, "<html>", NoGrant::Later),
-            (400, "x", NoGrant::Refused),
+            (400, "x", NoGrant::Later),
+            (403, "<html>", NoGrant::Later),
         ] {
             assert!(granted(APP, code, body, NOW).err() == Some(e), "{code} {body}");
         }
@@ -1225,7 +1251,7 @@ mod tests {
     fn survives_whatever_it_is_told() {
         let (mut t, _) = Talk::new(APP, Goal::Enter(tokens(NOW + 5)));
         assert_eq!(read(t.hear(Op::Ping, b"{\"a\":1}", NOW)), [r#"Pong {"a":1}"#]);
-        for (code, all) in [(4000, "Client Stop"), (4003, "Ended Stop"), (4002, "Busy Again")] {
+        for (code, all) in [(4000, "Unready Again"), (4003, "Ended Stop"), (4002, "Busy Again")] {
             let (why, then) = all.split_once(' ').unwrap();
             assert_eq!(read(t.hear(Op::Close, json!({"code": code, "message": "x"}).to_string().as_bytes(), NOW)), [format!("Status(Trouble({why}))"), format!("hang up {then}")]);
         }

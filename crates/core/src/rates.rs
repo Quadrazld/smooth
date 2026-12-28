@@ -1,6 +1,7 @@
 //! What a dollar, a euro and a gram of gold cost in lira.
 use serde_json::Value;
 use std::cmp::Ordering;
+use std::time::Duration;
 
 /// Asked without a key; one answer has all three prices, and a new one is there every few minutes.
 pub const SOURCE: &str = "https://finans.truncgil.com/v4/today.json";
@@ -29,6 +30,12 @@ pub struct Rates {
     pub stamp: String,
 }
 
+/// How long to wait after so many tries in vain while there are no prices at all: right after the start there may be no network yet.
+/// Then no more than usual, since there is a button to ask.
+pub fn wait(tries: usize) -> Option<Duration> {
+    [20, 90].get(tries).map(|s| Duration::from_secs(*s))
+}
+
 /// All three prices or nothing.
 pub fn read(json: &str) -> Option<Rates> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -41,6 +48,10 @@ pub fn read(json: &str) -> Option<Rates> {
 }
 
 impl Rates {
+    /// All three in a line.
+    pub fn said(&self) -> String {
+        format!("Dolar {}, euro {}, gram altın {} TL", lira(self.dollar.sells), lira(self.euro.sells), lira(self.gram.sells))
+    }
     /// Hour and minute of the stamp.
     pub fn time(&self) -> &str {
         self.stamp.get(11..16).unwrap_or("")
@@ -81,6 +92,10 @@ mod tests {
     fn reads_the_three_prices() {
         let r = read(&answer("23:26:01", 51.6242, 55.2974, 6018.3)).unwrap();
         assert_eq!((r.dollar.sells, r.euro.sells, r.gram.sells, r.time()), (51.6242, 55.2974, 6018.3, "23:26"));
+    }
+    #[test]
+    fn comes_back_twice_and_no_more() {
+        assert_eq!([0, 1, 2, 99].map(|n| wait(n).map(|w| w.as_secs())), [Some(20), Some(90), None, None]);
     }
     #[test]
     fn half_an_answer_is_none() {

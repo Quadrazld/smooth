@@ -291,6 +291,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-battery" => What::Menu(Menu::Battery),
+        "menu-rates" => What::Menu(Menu::Rates),
+        "rates-asked" | "rates-failed" => {
+            (st.rates_asked, st.rates_failed) = (name == "rates-asked", name == "rates-failed");
+            What::Widget(Island::Rates)
+        }
+        "rates-none" => {
+            (st.rates, st.rates_failed) = (None, true);
+            What::Widget(Island::Rates)
+        }
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),

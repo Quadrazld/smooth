@@ -341,7 +341,8 @@ All of it comes from Discord's own local RPC (`core/discord.rs` decides what is 
 They show what Discord answers, not what was clicked. Discord ties such a change to the program that made it: other programs cannot change voice settings meanwhile, and when Smooth goes, they fall back to what they were before.
 
 The line exists only while the island is on a bar and there is a permission, or while Discord asks for one. Its thread waits for the pipe and for us at once and wakes for nothing else. Without Discord it looks for
-the pipe after 30 s, then ever more seldom, down to every five minutes, and at once when a window of Discord appears. An answer that needs nobody has 15 seconds; the one to the question in Discord has no limit.
+the pipe after 30 s, then ever more seldom, down to every five minutes, and at once when a window of Discord appears.
+A Discord that has just started and is not online yet says that it does not know the application, or that the permission is no good. As it has known both before, that is a reason to try again, not to give up. An answer that needs nobody has 15 seconds; the one to the question in Discord has no limit.
 
 The application at Discord is the user's own, since `rpc` is given to unapproved applications only for their owner and testers. Smooth asks for `rpc`, `rpc.voice.read` and `rpc.voice.write`, and proves itself with PKCE instead of a
 secret, which a program anybody can read could not keep; so the application has to be a public client. The tokens are in `discord.bin`, encrypted by Windows for this user (DPAPI, `platform/vault.rs`). They are renewed a day

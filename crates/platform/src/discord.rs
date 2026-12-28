@@ -170,6 +170,8 @@ impl Serve {
             }
         }
         let mut tries = SLOW;
+        // It is there, but perhaps has only just been started. That is worth a few quick tries, once.
+        let mut met = false;
         loop {
             match Pipe::open(self.world.pipes) {
                 Some(p) => {
@@ -188,7 +190,12 @@ impl Serve {
                         End::Left => return,
                         End::Stop => return (self.post)(Heard::Over),
                         End::Now => continue,
-                        End::Again(good) => tries = if good { 0 } else { tries },
+                        End::Again(good) => {
+                            if good || !met {
+                                tries = 0;
+                            }
+                            met = !good;
+                        }
                     }
                     if asking {
                         // The question was not answered. It is not asked again without being told to.
@@ -196,7 +203,10 @@ impl Serve {
                     }
                 }
                 None if asking => return self.over(Status::Closed),
-                None => self.tell(Status::Closed),
+                None => {
+                    met = false;
+                    self.tell(Status::Closed);
+                }
             }
             match self.rx.recv_timeout((self.world.wait)(tries)) {
                 // There is nobody to switch anything.
@@ -545,6 +555,23 @@ mod tests {
         t.status(Status::Closed);
         t.line = None;
         while t.rx.recv_timeout(SOON) != Err(RecvTimeoutError::Disconnected) {}
+    }
+    #[test]
+    fn waits_for_one_that_has_just_started() {
+        const AT: &str = r"\\.\pipe\smooth-test-early-";
+        let server = std::thread::spawn(|| {
+            let mut d = Fake::wait(&format!("{AT}0"));
+            d.expect("\"v\":1");
+            d.0.write_all(&frame(Op::Close, br#"{"code":4000,"message":"Invalid Client ID"}"#)).unwrap();
+            assert!(d.hear().is_none());
+            drop(d);
+            Fake::wait(&format!("{AT}0")).let_in();
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let t = Test::new("early", AT, With::Kept, never);
+        t.status(Status::Trouble(Why::Unready));
+        t.status(Status::Linked);
+        server.join().unwrap();
     }
     #[test]
     fn gives_up_on_one_that_says_nothing_or_too_much() {

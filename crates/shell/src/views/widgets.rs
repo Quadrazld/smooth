@@ -363,9 +363,14 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
 
 fn rates(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    title(ui, &mut a, "Kurlar", "Satış, TL");
+    if !st.rates_asked {
+        ui.icon_button(rect(a.right() - 26.0, a.y - 1.0, 26.0, 26.0), g::REFRESH, "Fiyatları yenile", Act::AskRates).tip = Some("Fiyatları yenile".into());
+    }
+    let mut top = rect(a.x, a.y, a.w - 32.0, a.h);
+    title(ui, &mut top, "Kurlar", if st.rates_asked { "Yenileniyor…" } else { "Satış, TL" });
+    a.cut_top(30.0);
     let Some(r) = &st.rates else {
-        ui.empty(a, g::GLOBE, "Henüz fiyat yok", "Bağlantı kurulunca burada görünür");
+        ui.empty(a, g::GLOBE, "Henüz fiyat yok", if st.rates_failed { "Site yanıt vermedi, yukarıdan yenileyebilirsin" } else { "Bağlantı kurulunca burada görünür" });
         return;
     };
     for (sign, name, p) in prices(r) {
@@ -389,7 +394,8 @@ fn rates(ui: &mut Ui, mut a: Rect) {
         ui.right(&lira(p.sells), price, 15.0, 600, c.text);
         ui.text(name, q, 13.0, 400, c.text);
     }
-    ui.text(&format!("finans.truncgil.com, {}", r.time()), a.cut_bottom(16.0), 11.5, 400, c.faint);
+    let late = if st.rates_failed { ". Site şu an yanıt vermiyor" } else { "" };
+    ui.text(&format!("finans.truncgil.com, {}{late}", r.time()), a.cut_bottom(16.0), 11.5, 400, c.faint);
 }
 
 fn github(ui: &mut Ui, mut a: Rect) {
