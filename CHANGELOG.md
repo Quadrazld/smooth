@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.106
+
+### Yeni
+
+- Bilgisayarı belirli bir süre sonra kapatma: müzik adasını açınca odaklanma satırının altında. Kapanmadan 5 dakika ve 1 dakika önce uyarır, iptal edilebilir.
+- Kurlar için kaynak seçimi: serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayınca kaynak ve gösterilecek fiyat (alış, satış, TCMB'de efektif alış ve satış) seçilir.
+- Discord adasında sunucu ya da oda adına tıklamak Discord'u o kanalda açar, bir isme tıklamak o kişinin profilini.
+
+### Farklı
+
+- TCMB'ye günde bir kez, kurları belirledikten sonra bakılır.
+
+### Düzeltilen
+
+- Arama, müzik adasında değil Başlat düğmesinin üstünde açılır.
+
 ## 0.6.105
 
 ### Yeni
