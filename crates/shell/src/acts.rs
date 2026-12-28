@@ -433,10 +433,25 @@ impl App {
                 }
             }
             Act::Jump(index, id) => self.tell_aeri(smooth_core::aeri::jump(index, &id)),
-            Act::Shuffle => self.tell_aeri(smooth_core::aeri::shuffle()),
-            Act::Repeat(r) => self.tell_aeri(smooth_core::aeri::repeat(r)),
+            Act::Shuffle if self.st.aeri_says().is_some() => self.tell_aeri(smooth_core::aeri::shuffle()),
+            Act::Repeat(r) if self.st.aeri_says().is_some() => self.tell_aeri(smooth_core::aeri::repeat(r)),
+            // What comes of it the player says itself.
+            Act::Shuffle => {
+                if let (Some(on), _) = self.st.order() {
+                    let _ = self.to.media.send(media::Cmd::Shuffle(!on));
+                }
+            }
+            Act::Repeat(r) => {
+                let _ = self.to.media.send(media::Cmd::Repeat(r));
+            }
+            Act::Stretch => {
+                use smooth_core::config::Home;
+                self.set(|c| c.home.words = if c.home.words < (Home::WORDS_MIN + Home::WORDS_MAX) / 2.0 { Home::WORDS_MAX } else { Home::WORDS_MIN });
+                self.dirty |= topic::VIEW;
+            }
             Act::Queue(on) => {
                 self.st.queue = on;
+                self.covers_again();
                 self.dirty |= topic::VIEW;
             }
             Act::MuteApp(exe, on) => {

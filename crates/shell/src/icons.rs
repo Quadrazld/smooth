@@ -15,6 +15,9 @@ pub const LINE: &str = "line:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// The picture of a song that waits at Aeri, by its address: read from what Aeri keeps on this computer, or from what `jobs::covers` got.
+pub const SONG: &str = "song:";
+
 /// As many pictures as are kept at most, and their bytes. More than any panel shows at once, or it would never be done loading.
 pub const MOST: usize = 400;
 pub const BYTES: usize = 24 << 20;
@@ -31,6 +34,17 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     if let Some((i, p)) = key.strip_prefix(LINE).and_then(|k| k.split_once('|')) {
         return smooth_platform::jumplist::icon(p, i.parse().ok()?, 32);
+    }
+    if let Some(url) = key.strip_prefix(SONG) {
+        let dir = std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("ytm-rs").join("data").join("thumbs");
+        let small = |f: &std::path::PathBuf| std::fs::metadata(f).is_ok_and(|m| m.len() < 1 << 20);
+        return smooth_core::aeri::kept_covers(url).iter().map(|n| dir.join(n)).filter(small).find_map(|f| image::load(&f.to_string_lossy(), 96).ok()).or_else(|| {
+            let f = crate::jobs::covers_dir().join(smooth_core::aeri::small_cover(url)?.1);
+            let p = image::load(&f.to_string_lossy(), 96).ok()?;
+            // Those that are looked at stay the longest.
+            let _ = std::fs::File::options().write(true).open(&f).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            Some(p)
+        });
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();

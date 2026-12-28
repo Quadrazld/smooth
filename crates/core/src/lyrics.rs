@@ -303,23 +303,10 @@ impl Lyrics {
     pub fn wordless(&self) -> bool {
         self.lines.is_empty()
     }
-    /// The line that is being sung; `None` before the first one, and always without times.
-    pub fn line_at(&self, seconds: f64) -> Option<usize> {
-        if !self.timed {
-            return None;
-        }
-        let ms = (seconds.max(0.0) * 1000.0) as u32;
-        self.lines.partition_point(|l| l.at <= ms).checked_sub(1)
-    }
     /// Where the song has to be for a line to begin, with words that come `late` tenths of a second later.
     pub fn begins(&self, line: usize, late: i32) -> Option<f64> {
         // A hair later, or rounding could leave it in the line before.
         self.lines.get(line).filter(|_| self.timed).map(|l| (l.at as f64 / 1000.0 + late as f64 / 10.0 + 0.005).max(0.0))
-    }
-    /// How long until another line begins, in seconds of the song.
-    pub fn next_in(&self, seconds: f64) -> Option<f64> {
-        let next = self.line_at(seconds).map_or(0, |i| i + 1);
-        self.lines.get(next).filter(|_| self.timed).map(|l| (l.at as f64 / 1000.0 - seconds).max(0.0))
     }
     /// When the pill turns to a line, in seconds. A little before it is sung, so that it can be read; but not before the one before is over.
     fn turns(&self, i: usize) -> f64 {
@@ -332,6 +319,10 @@ impl Lyrics {
     /// How long until the pill turns to the first line.
     pub fn first_in(&self, seconds: f64) -> Option<f64> {
         (self.timed && !self.lines.is_empty()).then(|| (self.turns(0) - seconds).max(0.0))
+    }
+    /// The line that is sung at that moment, all of it.
+    pub fn whole(&self, seconds: f64) -> Option<Part> {
+        self.shown(seconds, |t| vec![letters(t)])
     }
     /// What the pill shows at that moment, if a line is shown in parts. `parts` tells how many letters each has, spaces not counted.
     pub fn shown(&self, seconds: f64, parts: impl Fn(&str) -> Vec<usize>) -> Option<Part> {
@@ -696,18 +687,21 @@ mod tests {
     #[test]
     fn finds_the_line_that_is_sung() {
         let l = Lyrics::synced(lrc("[00:10.00]a\n[00:20.00]b\n[00:20.00]c\n[00:30.00]d"), "x").unwrap();
-        let at = |s| l.line_at(s);
-        assert_eq!([at(-5.0), at(0.0), at(9.999)], [None; 3]);
-        assert_eq!([at(10.0), at(19.9), at(20.0), at(29.0), at(30.0), at(1e9)], [Some(0), Some(0), Some(2), Some(2), Some(3), Some(3)]);
-        assert_eq!([l.next_in(4.0), l.next_in(10.0), l.next_in(25.0), l.next_in(30.0)], [Some(6.0), Some(10.0), Some(5.0), None]);
+        let at = |s| l.whole(s).map(|p| p.line);
+        assert_eq!([at(-5.0), at(0.0), at(9.8)], [None; 3]);
+        assert_eq!([at(10.0), at(19.8), at(20.0), at(29.0), at(30.0), at(1e9)], [Some(0), Some(0), Some(2), Some(2), Some(3), Some(3)]);
+        // It turns to a line a little before that is sung.
+        let left = |s| l.whole(s).unwrap().left.map(|x| (x * 100.0).round());
+        assert_eq!([left(10.0), left(25.0), left(30.0)], [Some(985.0), Some(485.0), None]);
+        assert_eq!(l.whole(12.0).unwrap().began, 10.0);
         for late in [-20, 0, 7, 15] {
-            assert_eq!(l.line_at(l.begins(3, late).unwrap() - late as f64 / 10.0), Some(3));
+            assert_eq!(at(l.begins(3, late).unwrap() - late as f64 / 10.0), Some(3));
         }
         assert_eq!((l.begins(0, -200), l.begins(4, 0)), (Some(0.0), None));
         // With a delay the song may not have begun yet.
-        assert_eq!(l.next_in(-2.0), Some(12.0));
+        assert_eq!(l.first_in(-2.0).map(f64::round), Some(12.0));
         let p = Lyrics::plain("a\n\n b  c \n♪\n", "x").unwrap();
-        assert_eq!((show(&p.lines), p.line_at(50.0), p.next_in(0.0)), (vec![(0, "a"), (0, "b c")], None, None));
+        assert_eq!((show(&p.lines), p.whole(50.0), p.first_in(0.0)), (vec![(0, "a"), (0, "b c")], None, None));
         assert!(Lyrics::synced(lrc("[00:01.00]\n[00:02.00]♪"), "x").is_none() && Lyrics::plain(" \n", "x").is_none());
     }
 

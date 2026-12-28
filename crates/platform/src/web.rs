@@ -86,6 +86,11 @@ pub fn fetch(why: Why, url: &str, limit: usize, mut so_far: impl FnMut(usize)) -
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        if why == Why::Covers {
+            // Their hosts are fixed, so nobody sends us on to another, and nobody recognises us by a cookie.
+            let off = (WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES).to_ne_bytes();
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&off))?;
+        }
         sent(why, &host.to_string_lossy());
         WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;

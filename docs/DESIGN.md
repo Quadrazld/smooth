@@ -184,7 +184,7 @@ of the screen, or nothing. A pure function decides, from whether the bar is unwa
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
 - The islands are one row in the middle of the screen, and others can sit at its edges. If those at an edge need the place, the row steps aside
-  just so far (`layout::seated`). Any island can be dragged, the pill too unless it shows something that is not its own. One dropped among those at an edge
+  just so far (`layout::seated`). Any island can be dragged, the pill too unless it shows something that is not its own. While it shows a song, pulling it at once turns to the next one or the one before (`Grab::Swipe`, `song::Turn`); to move it, it is held for a moment first. The player in its panel can be pulled too. One dropped among those at an edge
   belongs to that edge from then on, and one dropped among those in the middle to the middle (`Bar::carry`).
 - The clock can be an island of its own (`clock`), the date below the time. On a bar that has it, the status leaves its own clock out.
 - A pill that comes out alone takes the middle itself, and slides to its place in the row
@@ -334,7 +334,9 @@ may leave the length out, and shortens it a second after the song has begun, by 
 Aeri tells Windows that it is at 0:00 when it begins to load a song, and nothing after that. Carried on from there, the words were about one and a half seconds ahead of what Aeri says itself in the one song that was measured. So it is with Aeri
 alone, and different each time; whoever sets a delay by hand sets it for the lines of that song.
 
-The panel of the music has all the words, in a list with a bar at its side. The line that is sung is only brighter, never bigger, so that no other line moves. The list
+The panel of the music has all the words, in a list with a bar at its side. The line that is sung lights up letter by letter like in the pill, but is never bigger, so that no other line moves; for that we break all lines
+into rows ourselves (`verses`). It is always in the middle: there is as much empty room at both ends of the list as the first line and the last need for that.
+The panel is dragged higher by the end that is away from the bar (`home.words`), or goes from one end of that to the other with a click. It is never lower than seven lines. The list
 goes along with the song (`Out.follow`), but not within five seconds of somebody scrolling it. A click on a line with a time goes there, by way of Windows, if the player
 lets it; the delay set by hand is counted in. The bar belongs to the list and not to the state, so a drag only moves layers (`Grab::Bar`, `Body::pull`).
 
@@ -351,7 +353,7 @@ The wheel over the player and the pill turns the computer, with Ctrl the program
 
 Aeri can let a Stream Deck speak to it, over a web socket at port 26540 of this computer. If the setting is on, Smooth does the same (`core/aeri.rs`, `platform/aeri.rs`), and
 asks for a few things only: to like a song or not, its own volume, shuffle and repeat, and to play a song of its queue. It tells up to fifty songs that are to come, which the
-panel shows in place of the words if asked to. A song is asked for by its place and its id, so that Aeri does nothing if the queue has changed meanwhile; no covers are fetched.
+panel shows in place of the words if asked to. A song is asked for by its place and its id, so that Aeri does nothing if the queue has changed meanwhile.
 Its own volume then takes the place of the one in the mixer, which would come on top of it.
 Windows remembers the one in the mixer for ever. If it is low, both are made one (`aeri::alone`): Aeri as quiet as the two were together, and the mixer at its full once Aeri has
 said that it is. The mixer is only turned instead when nobody tries to reach Aeri any more.
@@ -360,6 +362,15 @@ Aeri says every second where the song is, as long as anybody listens. What is no
 after Ctrl and the wheel. Nothing is painted if only the time has moved on. If nobody answers it is tried five times, and then not before the card is opened again; nothing is said about it.
 
 The heart is there only if Aeri and Windows name the same title and artist, letter for letter, and it shows what Aeri says, not what was clicked.
+
+Of the songs that wait it tells the address of the picture. Aeri keeps small ones in `%APPDATA%\ytm-rs\data\thumbs`, and the name of the file
+follows from the address (`kept_covers`). Those are read first. But it has only those it has shown itself, so the others are fetched, if the
+setting is on: 120 pixels wide, when their row is painted, one after the other, and from three hosts only (`small_cover`), which cannot send us on to another. What
+is no picture or too large is dropped, and what could not be had is not asked for again for five minutes. They stay in `covers`, 200 MB at most
+(`covers_to_drop`, looked after with every hundredth), so nothing is fetched twice. Until one is there, a note stands in its place.
+
+Shuffle and repeat of all other players go by way of Windows, if they let it (`Track::shuffle`, `Track::repeat`). Windows knows of no queue, so the
+songs to come are there only with Aeri.
 
 ## Lights
 

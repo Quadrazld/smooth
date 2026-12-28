@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.4.0
+
+### Yeni
+
+- Büyütülmüş müzik adasındaki sözler de adadaki gibi harf harf, söylendikçe parlar. Sözü bulunan her oynatıcıda çalışır.
+- Müzik paneli üst kenarındaki çizgiden sürüklenerek uzar ya da kısalır. Çizgiye tıklamak en uzun ve en kısa hâl arasında geçiş yapar.
+- Söylenen satır listede hep ortada durur.
+- Müzik adası sola çekilince sonraki, sağa çekilince önceki şarkıya geçer. Büyütülmüş panelde kapağın olduğu kısım da çekilebilir. Adayı taşımak için önce kısa süre basılı tutmak gerekir.
+- Aeri'de sıradaki şarkıların yanında kapak resmi görünür. Aeri'nin bilgisayarda sakladıkları kullanılır, eksikler küçük boy indirilip en çok 200 MB yer tutacak şekilde saklanır. Ayarlardan kapatılabilir.
+- Karışık çalma ve tekrar düğmeleri, buna izin veren öbür oynatıcılarda da çıkar.
+
+### Bilinen
+
+- Sıradaki şarkılar yalnızca Aeri'de listelenir, çünkü öbür oynatıcılar bu listeyi Windows'a vermez.
+
 ## 1.3.0
 
 ### Yeni

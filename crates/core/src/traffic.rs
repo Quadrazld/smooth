@@ -8,6 +8,7 @@ pub enum Why {
     Weather,
     Rates,
     Lyrics,
+    Covers,
     Calendars,
     Github,
     Limits,
@@ -15,7 +16,7 @@ pub enum Why {
     Update,
 }
 impl Why {
-    pub const ALL: [Why; 8] = [Why::Weather, Why::Rates, Why::Lyrics, Why::Calendars, Why::Github, Why::Limits, Why::Discord, Why::Update];
+    pub const ALL: [Why; 9] = [Why::Weather, Why::Rates, Why::Lyrics, Why::Covers, Why::Calendars, Why::Github, Why::Limits, Why::Discord, Why::Update];
 }
 
 /// The requests for one thing since the start of the program. Only the hosts, since an address can have a key in it.
@@ -90,6 +91,7 @@ fn one(w: Why, c: &Config, shown: Shown, last: Option<Seen>) -> Row {
             ("Kurlar", fixed(&[c.rates.source.host()]), often, shown.rates)
         }
         Why::Lyrics => ("Şarkı sözleri", fixed(&["lrclib.net", "unison.betterlyrics.org"]), "yeni şarkıda", c.lyrics.on && !c.lyrics.apps.is_empty()),
+        Why::Covers => ("Sıradakilerin kapakları", fixed(&["yt3.googleusercontent.com"]), "listede ilk görünüşte", c.home.aeri && c.home.covers),
         Why::Calendars => ("Takvimler", of(&c.feeds.calendars), "yarım saatte bir", !c.feeds.calendars.is_empty()),
         Why::Github => ("GitHub katkıları", fixed(&["github.com"]), "saatte bir", !c.feeds.github.is_empty()),
         Why::Limits => {

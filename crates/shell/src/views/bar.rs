@@ -943,7 +943,7 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 }
 
 /// The words are a little ahead of the song, or they would seem late.
-fn sung_at(st: &State) -> f64 {
+pub(super) fn sung_at(st: &State) -> f64 {
     st.sung() + 0.15
 }
 /// Found once for each song, as every line has to be measured.

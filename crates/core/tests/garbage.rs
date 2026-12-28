@@ -91,7 +91,7 @@ fn network_answers() {
 fn words_of_songs() {
     let look = |l: &lyrics::Lyrics| {
         for s in [-1.0, 0.0, 12.0, 1e12, f64::NAN] {
-            assert!(l.line_at(s).is_none_or(|i| i < l.lines.len()) && l.next_in(s).is_none_or(|n| n >= 0.0));
+            assert!(l.whole(s).is_none_or(|p| p.line < l.lines.len() && p.left.is_none_or(|n| n >= 0.0)));
             assert!(l.shown(s, |_| vec![3, 0, 9]).is_none_or(|p| p.part < 3 && p.line < l.lines.len() && p.left.is_none_or(|n| n >= 0.0)));
         }
     };

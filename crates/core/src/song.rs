@@ -397,10 +397,37 @@ pub fn likely(source: &str, seconds: f64) -> bool {
     p == AERI || (1.0..=LONGEST).contains(&seconds) || p == SPOTIFY && seconds == 0.0
 }
 
+/// Which way somebody turns to another song by pulling the player sideways: to the left comes the next, as on a phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Next,
+    Previous,
+}
+impl Turn {
+    /// How far it has to be pulled.
+    pub const FAR: f32 = 60.0;
+    pub fn of(dx: f32) -> Option<Turn> {
+        match dx {
+            d if d <= -Self::FAR => Some(Turn::Next),
+            d if d >= Self::FAR => Some(Turn::Previous),
+            _ => None,
+        }
+    }
+    /// How far the player gives way to that: less and less, and hardly at all if there is no song on that side.
+    pub fn gives(dx: f32, there: bool) -> f32 {
+        (dx / 90.0).tanh() * if there { 30.0 } else { 8.0 }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_song_is_turned_only_by_a_clear_pull() {
+        assert_eq!([-200.0, -60.0, -59.0, 0.0, 59.0, 60.0].map(Turn::of), [Some(Turn::Next), Some(Turn::Next), None, None, None, Some(Turn::Previous)]);
+        assert!(Turn::gives(-60.0, true) < -15.0 && Turn::gives(5000.0, true) <= 30.0 && Turn::gives(5000.0, false) <= 8.0);
+    }
     #[test]
     fn titles_lose_what_is_not_part_of_them() {
         for (raw, clean) in [

@@ -609,7 +609,7 @@ fn aeri(st: &mut State, liked: bool) {
         ];
         let next = (3..15).map(|index| {
             let (title, artist, seconds) = songs[index % 4];
-            smooth_core::aeri::Next { index, id: format!("song{index}"), title: title.into(), artist: artist.into(), seconds }
+            smooth_core::aeri::Next { index, id: format!("song{index}"), title: title.into(), artist: artist.into(), seconds, cover: String::new() }
         });
         let next = next.collect();
         st.aeri = Some(smooth_core::aeri::Snapshot {
@@ -932,7 +932,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 p.inner(rect(r.x, r.y - 1e5, r.w, h), |p| {
                     let mut ui = Ui::new(p, st, ctx);
                     views::body(&mut ui, w);
-                    at = ui.out.follow.map_or(0.0, |f| f.cy() - r.h * 0.42).clamp(0.0, h - r.h);
+                    at = ui.out.follow.map_or(0.0, |f| f.cy() - r.h * 0.5).clamp(0.0, h - r.h);
                 });
                 let t = bar_track(r);
                 let k = t.h * r.h / h;
@@ -943,6 +943,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
+                if let Some(v) = &o.verse {
+                    v.rows.iter().for_each(|(r, t)| p.text(t, *r, v.style));
+                }
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
                 }
@@ -1086,6 +1089,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
+        shuffle: Some(true),
+        repeat: Some(smooth_core::aeri::Repeat::All),
         sources: 2,
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };

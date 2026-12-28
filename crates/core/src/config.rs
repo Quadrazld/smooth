@@ -473,12 +473,21 @@ pub struct Home {
     pub media: bool,
     /// Speak to Aeri: like songs, and set its own volume.
     pub aeri: bool,
+    /// Get the pictures of the songs that wait there, as far as Aeri has not yet.
+    pub covers: bool,
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+    /// How high the box with the words of the song is.
+    pub words: f32,
+}
+impl Home {
+    /// Seven lines, and nearly twice as many.
+    pub const WORDS_MIN: f32 = 264.0;
+    pub const WORDS_MAX: f32 = 460.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -748,7 +757,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, aeri: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, aeri: false, covers: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, words: Home::WORDS_MIN }
     }
 }
 impl Default for WeatherCfg {
@@ -876,6 +885,7 @@ impl Config {
         self.discord.client_id = crate::discord::id(&self.discord.client_id).unwrap_or("").to_owned();
         self.discord.rooms = crate::discord::Door::sound(&self.discord.rooms);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.home.words = if self.home.words.is_finite() { self.home.words.clamp(Home::WORDS_MIN, Home::WORDS_MAX).round() } else { Home::WORDS_MIN };
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -899,6 +909,12 @@ mod tests {
     const THIRD: Screen = Screen { key: "3", number: 3, main: false };
     fn again(c: &Config) -> Config {
         Config::parse(&toml::to_string_pretty(c).unwrap())
+    }
+    #[test]
+    fn the_words_have_a_height_within_reason() {
+        let high = |v: &str| Config::parse(&format!("[home]\nwords = {v}")).home.words;
+        assert_eq!([high("300.0"), high("1.0"), high("9000.0"), high("nan")], [300.0, Home::WORDS_MIN, Home::WORDS_MAX, Home::WORDS_MIN]);
+        assert_eq!(Config::parse("[home]\ntimer = false").home.words, Home::WORDS_MIN);
     }
     #[test]
     fn actions_of_the_user_are_read_one_by_one() {

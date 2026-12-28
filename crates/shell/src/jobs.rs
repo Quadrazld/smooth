@@ -152,6 +152,45 @@ impl Loader {
     }
 }
 
+pub fn covers_dir() -> PathBuf {
+    data_dir().join("covers")
+}
+/// Gets the small pictures of songs, one after the other. What cannot be had is not mentioned.
+pub fn covers(link: &Link) -> Sender<String> {
+    let (tx, rx) = channel::<String>();
+    let link = link.clone();
+    thread("covers", move || {
+        // To look through all of them takes a while once there are many.
+        let mut got = 0u32;
+        while let Ok(key) = rx.recv() {
+            let Some((url, name)) = key.strip_prefix(crate::icons::SONG).and_then(smooth_core::aeri::small_cover) else { continue };
+            let Ok(bytes) = os::web::fetch(Why::Covers, &url, smooth_core::aeri::COVER, |_| {}) else { continue };
+            if bytes.len() > smooth_core::aeri::COVER {
+                continue;
+            }
+            let Ok(p) = os::image::decode(&bytes, 96) else { continue };
+            let dir = covers_dir();
+            let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(name), &bytes));
+            if got % 100 == 0 {
+                thin_covers(&dir);
+            }
+            got += 1;
+            link.send(Msg::Icon(key, Some(p)));
+        }
+    });
+    tx
+}
+fn thin_covers(dir: &std::path::Path) {
+    let file = |e: std::fs::DirEntry| {
+        let m = e.metadata().ok().filter(|m| m.is_file())?;
+        Some((e.file_name().into_string().ok()?, m.len(), m.modified().ok()?))
+    };
+    let all = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(file).collect();
+    for name in smooth_core::aeri::covers_to_drop(all) {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+}
+
 pub struct Copied {
     pub kind: StashKind,
     pub picture: Option<Picture>,

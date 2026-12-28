@@ -1,12 +1,14 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
+use smooth_core::aeri::Repeat;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use std::time::Instant;
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
+use windows::Media::MediaPlaybackAutoRepeatMode as Again;
 use windows::Storage::Streams::*;
 
 type Session = GlobalSystemMediaTransportControlsSession;
@@ -26,6 +28,9 @@ pub struct Track {
     pub can_next: bool,
     pub can_prev: bool,
     pub can_seek: bool,
+    /// Whether the songs are mixed and played again; nothing if the player does not let others change that.
+    pub shuffle: Option<bool>,
+    pub repeat: Option<Repeat>,
     /// How many apps offer something to play.
     pub sources: usize,
 }
@@ -47,6 +52,7 @@ impl Track {
             (a, b) => a.is_none() && b.is_none(),
         };
         same_cover
+            && (self.shuffle, self.repeat) == (o.shuffle, o.repeat)
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
             && (self.now() - o.now()).abs() < by
@@ -73,6 +79,8 @@ pub enum Cmd {
     Next,
     Prev,
     Seek(f64),
+    Shuffle(bool),
+    Repeat(Repeat),
     /// Follow the next app that has something to play.
     Other,
     Players,
@@ -228,6 +236,12 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        shuffle: c.IsShuffleEnabled()?.then(|| i.IsShuffleActive().and_then(|v| v.Value()).unwrap_or(false)),
+        repeat: c.IsRepeatEnabled()?.then(|| match i.AutoRepeatMode().and_then(|v| v.Value()) {
+            Ok(Again::List) => Repeat::All,
+            Ok(Again::Track) => Repeat::One,
+            _ => Repeat::Off,
+        }),
         sources,
     })
 }
@@ -300,6 +314,15 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
+                    Cmd::Shuffle(on) => s.TryChangeShuffleActiveAsync(on).map(|_| ()),
+                    Cmd::Repeat(r) => {
+                        let mode = match r {
+                            Repeat::Off => Again::None,
+                            Repeat::All => Again::List,
+                            Repeat::One => Again::Track,
+                        };
+                        s.TryChangeAutoRepeatModeAsync(mode).map(|_| ())
+                    }
                     _ => Ok(()),
                 };
                 if cmd == Cmd::Song {

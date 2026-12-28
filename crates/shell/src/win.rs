@@ -125,6 +125,8 @@ pub enum Pointer {
     Text,
     /// Over a picture that does not look like something to press.
     Hand,
+    /// Over an edge that can be dragged up and down.
+    UpDown,
 }
 pub fn pointer(p: Pointer) {
     if POINTER.replace(p) != p {
@@ -136,6 +138,7 @@ fn show_pointer() {
         Pointer::Arrow => IDC_ARROW,
         Pointer::Text => IDC_IBEAM,
         Pointer::Hand => IDC_HAND,
+        Pointer::UpDown => IDC_SIZENS,
     };
     unsafe {
         if let Ok(c) = LoadCursorW(None, shape) {

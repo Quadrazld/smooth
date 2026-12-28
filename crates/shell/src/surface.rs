@@ -67,6 +67,9 @@ struct Body {
     focus: Option<Frame>,
     caret: Option<Caret>,
     thumb: SpriteVisual,
+    /// The line that is sung, in the words of a song.
+    verse: Option<(Sung, Verse)>,
+    gone: Gone,
     /// The handle of a list whose bar stays and can be dragged.
     knob: Option<Frame>,
     /// Where what it goes along with was when it last went there.
@@ -104,7 +107,25 @@ impl Body {
             None
         };
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, knob, followed: None, by_hand: None, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body {
+            clip,
+            scroller,
+            strips: BTreeMap::new(),
+            hover,
+            ring: None,
+            focus: None,
+            caret: None,
+            verse: None,
+            gone: vec![],
+            thumb,
+            knob,
+            followed: None,
+            by_hand: None,
+            area,
+            total,
+            scroll: 0.0,
+            out: Out::default(),
+        })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -176,7 +197,7 @@ impl Body {
                 }
             }
         }
-        Ok(())
+        sing(cx, &self.scroller, &mut self.verse, self.out.verse.clone(), &mut self.gone, true)
     }
     /// Scroll no further than it takes to see all of `r`.
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
@@ -203,7 +224,7 @@ impl Body {
         // At first it is simply there.
         let spring = cx.motion.follow().filter(|_| self.followed.is_some()).map(|s| Spring::new(s.omega * 0.6, 1.0));
         self.followed = Some(r);
-        self.go(cx, w, r.cy() - self.area.h * 0.42, spring)
+        self.go(cx, w, r.cy() - self.area.h * 0.5, spring)
     }
     /// The handle on its bar, in the box of the list.
     fn handle(&self) -> Rect {
@@ -259,6 +280,49 @@ impl Body {
     }
 }
 
+/// What is on its way out: from where to take it, and when.
+type Gone = Vec<(ContainerVisual, Visual, Instant)>;
+
+/// The line that lights up as it is sung. In a list it stays where it is, on its own it takes the place of the one before.
+fn sing(cx: &Cx, host: &ContainerVisual, shown: &mut Option<(Sung, Verse)>, new: Option<Sung>, gone: &mut Gone, list: bool) -> Result<()> {
+    let goes_on = match (&new, &*shown) {
+        (Some(new), Some((old, _))) => new.goes_on(old),
+        (None, None) => true,
+        _ => false,
+    };
+    if goes_on {
+        return Ok(());
+    }
+    let (k, was) = (cx.scale, shown.take());
+    // The song was stopped, or somebody went to another place in it: the line stays and only its light changes.
+    let same = matches!((&new, &was), (Some(new), Some((old, _))) if new.same_line(old));
+    if let Some((_, v)) = was {
+        if same {
+            host.Children()?.Remove(&v.visual)?;
+        } else {
+            let out = if list {
+                // Under it the line is painted already as one that is over.
+                let out = cx.motion.turn();
+                fade(&v.visual, None, 0.0, out, Duration::ZERO)?;
+                out
+            } else {
+                v.leave(k, &cx.motion)?
+            };
+            gone.push((host.clone(), v.visual.cast()?, Instant::now() + out));
+        }
+    }
+    let Some(sung) = new else { return Ok(()) };
+    let now = sung.clock.now();
+    let letters: Vec<Rise> = sung.letters.iter().map(|l| Rise { lit: l.lit - now, lights: l.lights, up: l.up - now, floats: l.floats }).collect();
+    let v = Verse::new(cx.gfx, k, (&sung.rows, sung.style), &letters, matches!(sung.clock, Sings::Since(_)), sung.glow, &cx.motion)?;
+    host.Children()?.InsertAtTop(&v.visual)?;
+    if !same && !list {
+        v.enter(k, &cx.motion)?;
+    }
+    *shown = Some((sung, v));
+    Ok(())
+}
+
 /// A sprite on screen. A picture has two parts: the outer one glides to its place and grows under
 /// the pointer, the picture inside gives way and hops.
 struct Live {
@@ -296,8 +360,7 @@ pub struct Page {
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Sung, Verse)>,
     sprites: HashMap<String, Live>,
-    /// On their way out: from where to take them, and when.
-    gone: Vec<(ContainerVisual, Visual, Instant)>,
+    gone: Gone,
     turned: bool,
     /// The last thing that swung here.
     swung: u32,
@@ -397,6 +460,7 @@ impl Page {
                 let b = self.body.as_mut().unwrap();
                 b.paint(cx, w, true)?;
                 b.keep_up(cx, w)?;
+                self.gone.append(&mut b.gone);
             }
             None => {
                 if let Some(b) = self.body.take() {
@@ -509,35 +573,7 @@ impl Page {
                 }
             }
         }
-        let verse = self.out.verse.clone();
-        let goes_on = match (&verse, &self.verse) {
-            (Some(new), Some((old, _))) => new.goes_on(old),
-            (None, None) => true,
-            _ => false,
-        };
-        if !goes_on {
-            let was = self.verse.take();
-            // The song was stopped, or somebody went to another place in it: the line stays and only its light changes.
-            let same = matches!((&verse, &was), (Some(new), Some((old, _))) if new.same_line(old));
-            if let Some((_, v)) = was {
-                if same {
-                    self.drop_part(&v.visual);
-                } else {
-                    let out = v.leave(k, &cx.motion)?;
-                    self.gone.push((self.root.clone(), v.visual.cast()?, Instant::now() + out));
-                }
-            }
-            if let Some(sung) = verse {
-                let now = sung.clock.now();
-                let letters: Vec<Rise> = sung.letters.iter().map(|l| Rise { lit: l.lit - now, lights: l.lights, up: l.up - now, floats: l.floats }).collect();
-                let v = Verse::new(cx.gfx, k, (&sung.rows, sung.style), &letters, matches!(sung.clock, Sings::Since(_)), sung.glow, &cx.motion)?;
-                kids.InsertAtTop(&v.visual)?;
-                if !same {
-                    v.enter(k, &cx.motion)?;
-                }
-                self.verse = Some((sung, v));
-            }
-        }
+        sing(cx, &self.root, &mut self.verse, self.out.verse.clone(), &mut self.gone, false)?;
         match self.out.caret {
             Some(r) => {
                 if self.caret.is_none() {

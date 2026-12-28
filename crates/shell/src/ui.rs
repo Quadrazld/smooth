@@ -96,6 +96,7 @@ pub mod g {
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
+    pub const NOTE: char = '\u{E8D6}';
     pub const EDIT: char = '\u{E70F}';
     pub const LAMP: char = '\u{EA80}';
     pub const HEART: [char; 2] = ['\u{EB51}', '\u{EB52}'];

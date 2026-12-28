@@ -32,7 +32,10 @@ pub enum Grab {
         y: f32,
         drag: Option<String>,
         take: Option<u64>,
+        since: Instant,
     },
+    /// The player is pulled sideways, from here, to turn to another song.
+    Swipe(f32),
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
@@ -40,6 +43,8 @@ pub enum Grab {
     Sticker(f32, f32, bool),
     /// The bar beside a list, and how far below the upper end of its handle.
     Bar(Slot, f32),
+    /// The panel of the music by its end: where it was pressed, how high the list was, and whether it has moved.
+    Stretch(f32, f32, bool),
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
@@ -57,6 +62,8 @@ pub enum Grab {
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
+/// The player turns to another song if it is pulled at once, and is moved along the bar if it was held for so long before.
+const HOLD: Duration = Duration::from_millis(350);
 const TAKE_DRAG: f32 = 6.0;
 const SHEET_DRAG: f32 = 5.0;
 /// The part at the top of the settings they are dragged by.
@@ -141,7 +148,7 @@ impl App {
                     self.take_out(id, scale);
                 }
             }
-            Grab::Press { slot, place, x: px, y: py, drag, button, .. } => {
+            Grab::Press { slot, place, x: px, y: py, drag, button, since, .. } => {
                 let far = (x - px).hypot(y - py);
                 if *button != Button::Left {
                     return;
@@ -153,6 +160,14 @@ impl App {
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
+                    }
+                    (slot, None) if far > ISLAND_DRAG && (x - px).abs() > (y - py).abs() && self.swipes(n, *slot, *px, *py, since.elapsed()) => {
+                        let (slot, place, px) = (*slot, *place, *px);
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.grab = Grab::Swipe(px);
+                        self.swipe(n, x - px);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && self.at_rest(n, *i) && self.shown.panel.is_none() => {
                         let i = *i;
@@ -204,6 +219,21 @@ impl App {
             Grab::Bar(slot, grip) => {
                 let (slot, grip) = (*slot, *grip);
                 self.pull(n, slot, grip, y);
+            }
+            Grab::Stretch(py, was, moved) => {
+                let (py, was) = (*py, *was);
+                if !*moved && (y - py).abs() <= APP_DRAG {
+                    return;
+                }
+                self.grab = Grab::Stretch(py, was, true);
+                self.st.stretching = true;
+                let up = if self.st.cfg.bar.edge == smooth_core::config::Edge::Top { y - py } else { py - y };
+                self.set(|c| c.home.words = was + up);
+                self.dirty |= topic::VIEW;
+            }
+            Grab::Swipe(px) => {
+                let dx = x - *px;
+                self.swipe(n, dx);
             }
             Grab::App(..) => self.drag_app(n, x),
             Grab::Island(i) => {
@@ -318,6 +348,7 @@ impl App {
         win::pointer(match &spot {
             Some(s) if s.role == Role::Field => win::Pointer::Text,
             Some(s) if matches!(s.act, Act::Player) => win::Pointer::Hand,
+            Some(s) if matches!(s.act, Act::Stretch) => win::Pointer::UpDown,
             _ => win::Pointer::Arrow,
         });
         // Pointing chooses in the switcher only after the cursor has moved.
@@ -433,6 +464,10 @@ impl App {
             } else {
                 self.set_field(self.home_field());
             }
+            if button == Button::Left && self.swipes(n, slot, x, y, Duration::ZERO) {
+                win::capture(Some(h));
+                self.grab = Grab::Swipe(x);
+            }
             let top = self.screens[n].surface(slot).and_then(|s| s.local(x, y)).is_some_and(|p| p.1 < SHEET_TOP);
             if slot == Slot::Sheet && button == Button::Left && self.panel().is_some_and(stays) {
                 if wins::foreground() != h {
@@ -474,12 +509,13 @@ impl App {
                 self.diary(*d);
                 Grab::Sticker(x, y, false)
             }
+            (Act::Stretch, Button::Left) => Grab::Stretch(y, crate::views::home::box_height(&self.st, self.screens[n].ctx), false),
             _ => {
                 if button == Button::Left && matches!(slot, Slot::Bar(_)) {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take, since: Instant::now() }
             }
         };
     }
@@ -574,6 +610,15 @@ impl App {
             Grab::Window => self.drop_window(),
             Grab::Sheet { moved, .. } => self.drop_sheet(n, moved),
             Grab::Sticker(_, _, true) => self.drop_sticker(),
+            Grab::Stretch(_, _, false) => self.act(Act::Stretch, At { monitor, slot: Slot::Bar(Island::Pill), from: rect(x, y, 0.0, 0.0), x, y }),
+            Grab::Stretch(..) => self.st.stretching = false,
+            Grab::Swipe(px) => {
+                self.swiped();
+                let cmd = self.turn(x - px);
+                if let Some(cmd) = cmd {
+                    let _ = self.to.media.send(cmd);
+                }
+            }
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -612,6 +657,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Sticker(_, _, true) => self.drop_sticker(),
+            Grab::Stretch(..) => self.st.stretching = false,
+            Grab::Swipe(..) => self.swiped(),
             Grab::Text(..) | Grab::Bar(..) | Grab::Sheet { .. } | Grab::Sticker(..) => {}
         }
     }
@@ -713,6 +760,38 @@ impl App {
     /// The pill can also show what is not its own, such as a notification.
     fn at_rest(&self, n: usize, i: Island) -> bool {
         i != Island::Pill || matches!(self.screens[n].surface(Slot::Bar(i)).map(|s| &s.what), Some(What::Island(_)))
+    }
+    /// Whether pulling at that point turns to another song: on the pill while it shows one, unless it was held first, and on the player
+    /// in its panel.
+    fn swipes(&self, n: usize, slot: Slot, x: f32, y: f32, held: Duration) -> bool {
+        let Some(s) = self.screens[n].surface(slot) else { return false };
+        let there = match &s.what {
+            What::Island(Island::Pill) => held < HOLD && self.shown.panel.is_none() && self.st.pill() == Pill::Media,
+            What::Music => crate::views::home::card(&self.st).is_some_and(|c| c.contains(x - s.rect.x, y - s.rect.y)),
+            _ => false,
+        };
+        there && self.st.track.as_ref().is_some_and(|t| t.can_next || t.can_prev)
+    }
+    /// The song it would turn to, if the player has one there.
+    fn turn(&self, dx: f32) -> Option<smooth_platform::media::Cmd> {
+        use smooth_core::song::Turn;
+        let t = self.st.track.as_ref()?;
+        match Turn::of(dx)? {
+            Turn::Next => t.can_next.then_some(smooth_platform::media::Cmd::Next),
+            Turn::Previous => t.can_prev.then_some(smooth_platform::media::Cmd::Prev),
+        }
+    }
+    fn swipe(&mut self, n: usize, dx: f32) {
+        if self.motion.reduced {
+            return;
+        }
+        let there = self.st.track.as_ref().is_some_and(|t| if dx < 0.0 { t.can_next } else { t.can_prev });
+        self.shown.pulled = Some((self.screens[n].m.id, smooth_core::song::Turn::gives(dx, there)));
+        self.dirty |= topic::VIEW;
+    }
+    fn swiped(&mut self) {
+        self.shown.pulled = None;
+        self.dirty |= topic::VIEW;
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));

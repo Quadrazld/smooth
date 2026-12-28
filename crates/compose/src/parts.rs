@@ -379,7 +379,6 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32
     strip.visual.SetBrush(&b)
 }
 
-/// The blinking line in a text field.
 /// A leaf of a book that turns around its left edge, towards whoever looks at it.
 pub struct Turn {
     pub visual: ContainerVisual,
@@ -421,6 +420,7 @@ impl Turn {
     }
 }
 
+/// The blinking line in a text field.
 pub struct Caret {
     pub visual: SpriteVisual,
 }

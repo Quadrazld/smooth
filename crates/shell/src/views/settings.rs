@@ -484,6 +484,11 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section("Aeri");
             l.toggle("Aeri bağlantısı", "Oynatıcıda beğeni düğmesi ve Aeri'nin kendi sesi", cfg.home.aeri, |c| c.home.aeri ^= true);
+            if cfg.home.aeri {
+                l.toggle("Sıradakilerin kapaklarını indir", "Aeri'de henüz görünmemiş olanları, küçük boy, Google'ın resim sunucusundan. En çok 200 MB yer tutar", cfg.home.covers, |c| {
+                    c.home.covers ^= true
+                });
+            }
             l.note("Aeri'de Ayarlar > Connections > Stream Deck açık olmalı. Aeri bu kapıda şifre sormaz: açıkken bu bilgisayardaki her program Aeri'yi yönetebilir.");
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));

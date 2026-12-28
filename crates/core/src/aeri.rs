@@ -55,6 +55,52 @@ pub struct Next {
     pub artist: String,
     /// 0 if it is not known.
     pub seconds: u32,
+    /// Where its picture is on the internet, which also tells how the file is called in which Aeri keeps it.
+    pub cover: String,
+}
+/// How the files may be called in which Aeri keeps small pictures of that address, the best first. It takes the number Rust's own
+/// hasher makes of the address with the size in it. Should either change, they are simply not found.
+pub fn kept_covers(url: &str) -> Vec<String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let Some((base, _)) = url.rsplit_once("=w") else { return vec![] };
+    let name = |n: u32| {
+        let mut h = DefaultHasher::new();
+        format!("{base}=w{n}-h{n}-l90-rj").hash(&mut h);
+        format!("{:016x}", h.finish())
+    };
+    [120, 60, 180, 226].map(name).to_vec()
+}
+/// Where to get a small picture of a song that Aeri has not shown yet, and what to call the file. Only from the two hosts such
+/// pictures come from, whatever Aeri says.
+pub fn small_cover(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("https://")?;
+    let plain = |s: &str| !s.is_empty() && s.len() <= 400 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_/.".contains(&b));
+    let small = if let Some(video) = rest.strip_prefix("i.ytimg.com/vi/") {
+        let id = video.split('/').next().filter(|i| plain(i) && !i.contains('.') && i.len() <= 20)?;
+        format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")
+    } else {
+        let (base, _) = rest.rsplit_once("=w")?;
+        let host = ["yt3.googleusercontent.com/", "lh3.googleusercontent.com/"].into_iter().find(|h| base.starts_with(h))?;
+        plain(&base[host.len()..]).then(|| format!("https://{base}=w120-h120-l90-rj"))?
+    };
+    let sum = small.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    Some((small, format!("{sum:016x}.jpg")))
+}
+/// No picture is larger than this.
+pub const COVER: usize = 100 << 10;
+/// So many of the pictures we got stay on the disk, and so many bytes of them.
+pub const COVERS: usize = 40_000;
+pub const COVER_BYTES: u64 = 200 << 20;
+/// Which of the files have to go, by name, size and when they were last looked at: those nobody has looked at for the longest time.
+pub fn covers_to_drop<T: Ord>(mut files: Vec<(String, u64, T)>) -> Vec<String> {
+    files.sort_by(|a, b| b.2.cmp(&a.2));
+    let (mut n, mut bytes) = (0, 0);
+    let stays = |f: &(String, u64, T)| {
+        (n, bytes) = (n + 1, bytes + f.1);
+        n <= COVERS && bytes <= COVER_BYTES
+    };
+    let kept = files.iter().map(stays).take_while(|s| *s).count();
+    files.split_off(kept).into_iter().map(|f| f.0).collect()
 }
 /// It sends no more than this, and no more is kept.
 const MOST: usize = 50;
@@ -63,7 +109,8 @@ fn next(v: &Value) -> Option<Next> {
     let index = usize::try_from(v.get("index")?.as_u64()?).ok()?;
     let id = v.get("id")?.as_str().filter(|i| is_id(i))?.to_string();
     let seconds = v.get("duration").and_then(Value::as_u64).and_then(|d| u32::try_from(d).ok()).unwrap_or(0);
-    Some(Next { index, id, title: text("title"), artist: text("artist"), seconds }).filter(|n| !n.title.trim().is_empty())
+    let cover = v.get("cover_url").and_then(Value::as_str).filter(|u| u.starts_with("https://") && u.len() <= 500).unwrap_or_default().into();
+    Some(Next { index, id, title: text("title"), artist: text("artist"), seconds, cover }).filter(|n| !n.title.trim().is_empty())
 }
 impl Snapshot {
     pub fn read(text: &str) -> Option<Snapshot> {
@@ -130,6 +177,42 @@ pub fn set_volume(v: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn finds_the_pictures_it_keeps() {
+        let names = kept_covers("https://yt3.googleusercontent.com/abc=w544-h544-l90-rj");
+        assert_eq!((names.len(), names[1].as_str()), (4, "d32f39ff5b5db9b8"));
+        assert!(kept_covers("").is_empty() && kept_covers("https://i.ytimg.com/vi/abc/default.jpg").is_empty());
+    }
+
+    #[test]
+    fn pictures_come_from_nowhere_else() {
+        let (url, name) = small_cover("https://yt3.googleusercontent.com/a-b_C/d=w544-h544-l90-rj").unwrap();
+        assert_eq!(url, "https://yt3.googleusercontent.com/a-b_C/d=w120-h120-l90-rj");
+        assert!(name.len() == 20 && name.ends_with(".jpg"));
+        assert_eq!(small_cover("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=x&rs=y").unwrap().0, "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
+        for bad in [
+            "",
+            "http://yt3.googleusercontent.com/a=w1",
+            "https://yt3.googleusercontent.com.evil.example/a=w1",
+            "https://evil.example/yt3.googleusercontent.com/a=w1",
+            "https://yt3.googleusercontent.com@evil.example/a=w1",
+            "https://yt3.googleusercontent.com/a?to=b=w1",
+            "https://yt3.googleusercontent.com/=w1",
+            "https://i.ytimg.com/vi/../x.jpg",
+            "https://i.ytimg.com/vi/",
+            "https://127.0.0.1/a=w1",
+        ] {
+            assert_eq!(small_cover(bad), None, "{bad}");
+        }
+    }
+    #[test]
+    fn the_pictures_we_got_never_take_much_room() {
+        let some = |n: usize, size: u64| (0..n).map(|i| (i.to_string(), size, i)).collect::<Vec<_>>();
+        assert!(covers_to_drop(some(COVERS, 5000)).is_empty());
+        assert_eq!(covers_to_drop(some(COVERS + 2, 5000)), ["1", "0"], "the oldest go");
+        let most = COVER_BYTES as usize / COVER;
+        assert_eq!(covers_to_drop(some(most + 9, COVER as u64)).len(), 9);
+    }
 
     // The names and the shape are those of its own tests; made up otherwise.
     const SONG: &str = r#"{"id":"dQw4w9WgXcQ","index":2,"title":"Song","artist":"Artist","album":null,"cover_url":null,"playing":true,"liked":true,"disliked":false,"repeat":"off","shuffle":false,"volume":0.97,"position":226,"duration":301,"up_next":[{"index":3,"id":"abc","title":"Next","artist":"B","cover_url":null,"duration":null}]}"#;
@@ -147,7 +230,7 @@ mod tests {
                 volume: Some(0.97),
                 shuffle: Some(false),
                 repeat: Some(Repeat::Off),
-                next: vec![Next { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), seconds: 0 }]
+                next: vec![Next { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), seconds: 0, cover: String::new() }]
             }
         );
         assert!(s.is("Song", "Artist") && s.is(" Song ", "Artist"));

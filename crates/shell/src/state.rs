@@ -286,6 +286,8 @@ pub enum Act {
     Like(bool),
     /// Go to where this line of the words is sung.
     Verse(usize),
+    /// The panel of the music as high as it gets, or as low. Dragged, it takes any height between.
+    Stretch,
     /// Play a song of the queue of Aeri: its place there, and which it is.
     Jump(usize, String),
     Shuffle,
@@ -548,6 +550,8 @@ pub struct State {
     pub screen_tab: u32,
     /// How far the settings were dragged from the middle, until the program ends.
     pub sheet_by: (f32, f32),
+    /// The panel of the music is being dragged higher or lower, so it stays right under the pointer.
+    pub stretching: bool,
     pub desk: crate::diary::Desk,
     /// Screens where a window has the corner at the top left.
     pub corner_taken: Vec<isize>,
@@ -721,6 +725,7 @@ impl State {
             payments_lit: false,
             screen_tab: 0,
             sheet_by: (0.0, 0.0),
+            stretching: false,
             desk: Default::default(),
             corner_taken: vec![],
             lamps: Lamps::default(),
@@ -968,6 +973,14 @@ impl State {
     pub fn aeri_says(&self) -> Option<&smooth_core::aeri::Snapshot> {
         self.aeri.as_ref().filter(|_| self.aeri_plays())
     }
+    /// Whether songs are mixed and played again, by whoever may change it: Aeri itself, or Windows for the other players.
+    pub fn order(&self) -> (Option<bool>, Option<smooth_core::aeri::Repeat>) {
+        match (self.aeri_says(), &self.track) {
+            (Some(a), _) => (a.shuffle, a.repeat),
+            (_, Some(t)) => (t.shuffle, t.repeat),
+            _ => (None, None),
+        }
+    }
     /// The name of a program, as the app it belongs to.
     pub fn program_name(&self, exe: &str) -> String {
         let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
@@ -1005,6 +1018,8 @@ mod tests {
                 can_next: false,
                 can_prev: false,
                 can_seek: false,
+                shuffle: None,
+                repeat: None,
                 sources: 1,
             })
         };

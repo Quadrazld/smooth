@@ -136,6 +136,8 @@ pub struct Shown {
     pub numbers: bool,
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
+    /// The player on this monitor is being pulled sideways, and gives way so far.
+    pub pulled: Option<(isize, f32)>,
     pub cargo: Option<Cargo>,
 }
 
@@ -386,6 +388,10 @@ impl Overlay {
                 p.1.x = x - p.1.w / 2.0;
             }
         }
+        let pulled = shown.pulled.filter(|p| p.0 == self.m.id).map(|p| p.1);
+        if let (Some(dx), Some(p)) = (pulled, places.iter_mut().find(|p| p.0 == Island::Pill)) {
+            p.1.x += dx;
+        }
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -403,7 +409,7 @@ impl Overlay {
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {
-                        _ if held || unseen => None,
+                        _ if held || unseen || st.stretching || pulled.is_some() && *i == Island::Pill => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -481,7 +487,7 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    s.update(&cx, &p.what, r, dirty, if jump || st.stretching { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);

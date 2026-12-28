@@ -141,6 +141,8 @@ const BATTERIES_LEAST: Duration = Duration::from_secs(10);
 /// A song is asked about once it has played for so long: whoever skips through a list wants none of them, and
 /// players tell the length a moment after the title.
 const SETTLED: Duration = Duration::from_millis(800);
+/// A picture that could not be had is left alone for so long.
+const COVER_REST: Duration = Duration::from_secs(300);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
@@ -296,6 +298,9 @@ pub struct App {
     aeri_number: u32,
     /// It could not be reached, and nobody tries any more.
     aeri_gone: bool,
+    /// Gets the pictures of songs, once there is one to get, and when each was asked for.
+    covers: Option<std::sync::mpsc::Sender<String>>,
+    covers_asked: HashMap<String, Instant>,
     /// Its volume before it was told a lower one, so that its program can be at its full in the mixer once it has obeyed.
     aeri_before: Option<(String, f32)>,
     /// Its card was on the screen at the last look.
@@ -473,6 +478,8 @@ impl App {
             aeri_number: 0,
             aeri_before: None,
             aeri_gone: false,
+            covers: None,
+            covers_asked: Default::default(),
             aeri_card: false,
             aeri_turned: None,
             grab: crate::input::Grab::None,
@@ -919,6 +926,18 @@ impl App {
             self.dirty |= topic::MEDIA | topic::SOUND;
         }
     }
+    /// Aeri keeps the picture of a song once it has shown it itself, so those that were not there are looked for again.
+    pub fn covers_again(&mut self) {
+        let Some(a) = self.st.aeri_says() else { return };
+        let mut icons = self.st.icons.borrow_mut();
+        let missing: Vec<String> = a.next.iter().map(|n| format!("{}{}", crate::icons::SONG, n.cover)).filter(|k| matches!(icons.get(k), Some(None))).collect();
+        missing.iter().for_each(|k| {
+            icons.remove(k);
+        });
+        if !missing.is_empty() {
+            self.dirty |= topic::VIEW;
+        }
+    }
     /// It does, or nobody knows better yet.
     pub fn aeri_answers(&self) -> bool {
         self.aeri.is_some() && !self.aeri_gone
@@ -1026,7 +1045,8 @@ impl App {
         self.cancel(Tick::Line);
         // The pill turns to a line a little before it is sung, and shows a long one in parts.
         let pill = (read && playing).then(|| crate::views::bar::next_words(&self.st, &self.gfx.shared)).flatten();
-        if let Some(s) = self.st.words.timed().filter(|_| read && playing).and_then(|l| l.next_in(self.st.sung())).into_iter().chain(pill).reduce(f64::min) {
+        let list = (read && playing && home).then(|| crate::views::home::next_line(&self.st)).flatten();
+        if let Some(s) = pill.into_iter().chain(list).reduce(f64::min) {
             // A little late, or the clock could still be in front of it.
             self.after(Tick::Line, (s * 1000.0) as u64 + 10);
         }
@@ -1092,9 +1112,24 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
+        // A list that is scrolled is painted without a refresh.
+        let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
+        self.load(wanted);
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
+    fn load(&mut self, wanted: Vec<String>) {
+        if !wanted.is_empty() {
+            self.thin_out();
+        }
+        for k in wanted {
+            // Remember that it is on its way, or it would be asked for with every repaint.
+            if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
+                let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
+                self.to.loader.load(k, window);
+            }
+        }
+    }
     fn refresh(&mut self, dirty: u32) {
         // However the window was closed: nothing of a diary stays open without it.
         if !self.shown.staying().is_some_and(|p| p.what == What::Diary) {
@@ -1124,16 +1159,7 @@ impl App {
                 });
             }
         }
-        if !wanted.is_empty() {
-            self.thin_out();
-        }
-        for k in wanted {
-            // Remember that it is on its way, or it would be asked for with every repaint.
-            if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
-                let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
-                self.to.loader.load(k, window);
-            }
-        }
+        self.load(wanted);
         self.check_focus();
         self.demand();
         crate::uia::publish(self);
@@ -1254,6 +1280,10 @@ impl App {
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
+                }
+                // Somebody may be scrolling through the queue in Aeri meanwhile.
+                if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music) && self.st.now % 5 == 0 && crate::views::home::queue(&self.st) {
+                    self.covers_again();
                 }
                 self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music) { topic::MEDIA } else { 0 };
             }
@@ -1859,6 +1889,15 @@ impl App {
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {
+                if k.starts_with(crate::icons::SONG) {
+                    if p.is_some() {
+                        self.covers_asked.remove(&k);
+                    } else if st.cfg.home.aeri && st.cfg.home.covers && self.covers_asked.get(&k).is_none_or(|t| t.elapsed() > COVER_REST) {
+                        self.covers_asked.retain(|_, t| t.elapsed() <= COVER_REST);
+                        self.covers_asked.insert(k.clone(), Instant::now());
+                        let _ = self.covers.get_or_insert_with(|| jobs::covers(&self.link)).send(k.clone());
+                    }
+                }
                 let mut icons = st.icons.borrow_mut();
                 icons.insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 // Those on the bar are not asked for again and again, and the tray's cannot be.
@@ -2709,6 +2748,7 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Diary => self.diary_ready(),
+            What::Music => self.covers_again(),
             What::Home => {
                 self.st.months = false;
                 self.st.day = self.st.today();
