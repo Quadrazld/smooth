@@ -35,6 +35,10 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
+/// How soon a second click has to follow the first.
+pub fn double_click() -> std::time::Duration {
+    std::time::Duration::from_millis(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() } as u64)
+}
 /// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {

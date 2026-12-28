@@ -112,6 +112,15 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// The settings: in the middle, or where they were dragged to, clear of the bar.
+pub fn sheet(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    if st.sheet_by == (0.0, 0.0) {
+        return middle(ctx, s);
+    }
+    let bar = STRIP + 4.0;
+    let y = if st.cfg.bar.edge == Edge::Top { bar } else { MARGIN };
+    smooth_core::layout::settle(middle(ctx, s), st.sheet_by, rect(MARGIN, y, ctx.w - 2.0 * MARGIN, ctx.h - bar - MARGIN))
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }

@@ -108,6 +108,13 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
     rect(within(at.0 - w / 2.0, work.x, work.right() - w), within(at.1 - h / 2.0, work.y, work.bottom() - h), w, h)
 }
 
+/// Where a panel goes that belongs in `middle` and was dragged `by` so much: all of it inside `room`. If it is larger than that,
+/// its top left stays, since that is where it is held and closed.
+pub fn settle(middle: Rect, by: (f32, f32), room: Rect) -> Rect {
+    let within = |v: f32, a: f32, b: f32| if v.is_finite() { v.min(b).max(a).round() } else { a };
+    rect(within(middle.x + by.0, room.x, room.right() - middle.w), within(middle.y + by.1, room.y, room.bottom() - middle.h), middle.w, middle.h)
+}
+
 /// Tight bounding box `(x, y, w, h)` covering `boxes`, clamped to `0..w` and `0..h`.
 /// Empty input yields `(0, 0, 1, 1)` so an input window stays tiny and never spans the screen.
 pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32, i32, i32, i32) {
@@ -132,6 +139,19 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_dragged_panel_stays_in_reach() {
+        let (room, middle) = (rect(8.0, 8.0, 1904.0, 1004.0), rect(520.0, 218.0, 880.0, 620.0));
+        assert_eq!(settle(middle, (0.0, 0.0), room), middle);
+        assert_eq!(settle(middle, (-100.4, 50.0), room), rect(420.0, 268.0, 880.0, 620.0));
+        for (by, x, y) in [((-9e9, -9e9), 8.0, 8.0), ((9e9, 9e9), 1912.0 - 880.0, 1012.0 - 620.0), ((f32::NAN, f32::INFINITY), 8.0, 8.0)] {
+            let r = settle(middle, by, room);
+            assert_eq!((r.x, r.y, r.w, r.h), (x, y, 880.0, 620.0), "{by:?}");
+        }
+        // Remembered from a large screen, shown on one that is smaller than the panel: the top can still be held.
+        let small = settle(rect(-120.0, -40.0, 880.0, 620.0), (300.0, 300.0), rect(8.0, 8.0, 640.0, 400.0));
+        assert_eq!((small.x, small.y), (8.0, 8.0));
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

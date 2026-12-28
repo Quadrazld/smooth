@@ -1,6 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::cache::Cache;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
@@ -412,6 +413,8 @@ pub enum Pill {
 
 pub struct State {
     pub cfg: Config,
+    /// How far the settings were dragged from the middle, until the program ends.
+    pub sheet_by: (f32, f32),
     pub look: os::util::SystemLook,
     pub pal: Palette,
     /// Taken from the wallpaper.
@@ -432,7 +435,8 @@ pub struct State {
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
-    pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
+    /// `None` while one is on its way, or if there is none.
+    pub icons: RefCell<Cache<Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
@@ -532,7 +536,8 @@ impl State {
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
-            icons: Default::default(),
+            // Only the pixels here; the graphics have them once more.
+            icons: RefCell::new(Cache::new(|b: &Option<Rc<Bitmap>>| b.as_ref().map_or(0, |b| b.bgra.len()))),
             wanted: Default::default(),
             track: None,
             players: vec![],
@@ -558,6 +563,7 @@ impl State {
             shot: None,
             volume_until: None,
             volume_of: None,
+            sheet_by: (0.0, 0.0),
             lamps: Lamps::default(),
             aeri: None,
             tray: vec![],

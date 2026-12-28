@@ -6,6 +6,7 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::glass::Shape;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
@@ -65,6 +66,11 @@ pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
 
+/// These are windows of their own: they stay until somebody closes them, whatever else is opened.
+pub fn stays(w: &What) -> bool {
+    matches!(w, What::Settings(_) | What::Welcome(_))
+}
+
 /// How much of the bar a screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -110,6 +116,8 @@ impl Side {
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
+    /// The settings, while something else is open. They are there again as soon as it is closed.
+    pub under: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
@@ -117,6 +125,25 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
+}
+
+impl Shown {
+    /// Open something. What stays gives way for as long as that is open.
+    pub fn put(&mut self, p: Panel) {
+        let was = self.panel.take().filter(|w| stays(&w.what)).or(self.under.take());
+        self.under = was.filter(|_| !stays(&p.what));
+        self.panel = Some(p);
+    }
+    /// Close what is open.
+    pub fn take(&mut self) -> Option<Panel> {
+        let p = self.panel.take();
+        self.panel = self.under.take();
+        p
+    }
+    /// The settings, wherever they are.
+    pub fn staying(&self) -> Option<&Panel> {
+        self.under.as_ref().or(self.panel.as_ref()).filter(|p| stays(&p.what))
+    }
 }
 
 /// The layers of a screen, from the top.
@@ -410,6 +437,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                w if stays(w) => layout::sheet(st, cx.ctx, s),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -418,7 +446,17 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
+        // The settings stay in sight next to what is open, but not in its way.
+        let sheet = floating(&panel, true).or_else(|| {
+            let p = mine(&shown.under)?;
+            let Some(over) = &panel else { return Some(p) };
+            let o = match grown {
+                Some((i, _)) => places.iter().find(|x| x.0 == i).map(|x| x.1)?,
+                None => rect_of(over),
+            };
+            (!in_the_middle(&over.what) && !o.touches(&rect_of(&p))).then_some(p)
+        });
+        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, sheet, (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -455,6 +493,24 @@ impl Overlay {
         }
         self.mask(st);
         Ok(())
+    }
+
+    /// The settings are being dragged. Only the glass moves; clicks follow when they are let go.
+    pub fn drag_sheet(&mut self, st: &State) {
+        let k = self.scale;
+        let ctx = self.ctx;
+        let Some(s) = self.sheet.as_mut().filter(|s| stays(&s.what)) else { return };
+        let r = layout::sheet(st, ctx, (s.rect.w, s.rect.h));
+        if r != s.rect {
+            s.rect = r;
+            let _ = s.glass.move_to(Shape { rect: px(r, k), radius: views::radius(&s.what, r.h) * k }, None);
+        }
+    }
+    /// Where the settings are, and how far that is from the middle.
+    pub fn sheet_by(&self) -> Option<(f32, f32)> {
+        let r = self.sheet.as_ref().filter(|s| stays(&s.what))?.rect;
+        let m = layout::middle(self.ctx, (r.w, r.h));
+        Some((r.x - m.x, r.y - m.y))
     }
 
     /// The picture of a carried window, if any of it is on this screen.
@@ -997,6 +1053,30 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
+    }
+    #[test]
+    fn the_settings_outlive_what_is_opened_over_them() {
+        let p = |what| Panel { what, monitor: 1, from: rect(0.0, 0.0, 0.0, 0.0) };
+        let settings = || p(What::Settings(Page::Bar));
+        let mut s = Shown::default();
+        s.put(settings());
+        // Start, then the home panel, then Alt+Tab: still there after all of them.
+        for w in [What::Start, What::Home, What::Switcher] {
+            s.put(p(w));
+            assert_eq!(s.staying(), Some(&settings()));
+        }
+        assert_eq!(s.take().map(|p| p.what), Some(What::Switcher));
+        assert_eq!((s.panel.as_ref(), s.under.as_ref()), (Some(&settings()), None));
+        // Another page takes the place of the first, and closing them closes them.
+        s.put(p(What::Start));
+        s.put(p(What::Settings(Page::Look)));
+        assert_eq!(s.take().map(|p| p.what), Some(What::Settings(Page::Look)));
+        assert!(s.panel.is_none() && s.under.is_none() && s.staying().is_none());
+        // Nothing else comes back.
+        s.put(p(What::Home));
+        s.put(p(What::Start));
+        s.take();
+        assert!(s.panel.is_none());
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

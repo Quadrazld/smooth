@@ -549,7 +549,8 @@ fn fetched(url: &str) -> String {
         return k.2.clone();
     }
     let text = os::web::get(url).unwrap_or_default();
-    kept.retain(|k| k.0 != url);
+    // Nobody wants the old ones any more, whatever address they are from.
+    kept.retain(|k| k.0 != url && k.1.elapsed().as_secs() < 290);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
 }

@@ -12,6 +12,12 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// As many pictures as are kept at most, and their bytes. More than any panel shows at once, or it would never be done loading.
+pub const MOST: usize = 400;
+pub const BYTES: usize = 24 << 20;
+/// What stays of the large ones once the panels are closed.
+pub const RESTING: usize = 1 << 20;
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("preview:") {

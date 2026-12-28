@@ -28,7 +28,7 @@ pub struct At {
 
 impl App {
     pub fn show_desktop(&mut self) {
-        self.close(false);
+        self.make_way();
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
@@ -43,7 +43,7 @@ impl App {
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
-                    self.close(false);
+                    self.make_way();
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
@@ -90,7 +90,7 @@ impl App {
             }
             Act::Uninstall(id) => {
                 self.expect();
-                self.close(false);
+                self.make_way();
                 if let Some(a) = self.st.app(&id).cloned() {
                     if matches!(a.remove, Remove::Package(_)) {
                         self.say(&tr("Uninstalling {}").replace("{}", &a.name), "");
@@ -100,7 +100,7 @@ impl App {
             }
             Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
             Act::ChooseIcon(id) => {
-                self.close(false);
+                self.make_way();
                 jobs::choose_icon(&self.link, id);
             }
             Act::ResetIcon(id) => self.set(|c| {
@@ -126,7 +126,7 @@ impl App {
                 }
             }
             Act::Window(h) => {
-                self.close(false);
+                self.make_way();
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
@@ -380,7 +380,7 @@ impl App {
             }
             Act::Url(u) => {
                 self.expect();
-                self.close(false);
+                self.make_way();
                 let shot = u.starts_with("ms-screenclip:");
                 util::thread("open", move || {
                     if shot {
@@ -392,7 +392,7 @@ impl App {
             }
             Act::Reveal(p) => {
                 self.expect();
-                self.close(false);
+                self.make_way();
                 util::thread("open", move || util::reveal(&p));
             }
             Act::Copy(t) => {
@@ -439,7 +439,7 @@ impl App {
                 }
             }
             Act::ColorPicker => {
-                self.close(false);
+                self.make_way();
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
@@ -471,18 +471,18 @@ impl App {
         };
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
-                self.close(false);
+                self.make_way();
                 self.poke(id, Poke::Dip);
                 wins::minimize(w[i]);
             }
             Some(_) => {
-                self.close(false);
+                self.make_way();
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
                 wins::activate(*w.last().unwrap());
             }
             None => {
-                self.close(false);
+                self.make_way();
                 self.poke(id, Poke::Hop(STEP));
                 wins::activate(first);
             }
@@ -495,13 +495,13 @@ impl App {
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
             return self.launch(id.to_string(), false);
         };
-        self.close(false);
+        self.make_way();
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
-        self.close(false);
+        self.make_way();
         self.starts(&id);
         util::thread("launch", move || {
             apps::launch(&id, admin);

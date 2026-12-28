@@ -38,6 +38,8 @@ impl Drop for Line {
 const WAITS: [Duration; 4] = [Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 /// A connection that held for so long was a good one, and the tries start anew.
 const GOOD: Duration = Duration::from_secs(10);
+/// So long after an order everything it says is passed on.
+const GUESS: Duration = Duration::from_secs(4);
 
 pub fn open(post: Post<Heard>) -> Line {
     open_at(PORT, WAITS, post)
@@ -75,10 +77,17 @@ fn open_at(port: u16, waits: [Duration; 4], post: Post<Heard>) -> Line {
 }
 /// Until one of the two leaves; `true` if it was us.
 fn talk(s: &Socket, tx: &Sender<Order>, rx: &Receiver<Order>, post: &Post<Heard>) -> bool {
+    let told = std::sync::Mutex::new(None::<Instant>);
     std::thread::scope(|t| {
         t.spawn(|| {
+            let mut last = None;
             while let Some(text) = s.hear() {
-                if let Some(state) = Snapshot::read(&text) {
+                let Some(state) = Snapshot::read(&text) else { continue };
+                // It repeats itself every second, for the sake of the clock. That is no reason to wake anybody, except
+                // right after it was told something: what is shown then is a guess.
+                let guess = told.lock().unwrap().is_some_and(|t| t.elapsed() < GUESS);
+                if guess || last.as_ref() != Some(&state) {
+                    last = Some(state.clone());
                     post(Heard::State(state));
                 }
             }
@@ -88,6 +97,7 @@ fn talk(s: &Socket, tx: &Sender<Order>, rx: &Receiver<Order>, post: &Post<Heard>
         let left = loop {
             match rx.recv() {
                 Ok(Order::Say(what)) => {
+                    *told.lock().unwrap() = Some(Instant::now());
                     if !s.say(&what) {
                         break false;
                     }
@@ -278,8 +288,14 @@ mod tests {
         assert_eq!(heard.recv_timeout(SOON), Ok(state));
         // While the other half waits for more to hear.
         std::thread::sleep(Duration::from_millis(100));
+        // The same again is not news.
+        send(&mut s, &long);
+        assert_eq!(heard.recv_timeout(Duration::from_millis(300)), Err(RecvTimeoutError::Timeout));
         line.say(smooth_core::aeri::like(true));
         assert_eq!(receive(&mut s), (0x81, br#"{"cmd":"like","value":true}"#.to_vec()));
+        // Unless it was told something and nothing came of it.
+        send(&mut s, &long);
+        assert!(matches!(heard.recv_timeout(SOON), Ok(Heard::State(_))));
         drop(line);
         assert_eq!(receive(&mut s).0, 0x88);
         drop(s);

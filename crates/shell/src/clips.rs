@@ -130,7 +130,7 @@ impl App {
         let mut icons = self.st.icons.borrow_mut();
         let n = icons.keys().filter(|k| k.starts_with(BIG)).count();
         if !open && n > 0 || n > LARGE {
-            icons.retain(|k, _| !k.starts_with(BIG) || shot.as_ref() == Some(k));
+            icons.retain(|k| !k.starts_with(BIG) || shot.as_deref() == Some(k));
         }
     }
 

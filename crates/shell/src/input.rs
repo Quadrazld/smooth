@@ -1,7 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
-use crate::overlay::{Cargo, Panel, Side, Slot};
+use crate::overlay::{in_the_middle, stays, Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
@@ -41,12 +41,22 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// The settings by their top: where they were pressed, how far they were from the middle then, and whether they have moved.
+    Sheet {
+        x: f32,
+        y: f32,
+        by: (f32, f32),
+        moved: bool,
+    },
 }
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
+const SHEET_DRAG: f32 = 5.0;
+/// The part at the top of the settings they are dragged by.
+const SHEET_TOP: f32 = 58.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
@@ -179,7 +189,32 @@ impl App {
                 self.drag_island(n, i, x);
             }
             Grab::Window => {}
+            Grab::Sheet { x: px, y: py, by, moved } => {
+                let (dx, dy) = (x - px, y - py);
+                if !moved && dx.hypot(dy) <= SHEET_DRAG {
+                    return;
+                }
+                self.st.sheet_by = (by.0 + dx, by.1 + dy);
+                if let Grab::Sheet { moved, .. } = &mut self.grab {
+                    *moved = true;
+                }
+                self.screens[n].drag_sheet(&self.st);
+            }
         }
+    }
+    /// The settings were let go: what counts is where they are, not how far the pointer went past the edge.
+    fn drop_sheet(&mut self, n: usize, moved: bool) {
+        if moved {
+            self.sheet_click = None;
+            self.st.sheet_by = self.screens[n].sheet_by().unwrap_or_default();
+        } else if self.sheet_click.take().is_some_and(|t| t.elapsed() < util::double_click()) {
+            self.st.sheet_by = (0.0, 0.0);
+        } else {
+            self.sheet_click = Some(Instant::now());
+            return;
+        }
+        // Clicks count where it is now.
+        self.dirty |= topic::VIEW;
     }
 
     /// The window on the pointer follows it, and where it would go is marked.
@@ -356,12 +391,23 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        self.uncover(slot);
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
+            }
+            let top = self.screens[n].surface(slot).and_then(|s| s.local(x, y)).is_some_and(|p| p.1 < SHEET_TOP);
+            if slot == Slot::Sheet && button == Button::Left && self.panel().is_some_and(stays) {
+                if wins::foreground() != h {
+                    self.keep_open(h);
+                }
+                if let (true, Some(by)) = (top, self.screens[n].sheet_by()) {
+                    win::capture(Some(h));
+                    self.grab = Grab::Sheet { x, y, by, moved: false };
+                }
             }
             return;
         };
@@ -398,6 +444,12 @@ impl App {
                 Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
             }
         };
+    }
+    /// The settings are used while something is open next to them: that closes.
+    fn uncover(&mut self, slot: Slot) {
+        if slot == Slot::Sheet && self.shown.under.is_some() && !self.panel().is_some_and(in_the_middle) {
+            self.close(false);
+        }
     }
     /// What was pressed gives way and lights up at that point; `None` when it is let go.
     fn feel(&mut self, n: usize, slot: Slot, place: Place, at: Option<(f32, f32)>) {
@@ -482,6 +534,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Sheet { moved, .. } => self.drop_sheet(n, moved),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -513,7 +566,13 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Sheet { moved: true, .. } => {
+                if let Some(by) = self.screens.iter().find_map(|s| s.sheet_by()) {
+                    self.st.sheet_by = by;
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Grab::Text(..) | Grab::Sheet { .. } => {}
         }
     }
 
@@ -935,7 +994,9 @@ impl App {
     pub fn front(&self) -> Option<(usize, Slot)> {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
-        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
+        // The settings may still be in sight next to what is open.
+        let middle = in_the_middle(&p.what);
+        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().filter(|s| *s != Slot::Sheet || middle).find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
     }
     /// Move the focus along the reading order.
@@ -1087,7 +1148,8 @@ impl App {
         use keys::Key;
         let toggle = |a: &mut App, w: What, any: bool| {
             let here = a.here();
-            let open = a.shown.panel.as_ref().filter(|_| !a.soft).map(|p| (&p.what, p.monitor));
+            // The settings are a window: a key opens its panel over them.
+            let open = a.shown.panel.as_ref().filter(|p| !a.soft && !stays(&p.what)).map(|p| (&p.what, p.monitor));
             match answer(open, &w, here, any) {
                 Answer::Close => a.close(true),
                 Answer::Open => a.open(w, Some(here), None),
@@ -1169,7 +1231,7 @@ impl App {
             VK_P => "DisplaySwitch.exe",
             VK_E => "explorer.exe",
             VK_R => {
-                self.close(false);
+                self.make_way();
                 return util::thread("run", || {
                     taskbar::run_dialog();
                 });
@@ -1177,7 +1239,7 @@ impl App {
             VK_D | VK_M => return self.show_desktop(),
             _ => return,
         };
-        self.close(false);
+        self.make_way();
         util::thread("open", move || {
             util::run(program, "", false);
         });
@@ -1322,6 +1384,7 @@ impl App {
         let Some((slot, place)) = crate::uia::decode(id) else { return };
         let Some(n) = self.index(h) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
+        self.uncover(slot);
         match (what, &s.act) {
             (Ask::Focus, _) => self.focus_on(n, slot, place),
             (Ask::Value(v), Act::Slide(x)) => {

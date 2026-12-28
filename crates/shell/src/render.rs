@@ -441,7 +441,9 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             let mut out = Out::default();
             // Twice: the first time finds out which pictures are needed.
             for _ in 0..2 {
-                st.icons.borrow_mut().extend(icons.clone());
+                for (k, i) in &icons {
+                    st.icons.borrow_mut().insert(k.clone(), i.clone());
+                }
                 let (w, h) = ((r.w * scale).ceil() as u32, (r.h * scale).ceil() as u32);
                 let bgra = gfx.offscreen(w, h, scale, |p| {
                     p.inner(rect(0.0, 0.0, r.w, r.h), |p| {

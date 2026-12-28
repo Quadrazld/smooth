@@ -127,6 +127,12 @@ Not everything that changes the volume is a key. A gesture on the touchpad goes 
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
 somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
 
+## Pictures in memory
+
+Icons and small pictures are kept by name in a `Cache` (`core/cache.rs`): at most 400, and 24 MB of pixels. What was not looked at for the longest time goes first, but never the icons
+on the bar or in the tray. The limit is larger than what any panel shows at once, or loading would never end. Five seconds after the last panel has closed, large pictures (of the clipboard, of
+wallpapers) shrink to 1 MB. The words of songs are kept for the one that plays only; the others are on the disk. `docs/OLCUM.md` says how to measure.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,
@@ -188,6 +194,15 @@ reaches it), whether the pointer called it back, whether something of it is open
   and the edge is easy to hit.
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
+
+## The settings
+
+The settings and the welcome are windows, though they are drawn as panels: only the user closes them, with the button or Esc. Starting a program, pointing at a window
+or a window that comes to the front does not (`make_way` in `app.rs`; everything else that belongs to the bar goes with `close`). A panel opened while they are there takes their place in
+`Shown::panel`, and they wait in `Shown::under`: next to it if there is room for both, out of sight otherwise, and back as soon as it closes. A game closes them, and something full screen in front of the settings closes those; the welcome waits, since it is only shown once.
+
+They are dragged by their top. `State::sheet_by` says how far they are from the middle and is forgotten when the program ends; `layout::settle` in `core` keeps them on their screen
+and off the bar. While they are dragged only the two numbers of the glass change: nothing is painted, and the region that takes clicks follows when they are let go. A double click puts them back.
 
 ## Moving windows
 
@@ -256,7 +271,7 @@ The wheel over the player and the pill turns the computer, with Ctrl the program
 Aeri can let a Stream Deck speak to it, over a web socket at port 26540 of this computer. If the setting is on, Smooth does the same (`core/aeri.rs`, `platform/aeri.rs`), and
 asks for two things only: to like a song or not, and its own volume. That volume then takes the place of the one in the mixer, which would come on top of it.
 
-Aeri says every second where the song is, as long as anybody listens. So the line is open only while Aeri is the player and can be seen as that, in the pill or in the home panel, or for a moment
+Aeri says every second where the song is, as long as anybody listens. What is no different from the last time does not even wake the interface. So the line is open only while Aeri is the player and can be seen as that, in the pill or in the home panel, or for a moment
 after Ctrl and the wheel. Nothing is painted if only the time has moved on. If nobody answers it is tried five times, and then not before the card is opened again; nothing is said about it.
 
 The heart is there only if Aeri and Windows name the same title and artist, letter for letter, and it shows what Aeri says, not what was clicked.

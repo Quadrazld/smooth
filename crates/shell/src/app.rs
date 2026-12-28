@@ -2,7 +2,7 @@
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
-use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{in_the_middle, stays, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
@@ -241,6 +241,8 @@ pub struct App {
     /// When its volume was last changed here: what it says of it is late for a moment.
     pub aeri_turned: Option<Instant>,
     pub grab: crate::input::Grab,
+    /// The top of the settings was clicked then; a second click puts them back in the middle.
+    pub sheet_click: Option<Instant>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -251,6 +253,8 @@ pub struct App {
     pub soft: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
+    /// The settings had the keyboard when something was opened over them.
+    typed: bool,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -379,10 +383,12 @@ impl App {
             aeri_card: false,
             aeri_turned: None,
             grab: crate::input::Grab::None,
+            sheet_click: None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
             soft: false,
+            typed: false,
             before: 0,
             passing: None,
             active: false,
@@ -1027,6 +1033,8 @@ impl App {
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
+                    // Large ones that only panels show. A few stay, for the one that is opened again.
+                    self.st.icons.borrow_mut().shrink(crate::icons::MOST, crate::icons::RESTING, |k| ["preview:", "wall:"].iter().any(|p| k.starts_with(p)));
                     self.gfx.trim();
                     util::give_back();
                 }
@@ -1398,11 +1406,11 @@ impl App {
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {
-                // Whatever is still in use will be asked for again.
-                if st.icons.borrow().len() > 500 {
-                    st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
-                }
-                st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                let mut icons = st.icons.borrow_mut();
+                icons.insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                // Those on the bar are not asked for again and again, and the tray's cannot be.
+                icons.shrink(crate::icons::MOST, crate::icons::BYTES, |k| !k.starts_with("tray:") && !st.tasks.iter().any(|t| t.id == k));
+                drop(icons);
                 self.dirty |= topic::ICONS;
             }
             Msg::Apps(v) => {
@@ -1645,7 +1653,7 @@ impl App {
         self.st.main = self.st.monitor;
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
-            self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+            self.st.icons.borrow_mut().retain(|k| k.starts_with("tray:"));
         }
         self.restyle();
         // Both take a while to answer, and the panel that shows them should open complete.
@@ -1678,6 +1686,7 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        let kept = self.shown.staying().cloned();
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1688,6 +1697,13 @@ impl App {
                 self.reserve();
             }
             self.failed = 0;
+            if let Some(mut p) = kept {
+                // Its screen may be gone.
+                if self.screen(p.monitor).is_none() {
+                    p.monitor = self.st.main;
+                }
+                self.shown.put(p);
+            }
         } else {
             self.after(Tick::Display, 2000);
             self.failed += 1;
@@ -1875,7 +1891,7 @@ impl App {
         if game != self.game {
             self.game = game;
             if game {
-                self.close(false);
+                self.close_all();
                 self.take_keys();
             } else {
                 self.take_over();
@@ -1897,8 +1913,8 @@ impl App {
         }
         self.covered = covered;
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
-            self.close(false);
+        if self.shown.staying().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
+            self.close_all();
         }
         self.aside();
     }
@@ -1919,6 +1935,7 @@ impl App {
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let under = self.shown.under.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -1927,7 +1944,7 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true) || under || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
             if s.side != side {
@@ -2055,7 +2072,9 @@ impl App {
         }
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
-        self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        let ours = self.screens.iter().any(|s| s.input == wins::foreground());
+        self.typed = ours && !was && if self.panel().is_some_and(stays) { true } else { self.typed };
+        self.shown.put(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
         self.shown.tip = None;
         self.st.monitor = monitor;
@@ -2088,7 +2107,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
-        self.shown.panel = Some(Panel { what, monitor, from });
+        self.shown.put(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
         if self.sees_mixer() {
@@ -2161,12 +2180,31 @@ impl App {
             _ => {}
         }
     }
+    /// Something else is wanted now, such as a program. What belongs to the bar closes; the settings stay, as any window would.
+    pub fn make_way(&mut self) {
+        if !self.panel().is_some_and(stays) {
+            return self.close(false);
+        }
+        self.clear_tray_menu();
+        self.close_menu();
+        self.commit_field();
+        self.set_field(None);
+        self.shown.tip = None;
+        self.focus = None;
+        self.dirty |= topic::VIEW;
+    }
+    /// The settings too.
+    fn close_all(&mut self) {
+        while self.shown.panel.is_some() {
+            self.close(false);
+        }
+    }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
-        let Some(p) = self.shown.panel.take() else { return };
+        let Some(p) = self.shown.take() else { return };
         if p.what == What::Switcher {
             self.clear_switch();
         }
@@ -2183,6 +2221,13 @@ impl App {
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
+        let typed = std::mem::take(&mut self.typed);
+        if back && typed && self.screens.iter().any(|s| s.input == mine) {
+            if let Some(h) = self.shown.panel.as_ref().and_then(|p| self.screen(p.monitor)).map(|s| s.input) {
+                // Back to the settings, and from there to the same window as before.
+                return win::focus(h);
+            }
+        }
         if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
             // The window that was in front may be the one that was just closed.
             let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
@@ -2242,7 +2287,7 @@ impl App {
                 self.st.notes = v;
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
-                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
+                self.st.icons.borrow_mut().retain(|k| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
@@ -2391,7 +2436,7 @@ impl App {
         match e {
             tray::Event::Icons(v) => {
                 let mut icons = self.st.icons.borrow_mut();
-                icons.retain(|k, _| !k.starts_with("tray:"));
+                icons.retain(|k| !k.starts_with("tray:"));
                 for (i, t) in v.iter().enumerate() {
                     let b = t.image.as_ref().map(|p| Bitmap::new(p.w, p.h, p.bgra.clone()));
                     icons.insert(format!("tray:{i}"), b);

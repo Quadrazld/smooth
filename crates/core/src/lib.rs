@@ -3,6 +3,7 @@ pub mod aeri;
 pub mod agents;
 pub mod battery;
 pub mod bubble;
+pub mod cache;
 pub mod calc;
 pub mod codes;
 pub mod config;
