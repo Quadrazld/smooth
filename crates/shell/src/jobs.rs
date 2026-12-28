@@ -66,6 +66,8 @@ pub enum Msg {
     Hue(u32, os::hue::Heard),
     Govee(u32, os::govee::Heard),
     Discord(u32, os::discord::Heard),
+    /// A headset said something by itself.
+    Headset(String, smooth_core::battery::Event),
     /// We are known to the bridge now, or why not.
     Paired(Result<smooth_core::hue::Secret, os::hue::NoPair>),
     /// And whether somebody wanted to know.
@@ -460,7 +462,7 @@ pub fn batteries(link: &Link, wanted: bool) {
         let own = os::hid::headsets().into_iter().chain(os::hid::mice(wanted));
         let paired = os::net::paired().into_iter().filter_map(|d| {
             let power = Power { percent: d.battery?, exact: true, charging: false };
-            Some(Reading { id: d.id, name: d.name.trim().into(), kind: d.kind, heard: Heard::Power(power) })
+            Some(Reading { id: d.id, name: d.name.trim().into(), kind: d.kind, heard: Heard::Power(power), muted: None })
         });
         link.send(Msg::Batteries(own.chain(paired).collect(), wanted))
     });

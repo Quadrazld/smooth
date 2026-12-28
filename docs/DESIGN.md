@@ -394,6 +394,10 @@ A question wakes a mouse that sleeps. So when it is its turn nothing is sent: Sm
 Its last level counts for a quarter of an hour. On its cable it is another device, `C088`, and the receiver hears nothing of it, so it is asked there. The current raises the voltage:
 88 % became 100 at once. So while it charges there is no percentage, and the bars stay where they were before, until it says that it is full.
 
+The receiver of a headset also says by itself when the button of its microphone is pressed: `52 00 01`, and `52 00 00` when it is on again. Smooth opens that interface only to read, and only while the
+island can be seen; the thread sleeps until something comes, and nothing is sent. How it was before is in the same answer as the battery, which was measured on an Arctis Nova 7 Gen 2.
+The first patch that described this for Linux reads the same bytes. Nobody has written where a Nova 4 says it, so of that only the event counts, and it has not been heard here.
+
 The Arctis Nova 4 is asked like the Nova 7 and answers in steps of a quarter, so the bubble says “about” there too. The Rival 3 Wireless Gen 2 has a question of its own, `aa 01`. Both are written after what others found out
 (Linux-Arctis-Manager, Arctis Sound Manager, rivalcfg) and have not been heard here. Those who describe the mouse do not agree on its answer: one that does not repeat the question counts only if a second one says the same.
 

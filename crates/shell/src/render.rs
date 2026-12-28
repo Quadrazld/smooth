@@ -207,6 +207,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "weather" => What::Weather,
         "rates" => What::Island(Island::Rates),
         "battery" => What::Island(Island::Battery),
+        "battery-muted" => {
+            st.gauges[0].muted = true;
+            What::Island(Island::Battery)
+        }
         "discord" | "discord-muted" | "discord-deaf" | "discord-usual" | "discord-two" | "discord-four" | "discord-crowd" | "discord-wide" | "discord-long" | "discord-call" | "discord-news"
         | "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => {
             talk(st, name);
@@ -919,7 +923,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     let gauge = |name: &str, kind, percent, exact, charging| {
         let power = smooth_core::battery::Power { percent, exact, charging };
-        smooth_core::battery::Gauge { id: name.into(), name: name.into(), kind, power }
+        smooth_core::battery::Gauge { id: name.into(), name: name.into(), kind, power, muted: false }
     };
     use smooth_core::battery::Kind as Device;
     st.gauges = vec![gauge("Headphones", Device::Headset, 64, true, true), gauge("Mouse", Device::Mouse, 89, false, false), gauge("Phone", Device::Phone, 12, true, false)];

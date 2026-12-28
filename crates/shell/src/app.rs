@@ -218,6 +218,8 @@ pub struct App {
     tell_rates: bool,
     /// The same for the batteries of devices.
     batteries_due: Instant,
+    mutes: smooth_core::battery::Mutes,
+    ears: Option<os::hid::Ears>,
     /// Somebody asked, so the answer is said aloud, even if nothing has changed.
     tell_batteries: bool,
     batteries_asked: Option<Instant>,
@@ -400,6 +402,8 @@ impl App {
             rates_new: false,
             tell_rates: false,
             batteries_due: Instant::now(),
+            mutes: Default::default(),
+            ears: None,
             tell_batteries: false,
             batteries_asked: None,
             readings: vec![],
@@ -1075,11 +1079,27 @@ impl App {
             let mine = self.st.cfg.bar.order_for(self.st.screen_of(s.ctx.monitor)).contains(&Island::Battery);
             s.side == Side::Here && mine && (self.st.gauges.is_empty() || s.surface(Slot::Bar(Island::Battery)).is_some())
         };
-        if self.visible && !self.game && self.screens.iter().any(wanted) {
+        let seen = self.visible && self.screens.iter().any(wanted);
+        if seen && !self.game {
             self.at(Tick::Batteries, self.batteries_due);
         } else {
             self.cancel(Tick::Batteries);
             self.listen(false);
+        }
+        // The button of the microphone is heard as long as somebody sees the sign for it, during a game as well.
+        if !seen {
+            self.ears = None;
+        } else if self.ears.is_none() && self.readings.iter().any(|r| r.kind == Kind::Headset) {
+            let link = std::sync::Mutex::new(self.link.clone());
+            self.ears = os::hid::Ears::open(std::sync::Arc::new(move |(id, e)| link.lock().unwrap().send(Msg::Headset(id, e))));
+            // It may have been pressed while nobody listened.
+            if self.batteries_asked.is_some_and(|t| t.elapsed() > BATTERIES_LEAST) {
+                self.batteries_due = Instant::now();
+                if self.waiting(Tick::Batteries) {
+                    self.cancel(Tick::Batteries);
+                    self.at(Tick::Batteries, self.batteries_due);
+                }
+            }
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -1819,6 +1839,11 @@ impl App {
             }
             Msg::Batteries(all, wanted) => {
                 self.readings = all;
+                // A receiver may have been plugged in again.
+                if self.ears.as_ref().is_some_and(|e| e.over()) {
+                    self.ears = None;
+                }
+                self.dirty |= topic::BATTERIES;
                 self.take_batteries();
                 // It sleeps, or was not asked, not to wake it.
                 self.listen(self.waiting(Tick::Batteries) && self.readings.iter().any(|r| r.kind == Kind::Mouse && r.heard == Heard::Silence));
@@ -1827,6 +1852,14 @@ impl App {
                     self.say("Şarjlar", &if all.is_empty() { "Pili bilinen cihaz yok".to_string() } else { all.join(", ") });
                 } else {
                     self.warn_batteries();
+                }
+            }
+            Msg::Headset(id, e) => {
+                if let Some(r) = self.readings.iter_mut().find(|r| r.id == id) {
+                    // What the last answer said about it is over.
+                    r.muted = None;
+                    self.mutes.hear(&id, e);
+                    self.take_batteries();
                 }
             }
             Msg::Mouse(r) => {
@@ -2732,6 +2765,7 @@ impl App {
         }
     }
     fn take_batteries(&mut self) {
+        self.mutes.fill(&mut self.readings);
         let now = self.held.take(self.readings.clone(), util::now());
         if self.st.gauges != now {
             self.st.gauges = now;

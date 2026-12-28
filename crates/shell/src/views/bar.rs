@@ -303,12 +303,17 @@ fn batteries(f: &mut Flow, st: &State) {
     f.gap(5.0);
     for d in &st.gauges {
         let bolt = if d.power.charging { 12.0 } else { 0.0 };
-        f.add(56.0 + bolt, |ui, r| {
+        let off = if d.muted { 16.0 } else { 0.0 };
+        f.add(56.0 + bolt + off, |ui, r| {
             let s = ui.spot(r.inset(0.0, 4.0), &d.said(), 16.0, Act::None);
             s.alt = Act::Open(What::Menu(Menu::Battery));
             s.tip = Some(d.said());
             let mut q = r.inset(7.0, 0.0);
             ui.p.icon(device_glyph(d.kind), q.cut_left(16.0), 15.0, ui.c.text);
+            // Not a line through the headset: that means that one hears nothing.
+            if d.muted {
+                ui.p.icon(g::MIC_OFF, q.cut_left(off), 13.0, ui.c.bad);
+            }
             q.cut_left(3.0);
             five_bars(ui, q.cut_left(23.0), d);
             if d.power.charging {

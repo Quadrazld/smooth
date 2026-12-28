@@ -39,10 +39,15 @@ pub struct Gauge {
     pub name: String,
     pub kind: Kind,
     pub power: Power,
+    /// Its microphone was switched off, by the button on it.
+    pub muted: bool,
 }
 impl Gauge {
-    /// `Arctis Nova 7: %64, şarj oluyor`
+    /// `Arctis Nova 7: %64, şarj oluyor, mikrofonu kapalı`
     pub fn said(&self) -> String {
+        self.level() + if self.muted { ", mikrofonu kapalı" } else { "" }
+    }
+    fn level(&self) -> String {
         let p = self.power;
         if p.rough() {
             return format!("{}: şarj oluyor", self.name);
@@ -77,6 +82,8 @@ pub struct Reading {
     pub name: String,
     pub kind: Kind,
     pub heard: Heard,
+    /// Whether its microphone is off, if it says so in the same answer.
+    pub muted: Option<bool>,
 }
 /// How long a level still counts for a device that is there, but silent. In seconds; a battery changes little in that time.
 const REST: i64 = 15 * 60;
@@ -102,7 +109,7 @@ impl Held {
                 Heard::Nothing => continue,
             };
             next.push((r.id.clone(), power, at));
-            out.push(Gauge { id: r.id, name: r.name, kind: r.kind, power });
+            out.push(Gauge { muted: r.muted == Some(true), id: r.id, name: r.name, kind: r.kind, power });
         }
         self.0 = next;
         out
@@ -144,6 +151,51 @@ pub fn nova(r: &[u8]) -> Option<Power> {
         _ => return None,
     };
     (nova_answers(r) && percent <= 100).then_some(Power { percent, exact: true, charging })
+}
+
+/// Whether the microphone is off, from the same answer. Heard from one: the button changes this byte and no other.
+pub fn nova_muted(r: &[u8]) -> Option<bool> {
+    // Without the headset it says nothing about it.
+    (nova_answers(r) && r.get(2) == Some(&3)).then(|| flag(r.get(10))).flatten()
+}
+fn flag(b: Option<&u8>) -> Option<bool> {
+    b.filter(|b| **b <= 1).map(|b| *b == 1)
+}
+/// What a receiver says by itself, on another of its interfaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The button of the microphone.
+    Muted(bool),
+    /// The headset came or went, and how it is now nobody has said yet.
+    Link,
+}
+pub fn nova_event(r: &[u8]) -> Option<Event> {
+    match r.get(..4)? {
+        [0, 0x52, _, m] => flag(Some(m)).map(Event::Muted),
+        [0, 0xb9, ..] => Some(Event::Link),
+        _ => None,
+    }
+}
+/// What the headsets have said about their microphones, by their id.
+#[derive(Clone, Debug, Default)]
+pub struct Mutes(Vec<(String, bool)>);
+impl Mutes {
+    pub fn hear(&mut self, id: &str, e: Event) {
+        self.0.retain(|m| m.0 != id);
+        if let Event::Muted(m) = e {
+            self.0.push((id.into(), m));
+        }
+    }
+    /// An answer counts for more than what was said before. One that does not tell gets what its button said last, while it is there.
+    pub fn fill(&mut self, all: &mut [Reading]) {
+        self.0.retain(|m| all.iter().any(|r| r.id == m.0 && r.heard != Heard::Nothing));
+        for r in all {
+            match r.muted {
+                Some(m) => self.hear(&r.id, Event::Muted(m)),
+                None => r.muted = self.0.iter().find(|m| m.0 == r.id).map(|m| m.1),
+            }
+        }
+    }
 }
 
 /// Arctis Nova 4. It is asked the same, but answers in five steps, as its maker's own description says.
@@ -355,6 +407,40 @@ mod tests {
         assert_eq!([nova(&[]), nova(&[0, 0xb0, 3, 64]), nova(&[0, 0x45, 3, 64, 3])], [None; 3]);
     }
     #[test]
+    fn a_headset_says_that_its_microphone_is_off() {
+        // From an Arctis Nova 7 Gen 2, before and after its button was pressed, and what it said at that moment.
+        let on = long(&[0x00, 0xb0, 0x03, 0x48, 0x03, 0x64, 0x24, 0x00, 0x00, 0x01, 0x00], 65);
+        let off = long(&[0x00, 0xb0, 0x03, 0x48, 0x03, 0x64, 0x24, 0x00, 0x00, 0x01, 0x01], 65);
+        assert_eq!((nova_muted(&on), nova_muted(&off), nova(&off)), (Some(false), Some(true), power(72, true, false)));
+        assert_eq!(nova_event(&long(&[0x00, 0x52, 0x00, 0x01], 65)), Some(Event::Muted(true)));
+        assert_eq!(nova_event(&long(&[0x00, 0x52], 65)), Some(Event::Muted(false)));
+        assert_eq!(nova_event(&long(&[0x00, 0xb9, 0x02], 65)), Some(Event::Link));
+        for odd in [&[0u8, 0x52, 0, 7][..], &[0, 0x52, 0], &[0, 0x45, 0, 1], &[1, 0x52, 0, 1], &[]] {
+            assert_eq!(nova_event(odd), None, "{odd:?}");
+        }
+        assert_eq!([nova_muted(&off[..10]), nova_muted(&long(&[0, 0xb0, 2, 0, 0, 0, 0, 0, 0, 1, 1], 65)), nova_muted(&long(&[0, 0xb0, 3, 0, 0, 0, 0, 0, 0, 1, 9], 65))], [None; 3]);
+    }
+    #[test]
+    fn what_the_button_said_lasts_until_the_headset_goes() {
+        let p = Heard::Power(Power { percent: 50, exact: false, charging: false });
+        let mut m = Mutes::default();
+        let mut fill = |e: Option<Event>, heard: &Heard, muted| {
+            if let Some(e) = e {
+                m.hear("nova-4", e);
+            }
+            let mut all = [Reading { id: "nova-4".into(), name: "Arctis Nova 4".into(), kind: Kind::Headset, heard: heard.clone(), muted }];
+            m.fill(&mut all);
+            all[0].muted
+        };
+        assert_eq!(fill(None, &p, None), None);
+        assert_eq!([fill(Some(Event::Muted(true)), &p, None), fill(None, &p, None), fill(None, &Heard::Silence, None)], [Some(true); 3]);
+        assert_eq!([fill(None, &p, Some(false)), fill(None, &p, None)], [Some(false); 2]);
+        assert_eq!([fill(Some(Event::Muted(true)), &Heard::Nothing, None), fill(None, &p, None)], [None; 2], "switched off meanwhile");
+        assert_eq!([fill(Some(Event::Muted(true)), &p, None), fill(Some(Event::Link), &p, None)], [Some(true), None]);
+        let g = Gauge { muted: true, ..gauge("a", 64, true) };
+        assert_eq!(g.said(), "Arctis Nova 7: %64, şarj oluyor, mikrofonu kapalı");
+    }
+    #[test]
     fn a_nova_4_has_five_steps() {
         // Made up after the description, not heard from one.
         let with = |link, step, state| nova_4(&long(&[0x00, 0xb0, link, step, state, 0x64, 0x64], 65));
@@ -450,7 +536,7 @@ mod tests {
     }
 
     fn gauge(id: &str, percent: u8, charging: bool) -> Gauge {
-        Gauge { id: id.into(), name: "Arctis Nova 7".into(), kind: Kind::Headset, power: Power { percent, exact: true, charging } }
+        Gauge { id: id.into(), name: "Arctis Nova 7".into(), kind: Kind::Headset, power: Power { percent, exact: true, charging }, muted: false }
     }
     #[test]
     fn five_bars() {
@@ -469,7 +555,7 @@ mod tests {
     #[test]
     fn a_resting_mouse_keeps_its_level_for_a_while() {
         let mut h = Held::default();
-        let r = |heard| vec![Reading { id: "m".into(), name: "G PRO".into(), kind: Kind::Mouse, heard }];
+        let r = |heard| vec![Reading { id: "m".into(), name: "G PRO".into(), kind: Kind::Mouse, heard, muted: None }];
         let p = Power { percent: 50, exact: false, charging: false };
         assert!(h.take(r(Heard::Silence), 0).is_empty());
         assert_eq!(h.take(r(Heard::Power(p)), 100)[0].power, p);
@@ -485,7 +571,7 @@ mod tests {
     #[test]
     fn a_voltage_says_little_while_it_is_charged() {
         let mut h = Held::default();
-        let r = |percent, exact, charging| vec![Reading { id: "m".into(), name: "G PRO".into(), kind: Kind::Mouse, heard: Heard::Power(Power { percent, exact, charging }) }];
+        let r = |percent, exact, charging| vec![Reading { id: "m".into(), name: "G PRO".into(), kind: Kind::Mouse, heard: Heard::Power(Power { percent, exact, charging }), muted: None }];
         h.take(r(38, false, false), 0);
         let g = h.take(r(100, false, true), 300).remove(0);
         assert_eq!((g.power.percent, g.said().as_str()), (38, "G PRO: şarj oluyor"));

@@ -1,5 +1,8 @@
 //! Asking a USB device something and hearing its answer. Only devices named by the caller are opened, and only for one question.
-use smooth_core::battery::*;
+use crate::Post;
+use smooth_core::battery::{Event, *};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
@@ -60,10 +63,13 @@ pub struct Talk {
 }
 impl Talk {
     pub fn open(p: &Place) -> Result<Talk> {
+        Talk::with(p, GENERIC_READ | GENERIC_WRITE)
+    }
+    fn with(p: &Place, access: GENERIC_ACCESS_RIGHTS) -> Result<Talk> {
         unsafe {
             let path = HSTRING::from(&p.path);
             // Others, such as the maker's own program, keep it open as well.
-            let device = Owned(CreateFileW(&path, (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None)?);
+            let device = Owned(CreateFileW(&path, access.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None)?);
             let event = Owned(CreateEventW(None, true, false, None)?);
             let mut data = PHIDP_PREPARSED_DATA::default();
             if !HidD_GetPreparsedData(device.0, &mut data) {
@@ -139,7 +145,7 @@ const SOON: Duration = Duration::from_millis(1000);
 /// is may still differ, so its use decides, and nothing is sent to another.
 fn steelseries(product: u16) -> Option<Option<Talk>> {
     let start = format!("vid_{STEELSERIES:04x}&pid_{product:04x}");
-    let mut all: Vec<String> = all().into_iter().filter(|p| of_product(p, &start)).collect();
+    let mut all = all_of(&start);
     all.sort_by_key(|p| !p.to_lowercase().contains("&mi_03"));
     let there = !all.is_empty();
     there.then(|| all.into_iter().filter_map(|path| Talk::open(&Place { path }).ok()).find(|t| t.usage == (0xffc0, 1)))
@@ -148,19 +154,100 @@ fn of_product(path: &str, start: &str) -> bool {
     path.to_lowercase().split('#').nth(1).and_then(|p| p.strip_prefix(start)).is_some_and(|rest| rest.is_empty() || rest.starts_with('&'))
 }
 
+type Read<T> = fn(&[u8]) -> Option<T>;
+type Headset = (u16, &'static str, &'static str, Read<Power>, Read<bool>);
+/// Number, id and name of the headsets, and how to read their battery and their microphone. That a Nova 4 says something of the latter
+/// in its answer nobody has written, so of that only its button counts.
+const HEADSETS: [Headset; 2] = [(NOVA_7_GEN_2, "nova-7-gen-2", "Arctis Nova 7 Gen 2", nova, nova_muted), (NOVA_4, "nova-4", "Arctis Nova 4", nova_4, |_| None)];
+
 /// The batteries of the headsets whose receivers are there.
 pub fn headsets() -> Vec<Reading> {
-    type Read = fn(&[u8]) -> Option<Power>;
-    let known: [(u16, &str, &str, Read); 2] = [(NOVA_7_GEN_2, "nova-7-gen-2", "Arctis Nova 7 Gen 2", nova), (NOVA_4, "nova-4", "Arctis Nova 4", nova_4)];
-    let one = |(product, id, name, read): (u16, &str, &str, Read)| {
-        let heard = match steelseries(product)?.map(|t| t.ask(&NOVA_ASK, nova_answers, SOON)) {
-            Some(Some(r)) => read(&r).map_or(Heard::Nothing, Heard::Power),
+    let one = |(product, id, name, read, muted): Headset| {
+        let answer = steelseries(product)?.map(|t| t.ask(&NOVA_ASK, nova_answers, SOON));
+        let heard = match &answer {
+            Some(Some(r)) => read(r).map_or(Heard::Nothing, Heard::Power),
             Some(None) => Heard::Silence,
             None => Heard::Nothing,
         };
-        Some(Reading { id: id.into(), name: name.into(), kind: Kind::Headset, heard })
+        let muted = answer.flatten().and_then(|r| muted(&r));
+        Some(Reading { id: id.into(), name: name.into(), kind: Kind::Headset, heard, muted })
     };
-    known.into_iter().filter_map(one).collect()
+    HEADSETS.into_iter().filter_map(one).collect()
+}
+
+/// Hears what the receivers of the headsets say by themselves, as long as somebody holds it. It sleeps until they do; nothing is sent.
+pub struct Ears {
+    stop: Arc<Owned>,
+    over: Arc<AtomicBool>,
+}
+// SAFETY: an event may be set and closed from any thread.
+unsafe impl Send for Owned {}
+unsafe impl Sync for Owned {}
+impl Ears {
+    pub fn open(post: Post<(String, Event)>) -> Option<Ears> {
+        let stop = Arc::new(Owned(unsafe { CreateEventW(None, true, false, None) }.ok()?));
+        let over = Arc::new(AtomicBool::new(false));
+        let (s, o) = (stop.clone(), over.clone());
+        crate::util::thread("headsets", move || {
+            let mut all = vec![];
+            for (product, id, ..) in HEADSETS {
+                let start = format!("vid_{STEELSERIES:04x}&pid_{product:04x}");
+                let here = all_of(&start).into_iter().filter_map(|path| Talk::with(&Place { path }, GENERIC_READ).ok());
+                all.extend(here.filter(|t| t.usage == (0xff00, 1) && t.input > 0).map(|t| (id, t)));
+            }
+            hear(&all, &s, &post);
+            o.store(true, Relaxed);
+        });
+        Some(Ears { stop, over })
+    }
+    /// There was nobody to hear, or they were unplugged.
+    pub fn over(&self) -> bool {
+        self.over.load(Relaxed)
+    }
+}
+impl Drop for Ears {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SetEvent(self.stop.0);
+        }
+    }
+}
+fn all_of(start: &str) -> Vec<String> {
+    all().into_iter().filter(|p| of_product(p, start)).collect()
+}
+/// Until we are told to stop, or one of them is gone: then whoever is left is opened again.
+fn hear(all: &[(&str, Talk)], stop: &Owned, post: &Post<(String, Event)>) {
+    if all.is_empty() {
+        return;
+    }
+    let mut reads: Vec<(Vec<u8>, OVERLAPPED)> = all.iter().map(|(_, t)| (vec![0u8; t.input], OVERLAPPED { hEvent: t.event.0, ..Default::default() })).collect();
+    let events: Vec<HANDLE> = std::iter::once(stop.0).chain(all.iter().map(|t| t.1.event.0)).collect();
+    unsafe {
+        let begin = |t: &Talk, r: &mut (Vec<u8>, OVERLAPPED)| {
+            let _ = ResetEvent(t.event.0);
+            Talk::begun(ReadFile(t.device.0, Some(&mut r.0), None, Some(&mut r.1)))
+        };
+        // Those before the first that failed have to be waited for in the end.
+        let mut begun: Vec<bool> = all.iter().zip(&mut reads).map(|(t, r)| begin(&t.1, r)).collect();
+        while begun.iter().all(|b| *b) {
+            let n = WaitForMultipleObjects(&events, false, INFINITE).0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
+            let Some((id, t)) = n.checked_sub(1).and_then(|n| all.get(n)) else { break };
+            let (n, mut len) = (n - 1, 0);
+            begun[n] = false;
+            if GetOverlappedResult(t.device.0, &reads[n].1, &mut len, false).is_err() {
+                break;
+            }
+            if let Some(e) = nova_event(&reads[n].0[..(len as usize).min(t.input)]) {
+                post((id.to_string(), e));
+            }
+            begun[n] = begin(t, &mut reads[n]);
+        }
+        for (((_, t), r), _) in all.iter().zip(&reads).zip(&begun).filter(|x| *x.1) {
+            let _ = CancelIoEx(t.device.0, Some(&r.1));
+            // The buffer is ours again only when this returns.
+            let _ = GetOverlappedResult(t.device.0, &r.1, &mut 0, true);
+        }
+    }
 }
 /// The batteries of the mice whose receivers are there. A question wakes them, so with `ask` off they are left in peace and count as silent.
 pub fn mice(ask: bool) -> Vec<Reading> {
@@ -176,7 +263,7 @@ fn rival_3(ask: bool) -> Option<Reading> {
         Some(None) => Heard::Nothing,
         None => Heard::Silence,
     };
-    Some(Reading { id: "rival-3-gen-2".into(), name: "Rival 3 Wireless".into(), kind: Kind::Mouse, heard })
+    Some(Reading { id: "rival-3-gen-2".into(), name: "Rival 3 Wireless".into(), kind: Kind::Mouse, heard, muted: None })
 }
 /// An answer that does not name its question counts only if a second one says the same.
 fn ask_rival(once: impl Fn() -> Option<Vec<u8>>) -> Heard {
@@ -207,7 +294,7 @@ fn g_pro(ask: bool) -> Option<Reading> {
     } else {
         Heard::Silence
     };
-    Some(Reading { id: "g-pro-wireless".into(), name: "G PRO Wireless".into(), kind: Kind::Mouse, heard })
+    Some(Reading { id: "g-pro-wireless".into(), name: "G PRO Wireless".into(), kind: Kind::Mouse, heard, muted: None })
 }
 fn ask_mouse(p: &Place, device: u8) -> Heard {
     let Some(t) = Talk::open(p).ok().filter(|t| t.usage == (0xff00, 2)) else { return Heard::Nothing };
