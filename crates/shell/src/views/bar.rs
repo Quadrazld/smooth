@@ -704,6 +704,10 @@ fn pill(f: &mut Flow, st: &State) {
                     Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
+                // Without an app to go to it is a part of the pill like any other.
+                if super::home::player_target(st, &t.app).is_some() {
+                    ui.spot(r, "Uygulamayı aç", 9.0, Act::Player).tip = Some("Uygulamayı aç".into());
+                }
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;

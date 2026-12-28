@@ -166,6 +166,8 @@ pub enum Act {
     None,
     /// Ask the devices for their battery now.
     AskBatteries,
+    /// Bring what is playing to the front, but never start it.
+    Player,
     /// Another screen in the settings.
     Screen(u32),
     /// Show on every screen which one it is.

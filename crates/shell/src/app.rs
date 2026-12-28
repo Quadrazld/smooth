@@ -1435,7 +1435,8 @@ impl App {
                 self.mend_pins();
                 self.windows();
                 self.refresh_search();
-                self.dirty |= topic::APPS | topic::SEARCH;
+                // The pill may know only now whose music it is.
+                self.dirty |= topic::APPS | topic::SEARCH | topic::MEDIA;
             }
             Msg::AppsChanged => {
                 self.apps_changed(1200);

@@ -201,6 +201,12 @@ reaches it), whether the pointer called it back, whether something of it is open
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
+## Going to what plays
+
+The picture in the pill is a place of its own (`Act::Player`); the rest of the pill opens Home. It brings the player to the front with the same matching as the card in Home, and never
+starts one: an app without a window is only opened again if its program runs. If nobody knows whose the music is, the picture is a part of the pill like any other. In a browser the tab
+is looked up by the title of what plays, in what the browser tells screen readers (`platform/tabs.rs`), on a thread of its own and only on that click. Two that fit, or none: then only the window comes.
+
 ## The settings
 
 The settings and the welcome are windows, though they are drawn as panels: only the user closes them, with the button or Esc. Starting a program, pointing at a window

@@ -63,6 +63,11 @@ impl App {
             }
             Act::Close => self.close(true),
 
+            Act::Player => {
+                if !self.show_player() {
+                    self.act(Act::Toggle(What::Home), at);
+                }
+            }
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
@@ -507,6 +512,36 @@ impl App {
         self.make_way();
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
+    }
+    /// Bring what is playing to the front. `false`: nobody knows whose it is, or it does not run any more.
+    fn show_player(&mut self) -> bool {
+        let Some((source, title)) = self.st.track.as_ref().map(|t| (t.app.clone(), t.title.clone())) else { return false };
+        match crate::views::home::player_target(&self.st, &source) {
+            Some(Act::App(id)) => {
+                self.show(&id);
+                if smooth_core::song::browser(&source) {
+                    let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| *o == id)).map(|w| w.hwnd).collect();
+                    util::thread("tab", move || {
+                        if let Some(w) = smooth_platform::tabs::show(&all, |tabs| smooth_core::tasks::playing_tab(tabs, &title)) {
+                            // It may be in another window than the one used last.
+                            wins::activate(w);
+                        }
+                    });
+                }
+                true
+            }
+            // Without a window: most programs come out when they are started again. Not if that would really start it.
+            Some(Act::Launch(id)) => {
+                let apps: Vec<(&str, &str)> = self.st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+                let i = self.st.apps.iter().position(|a| a.id == id);
+                let on = i.is_some_and(|i| smooth_core::tasks::runs(i, &self.st.apps[i].place, &apps, &util::running()));
+                if on {
+                    self.launch(id, false);
+                }
+                on
+            }
+            _ => false,
+        }
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();

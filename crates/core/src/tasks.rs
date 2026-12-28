@@ -119,6 +119,28 @@ pub fn media_owner<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a
     by_exe.all(|id| id == first).then_some(first)
 }
 
+/// The installed app behind a media session that has no window to go by, as for `match_app`.
+pub fn media_app(source: &str, apps: &[(&str, &str)]) -> Option<usize> {
+    // Some publish only the name of their file, and that is all `media_owner` needs.
+    match_app(source, source, apps).or_else(|| {
+        let id = media_owner(source, apps.iter().map(|a| (a.0, "", a.1)))?;
+        apps.iter().position(|a| a.0 == id)
+    })
+}
+/// Does that app run? `place` is the folder of a package, `programs` are the files of all that runs.
+pub fn runs(app: usize, place: &str, apps: &[(&str, &str)], programs: &[String]) -> bool {
+    let inside = |p: &str| !place.is_empty() && p.get(..place.len()).is_some_and(|d| d.eq_ignore_ascii_case(place)) && p[place.len()..].starts_with('\\');
+    programs.iter().any(|p| inside(p) || match_app("", p, apps) == Some(app))
+}
+/// The tab that plays, by the title of what is playing: browsers put it into the name of the tab, with more around it. `None` if
+/// there is none, or more than one that could be it.
+pub fn playing_tab(tabs: &[String], title: &str) -> Option<usize> {
+    let title = title.trim();
+    let mut found = tabs.iter().enumerate().filter(|t| !title.is_empty() && t.1.contains(title)).map(|t| t.0);
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
 /// Programs that others run in: their sound may be anybody's.
 const HOSTS: &[&str] = &["msedgewebview2.exe", "java.exe", "javaw.exe", "electron.exe", "python.exe", "pythonw.exe", "applicationframehost.exe"];
 
@@ -303,6 +325,23 @@ mod tests {
         let pins = s(&["a", "b", "c"]);
         pins_first(&mut o, &pins);
         assert_eq!(ids(&arrange(&mut o, &pins, &w, &[])), "abcx");
+    }
+    #[test]
+    fn a_player_without_a_window_is_found_only_while_it_runs() {
+        let apps = [("Aeri.lnk", r"C:\P\ytm-rs\ytm-rs.exe"), ("Vendor.Music_1!App", ""), ("Brave", r"C:\B\brave.exe"), ("one.lnk", r"C:\a\play.exe"), ("two.lnk", r"C:\b\play.exe")];
+        assert_eq!(["ytm-rs.exe", "YTM-RS.EXE", "Vendor.Music_1!App", "Brave", r"C:\B\brave.exe"].map(|s| media_app(s, &apps)), [Some(0), Some(0), Some(1), Some(2), Some(2)]);
+        // Two that could be it, one that is not installed, and nothing.
+        assert_eq!(["play.exe", "other.exe", "Unknown!App", ""].map(|s| media_app(s, &apps)), [None; 4]);
+        let on: Vec<String> = [r"c:\p\YTM-RS\ytm-rs.exe", r"C:\WindowsApps\Vendor.Music_1\Music.exe", r"C:\Windows\System32\svchost.exe"].map(String::from).into();
+        assert!(runs(0, "", &apps, &on) && runs(1, r"C:\WindowsApps\Vendor.Music_1", &apps, &on));
+        assert!(!runs(2, "", &apps, &on) && !runs(1, r"C:\WindowsApps\Vendor.Mus", &apps, &on) && !runs(1, "", &apps, &on) && !runs(0, "", &apps, &[]));
+    }
+    #[test]
+    fn the_tab_that_plays_is_the_one_with_the_title() {
+        let tabs = ["Inbox - Mail", "(3) Şarkı – Live - YouTube", "Şarkı sözleri", "Twitch"].map(String::from);
+        assert_eq!(playing_tab(&tabs, " Şarkı – Live "), Some(1));
+        assert_eq!(["Şarkı", "Something else", "", " "].map(|t| playing_tab(&tabs, t)), [None; 4], "two, none, and no title");
+        assert_eq!(playing_tab(&[], "Şarkı"), None);
     }
     #[test]
     fn media_owner_needs_one_task_even_with_several_windows() {

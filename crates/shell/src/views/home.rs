@@ -170,7 +170,8 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
-fn player_target(st: &State, source: &str) -> Option<Act> {
+/// What brings the player to the front: a task with a window, or an installed app without one.
+pub fn player_target(st: &State, source: &str) -> Option<Act> {
     if source.is_empty() {
         return None;
     }
@@ -179,7 +180,7 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
         return Some(Act::App(id.to_owned()));
     }
     let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-    let idx = smooth_core::tasks::match_app(source, source, &apps)?;
+    let idx = smooth_core::tasks::media_app(source, &apps)?;
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 

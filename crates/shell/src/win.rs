@@ -83,7 +83,7 @@ pub enum Call {
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
-    static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static POINTER: Cell<Pointer> = const { Cell::new(Pointer::Arrow) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -118,13 +118,28 @@ pub fn next() -> Option<Ev> {
     }
     e
 }
-/// The pointer over text: a text cursor.
-pub fn text_cursor(on: bool) {
-    if TEXT_CURSOR.replace(on) != on {
-        unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
-                SetCursor(Some(c));
-            }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pointer {
+    Arrow,
+    /// Over text.
+    Text,
+    /// Over a picture that does not look like something to press.
+    Hand,
+}
+pub fn pointer(p: Pointer) {
+    if POINTER.replace(p) != p {
+        show_pointer();
+    }
+}
+fn show_pointer() {
+    let shape = match POINTER.get() {
+        Pointer::Arrow => IDC_ARROW,
+        Pointer::Text => IDC_IBEAM,
+        Pointer::Hand => IDC_HAND,
+    };
+    unsafe {
+        if let Ok(c) = LoadCursorW(None, shape) {
+            SetCursor(Some(c));
         }
     }
 }
@@ -186,9 +201,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y, w.0 & CTRL_HELD != 0));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
-                    SetCursor(Some(c));
-                }
+                show_pointer();
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
