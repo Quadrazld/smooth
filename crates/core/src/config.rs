@@ -237,6 +237,7 @@ pub struct Config {
     pub rates: RatesCfg,
     pub hue: HueCfg,
     pub govee: GoveeCfg,
+    pub lights: LightsCfg,
     pub discord: DiscordCfg,
     pub ai: Ai,
     /// Lines the user adds to the menus of apps.
@@ -317,6 +318,8 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    /// Only apps with a window, without the pins that have none. The arrow beside the apps turns it.
+    pub only_open: bool,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -539,12 +542,14 @@ pub struct DiscordCfg {
     pub seconds: u64,
     /// Who is there, and who speaks.
     pub people: bool,
+    /// Whether we share our screen, and a line in the menu to begin or end that. It takes another permission.
+    pub stream: bool,
     /// Those one can go to with a click.
     pub rooms: Vec<crate::discord::Door>,
 }
 impl Default for DiscordCfg {
     fn default() -> Self {
-        DiscordCfg { client_id: String::new(), joins: true, leaves: false, own: false, seconds: 4, people: true, rooms: vec![] }
+        DiscordCfg { client_id: String::new(), joins: true, leaves: false, own: false, seconds: 4, people: true, stream: false, rooms: vec![] }
     }
 }
 
@@ -576,6 +581,47 @@ pub struct GoveeCfg {
     pub on: bool,
     /// Where they are, as typed, if they are not found by themselves; `govee::addresses` reads it.
     pub addresses: String,
+}
+
+/// The cards of the panel of lights in their order. They are learned from what the panel finds, and stay when a light is away for a while.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LightsCfg {
+    pub cards: Vec<Card>,
+}
+/// A room, a zone or a light of Govee; `hue::ALL` is the card for all of them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Card {
+    pub id: String,
+    pub name: String,
+    pub hidden: bool,
+}
+impl LightsCfg {
+    /// Nobody has more rooms than that; the names come from the network.
+    const MOST: usize = 64;
+    /// Takes in what is new, at the end, and names that have changed.
+    pub fn learn<'a>(&mut self, found: impl Iterator<Item = (&'a str, &'a str)>) {
+        for (id, name) in found {
+            if let Some(c) = self.cards.iter_mut().find(|c| c.id == id) {
+                c.name = name.into();
+            } else if self.cards.len() < Self::MOST {
+                self.cards.push(Card { id: id.into(), name: name.into(), hidden: false });
+            }
+        }
+    }
+    pub fn first(&mut self, id: &str) {
+        if let Some(n) = self.cards.iter().position(|c| c.id == id) {
+            self.cards[..=n].rotate_right(1);
+        }
+    }
+    /// Where it belongs; what is not known yet comes last. `None`: it is not to be seen.
+    pub fn place(&self, id: &str) -> Option<usize> {
+        match self.cards.iter().position(|c| c.id == id) {
+            Some(n) => (!self.cards[n].hidden).then_some(n),
+            None => Some(usize::MAX),
+        }
+    }
 }
 
 /// The words of the song that is playing. Whoever has them is told what is playing, so nothing is asked unless this is on.
@@ -675,6 +721,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            only_open: false,
             labels: true,
             disk: DiskShows::Free,
             pins: None,
@@ -762,6 +809,7 @@ impl Config {
             bar: section(&t, "bar"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
+            lights: section(&t, "lights"),
             search: section(&t, "search"),
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
@@ -1102,7 +1150,8 @@ mod tests {
         let c = Config::default();
         assert!(
             !c.bar.shows(&[MAIN, SIDE], Island::Discord)
-                && c.discord == DiscordCfg { joins: true, seconds: 4, ..DiscordCfg { client_id: "".into(), joins: false, leaves: false, own: false, seconds: 0, people: true, rooms: vec![] } }
+                && c.discord
+                    == DiscordCfg { joins: true, seconds: 4, ..DiscordCfg { client_id: "".into(), joins: false, leaves: false, own: false, seconds: 0, people: true, stream: false, rooms: vec![] } }
         );
         let c = Config::parse("[bar]\norder = [\"discord\", \"pill\"]\n[discord]\nclient_id = \" 192741864418312192 \"\nseconds = 900\nleaves = true");
         assert!(c.bar.shows(&[MAIN, SIDE], Island::Discord) && c.discord.leaves);
@@ -1162,6 +1211,19 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn rooms_are_learned_and_can_go_first_or_away() {
+        let mut l = LightsCfg::default();
+        l.learn([("all", "Tüm"), ("a", "Salon"), ("b", "Oda")].into_iter());
+        l.first("b");
+        l.first("yok");
+        l.cards[2].hidden = true;
+        l.learn([("a", "Oturma"), ("c", "Mutfak")].into_iter());
+        assert_eq!(l.cards.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Oda", "Tüm", "Oturma", "Mutfak"]);
+        assert_eq!([l.place("b"), l.place("all"), l.place("a"), l.place("x")], [Some(0), Some(1), None, Some(usize::MAX)]);
+        (0..100).for_each(|n| l.learn([(n.to_string().as_str(), "x")].into_iter()));
+        assert_eq!(l.cards.len(), 64);
     }
     #[test]
     fn values_are_clamped() {

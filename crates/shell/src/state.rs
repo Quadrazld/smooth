@@ -28,7 +28,10 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    /// The day: timers, things kept, the calendar. It belongs to the clock.
     Home,
+    /// What is playing, with its words.
+    Music,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -190,6 +193,7 @@ pub enum Act {
     /// Ask the devices for their battery now.
     AskBatteries,
     AskRates,
+    AskWeather,
     /// Bring what is playing to the front, but never start it.
     Player,
     /// Another screen in the settings.
@@ -285,6 +289,8 @@ pub enum Act {
     HueForget,
     DiscordAsk,
     DiscordForget,
+    /// Go to Discord with this address, or put its window away if one is looking at it.
+    DiscordGo(String),
     DiscordSwitch(smooth_core::discord::Switch),
     Mode(os::power::Mode),
     Plan(u128),
@@ -381,6 +387,8 @@ pub struct Voice {
     /// Who is in those one can go to, where there is anybody.
     pub inside: Vec<(smooth_core::discord::Door, Vec<String>)>,
     pub notes: smooth_core::discord::Notes,
+    /// The permission is good for sharing the screen.
+    pub may_stream: bool,
 }
 
 /// How far the search for the words of a song has come.
@@ -600,6 +608,7 @@ pub struct State {
     pub rates: Option<smooth_core::rates::Rates>,
     /// On the way, or the last try was in vain.
     pub rates_asked: bool,
+    pub weather_asked: bool,
     /// What was asked for online, as it was when the settings last looked.
     pub asked_online: smooth_core::traffic::Log,
     pub rates_failed: bool,
@@ -709,6 +718,7 @@ impl State {
             github: vec![],
             rates: None,
             rates_asked: false,
+            weather_asked: false,
             asked_online: Default::default(),
             rates_failed: false,
             gauges: vec![],
@@ -811,6 +821,14 @@ impl State {
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
+        let mut all = self.all_tasks_on(monitor);
+        if self.cfg.bar.only_open {
+            all.retain(|t| !t.windows.is_empty());
+        }
+        all
+    }
+    /// Those the arrow beside them can bring back included.
+    pub fn all_tasks_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
@@ -826,6 +844,11 @@ impl State {
             own
         }
     }
+    /// What is left of a timer, when the pill is busy with something else. The clock shows it then.
+    pub fn timer_at_clock(&self) -> Option<String> {
+        let t = self.timer.as_ref().filter(|_| self.pill() != Pill::Timer)?;
+        Some(smooth_core::date::countdown(t.left().as_secs_f32().ceil() as i64))
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
@@ -839,10 +862,10 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.timer.is_some() {
-            Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
+        } else if self.timer.is_some() {
+            Pill::Timer
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {

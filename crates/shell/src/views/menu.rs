@@ -168,6 +168,17 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             use smooth_core::discord::Switch;
             let mut v = vec![];
             if let Some(room) = &st.voice.room {
+                use smooth_core::discord::Stream;
+                let stream = match room.stream {
+                    _ if !st.cfg.discord.stream => None,
+                    Stream::Closed => None,
+                    Stream::On => Some(bad(g::CAST, "Yayını durdur", Act::DiscordSwitch(Switch::Stream))),
+                    Stream::Off => Some(i(g::CAST, "Yayın başlat", Act::DiscordSwitch(Switch::Stream))),
+                    Stream::Unsure => Some(i(g::CAST, "Yayını başlat ya da durdur", Act::DiscordSwitch(Switch::Stream))),
+                };
+                if let Some(s) = stream {
+                    v.extend([s, None]);
+                }
                 let here = |d: &&smooth_core::discord::Door| room.door.as_ref().is_none_or(|h| !h.is(d));
                 v.extend(st.cfg.discord.rooms.iter().filter(here).map(|d| i(g::VOLUME[3], &format!("{} odasına geç", d.name), Act::DiscordSwitch(Switch::Join(d.clone())))));
                 v.extend([bad(g::SIGN_OUT, "Kanaldan ayrıl", Act::DiscordSwitch(Switch::Leave)), None]);

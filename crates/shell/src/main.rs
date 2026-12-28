@@ -8,6 +8,7 @@ mod icons;
 mod input;
 mod install;
 mod jobs;
+mod later;
 mod layout;
 mod overlay;
 mod pick;
@@ -65,6 +66,7 @@ fn main() {
         }
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
+        "--later" => later::wait(arg(1).parse().unwrap_or(0), std::env::var_os("SMOOTH_TEST").is_some()),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => taskbar::restore(),
         "--quit" => {
@@ -95,6 +97,7 @@ fn run(trial: bool) {
             _ => std::thread::sleep(Duration::from_millis(50)),
         }
     }
+    later::stop();
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };

@@ -208,9 +208,16 @@ reaches it), whether the pointer called it back, whether something of it is open
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
+## Clock and music
+
+The panel with the timer, the stash, the notifications and the calendar opens out of the clock: the island of its own if there is one on that screen, else the one in the status island. The pill opens the music, which has a panel of its own.
+The others stay where they are when a panel opens and step aside only as far as it needs (`grow` in `core/layout.rs`).
+
+The arrow at the end of the apps leaves out the pinned ones without a window (`bar.only_open`). It is there only if there is such a one.
+
 ## Going to what plays
 
-The picture in the pill is a place of its own (`Act::Player`); the rest of the pill opens Home. It brings the player to the front with the same matching as the card in Home, and never
+The picture in the pill is a place of its own (`Act::Player`); the rest of the pill opens the panel of the music. A click while that window is in front puts it away, as on an app in the bar; the name of the place in the Discord island does the same. It brings the player to the front with the same matching as the card in Home, and never
 starts one: an app without a window is only opened again if its program runs. If nobody knows whose the music is, the picture is a part of the pill like any other. With more than one program that plays something, a small button at the end of the pill turns to the next one, as the one in Home does. In a browser the tab
 is looked up by the title of what plays, in what the browser tells screen readers (`platform/tabs.rs`), on a thread of its own and only on that click. Two that fit, or none: then only the window comes.
 
@@ -324,6 +331,9 @@ off where a word is held.
 All browsers count as one player, and Windows does not say whether a video is a song. So outside Aeri only what lasts up to fifteen minutes is asked about. Spotify
 may leave the length out, and shortens it a second after the song has begun, by some seconds; words that were found by the first length stay.
 
+Aeri tells Windows that it is at 0:00 when it begins to load a song, and nothing after that. Carried on from there, the words were about one and a half seconds ahead of what Aeri says itself in the one song that was measured. So it is with Aeri
+alone, and different each time; whoever sets a delay by hand sets it for the lines of that song.
+
 A game covers one screen. On the others the pill goes on, with its words and bars.
 
 ## The volume of the player
@@ -368,7 +378,9 @@ remembered. No order is confirmed; how a light is afterwards is asked 0.9 s late
 Windows sends a question to a group into one network only, so it is asked in each network of this computer, and to everybody there as well. Lights that still do not answer can be given by their address in the settings.
 If nobody is found and the Windows firewall has a rule that blocks Smooth, the panel says that this may be why; the rules are only read.
 
-With more than one card there is one on top for all lights, of both makers. It is no group anywhere: `hue::each` says what every room and every light of Govee is told, and each goes its own way at the same time. A level makes all of
+Every card can be hidden or put first in the settings. What was found is remembered by its id and name for that (`LightsCfg`), so the choice stays when a light is away for a while.
+
+With more than one card there is one for all lights, of both makers. It is no group anywhere: `hue::each` says what every room and every light of Govee is told, and each goes its own way at the same time. A level makes all of
 them equally bright and lights those that are off. Zones are left out, as their lights are in a room already.
 
 A lamp that can change its colour has a dot in its row, and a click on it opens one line of eight (`core::tint::CHOICE`): four whites of a home and four colours. Only what the lamp can show is there. The bridge is told lamp by
@@ -401,6 +413,9 @@ They show what Discord answers, not what was clicked. Discord ties such a change
 The line exists only while the island is on a bar and there is a permission, or while Discord asks for one. Its thread waits for the pipe and for us at once and wakes for nothing else. Without Discord it looks for
 the pipe after 30 s, then ever more seldom, down to every five minutes, and at once when a window of Discord appears.
 A Discord that has just started and is not online yet says that it does not know the application, or that the permission is no good. As it has known both before, that is a reason to try again, not to give up. An answer that needs nobody has 15 seconds; the one to the question in Discord has no limit.
+
+Whether we share our screen is asked for only if that is switched on, as it takes a new permission (`STREAM`). `SCREENSHARE_STATE_UPDATE` and `TOGGLE_SCREENSHARE` are not in Discord's documents but in those of others
+(docs.discord.food). Discord asks what to share in its own window, which may be behind others, so it is brought to the front first. Refused, the old permission goes on as before. It is about ourselves alone: RPC says of nobody else whether they share theirs.
 
 The application at Discord is the user's own, since `rpc` is given to unapproved applications only for their owner and testers. Smooth asks for `rpc`, `rpc.voice.read` and `rpc.voice.write`, and proves itself with PKCE instead of a
 secret, which a program anybody can read could not keep; so the application has to be a public client. The tokens are in `discord.bin`, encrypted by Windows for this user (DPAPI, `platform/vault.rs`). They are renewed a day
@@ -458,7 +473,9 @@ Only the market says how far a price has moved today, so only there are arrows. 
 ## Switching the computer off
 
 The home panel can switch the computer off after a while (`core/shutdown.rs`). It says so five minutes and one minute before, also to those who do not want to be disturbed, and a click on that leads to where it can be called off.
-It goes by the clock: a moment the computer slept through is over two minutes later. The plan lives in memory and is handed on only to the copy that follows an update; when Smooth ends, nothing is switched off.
+It goes by the clock: a moment the computer slept through is over two minutes later. The plan lives in memory. When Smooth is closed with such a plan or a timer that runs, it writes them down and leaves a tiny process behind (`shell/later.rs`, `--later`), which waits,
+warns in a window of Windows with a button to call it off, and ends when nothing is left. The next copy asks it to stop, and it writes down what is left for that one. What was written down more than two minutes ago does not switch anything off,
+and after a restart of Windows nobody waits any more.
 Nothing is forced, so a program with something unsaved can still stop it. A copy with `SMOOTH_TEST` only says that it would.
 
 ## Uninstalling
@@ -509,7 +526,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `stash` | the pictures that were copied |
 | `lyrics` | the words of songs, a file each, and by how much they are late |
 | `taskbar.txt` | there only while the taskbar is hidden |
-| `timer.json` | there only during an update: the timer that was running |
+| `timer.json`, `off.json` | there only between two copies, or while a timer is paused: the timer, and when to switch off |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |

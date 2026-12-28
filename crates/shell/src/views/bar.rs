@@ -18,8 +18,12 @@ use std::cmp::Ordering;
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// The arrow that leaves out the apps without a window.
+pub const ARROW: f32 = 18.0;
 /// The room for a line of a song in the pill.
 const LINE_W: f32 = 264.0;
+/// The widths a song can have. It keeps the narrowest one that is enough for all of its lines, so that little is left empty beside the short ones.
+const LINES: [f32; 4] = [LINE_W, 246.0, 228.0, 210.0];
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -169,7 +173,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Music)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Clock => Some((tr("Home").to_string(), Act::Toggle(What::Home))),
@@ -377,7 +381,7 @@ fn voice(f: &mut Flow, st: &State) {
     f.add(w + 18.0, |ui, r| {
         let c = ui.c;
         let place = room.server.iter().chain([&room.channel]).map(String::as_str).collect::<Vec<_>>().join(" · ");
-        let s = ui.spot(r.inset(0.0, 4.0), "Discord", 16.0, room.link.as_ref().map_or(Act::None, |l| Act::Url(l.address())));
+        let s = ui.spot(r.inset(0.0, 4.0), "Discord", 16.0, room.link.as_ref().map_or(Act::None, |l| Act::DiscordGo(l.address())));
         s.alt = Act::Open(What::Menu(Menu::Voice));
         s.detail = news.as_ref().map_or(place.clone(), |n| format!("{n}. {place}"));
         s.tip = Some(place);
@@ -391,6 +395,14 @@ fn voice(f: &mut Flow, st: &State) {
             _ => ui.text(&room.channel, q, 13.0, 600, c.text),
         }
     });
+    if st.cfg.discord.stream && room.stream == smooth_core::discord::Stream::On {
+        f.add(BUTTON, |ui, r| {
+            ui.p.icon(g::CAST, r, 16.0, ui.c.bad);
+            let s = ui.spot(r.inset(0.0, 5.0), "Yayındasın", 15.0, Act::Open(What::Menu(Menu::Voice)));
+            s.alt = Act::Open(What::Menu(Menu::Voice));
+            s.tip = Some("Yayındasın".into());
+        });
+    }
     people(f, room);
     let mic = match (room.muted, room.silenced) {
         (true, true) => "Sunucu mikrofonunu kapattı",
@@ -638,7 +650,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             // One clock on a bar is enough.
             if !st.cfg.bar.order_for(st.screen_of(ctx.monitor)).contains(&Island::Clock) {
                 chunk(f, tr("Home"), when(st), Act::Toggle(What::Home), &mut |f| {
-                    f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                    let date = format!("{} {}", weekday_short(day.weekday()), day.d);
+                    match st.timer_at_clock() {
+                        Some(t) => f.sized(&t, &date, 13.0, 600, c.accent),
+                        None => f.text(&date, 13.0, 400, c.dim),
+                    }
                     f.gap(7.0);
                     f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
                 });
@@ -658,7 +674,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(1.0);
             f.add(w, |ui, r| {
                 ui.center(&time, rect(r.x, r.y + 4.0, r.w, 18.0), 13.5, 600, ui.c.text);
-                ui.center(&date, rect(r.x, r.y + 21.0, r.w, 14.0), 10.5, 400, ui.c.dim);
+                let (under, weight, col) = st.timer_at_clock().map_or((date, 400, ui.c.dim), |t| (t, 600, ui.c.accent));
+                ui.center(&under, rect(r.x, r.y + 21.0, r.w, 14.0), 10.5, weight, col);
             });
             f.gap(11.0);
             return;
@@ -873,6 +890,17 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
+    // It points the way the island will go. Without a pin that is shut there is nothing to leave out.
+    let few = st.cfg.bar.only_open;
+    if smooth_core::tasks::any_shut(&st.all_tasks_on(ctx.monitor)) {
+        f.add(ARROW, |ui, r| {
+            let said = if few { "Bütün uygulamaları göster" } else { "Yalnızca açık olanları göster" };
+            ui.p.icon(if few { g::RIGHT } else { g::LEFT }, r, 9.5, c.dim);
+            let s = ui.spot(r.inset(0.0, 5.0), said, 8.0, Act::Set(std::rc::Rc::new(|c| c.bar.only_open ^= true)));
+            s.role = Role::Toggle(few);
+            s.tip = Some(said.into());
+        });
+    }
     f.gap(5.0);
 }
 
@@ -916,10 +944,27 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 fn sung_at(st: &State) -> f64 {
     st.sung() + 0.15
 }
+/// Found once for each song, as every line has to be measured.
+fn line_width(l: &lyrics::Lyrics, sh: &Shared) -> f32 {
+    use std::hash::{Hash, Hasher};
+    thread_local!(static KNOWN: std::cell::Cell<(u64, f32)> = const { std::cell::Cell::new((0, LINE_W)) });
+    let mut h = std::hash::DefaultHasher::new();
+    l.lines.iter().for_each(|l| l.text.hash(&mut h));
+    let song = h.finish();
+    let (known, w) = KNOWN.get();
+    if known == song {
+        return w;
+    }
+    // Two less, as the last letter must not touch the edge.
+    let w = lyrics::narrowest(&l.lines, &LINES.map(|w| w - 2.0), |s| sh.measure(s, 13.0, 600, None).0) + 2.0;
+    KNOWN.set((song, w));
+    w
+}
 /// What the pill shows of the line that is sung: one row or two, none in a break.
 fn sung(st: &State, sh: &Shared) -> Option<(Vec<String>, lyrics::Part)> {
     let l = st.pill_words()?;
-    let rows = |t: &str| lyrics::rows(t, LINE_W - 2.0, |s| sh.measure(s, 13.0, 600, None).0);
+    let wide = line_width(l, sh) - 2.0;
+    let rows = |t: &str| lyrics::rows(t, wide, |s| sh.measure(s, 13.0, 600, None).0);
     let mut p = l.shown(sung_at(st), |t| rows(t).chunks(2).map(|p| p.iter().map(|r| lyrics::letters(r)).sum()).collect())?;
     let rows = rows(&l.lines[p.line].text).chunks(2).nth(p.part).unwrap_or_default().to_vec();
     if p.letters.is_empty() {
@@ -989,7 +1034,7 @@ fn pill(f: &mut Flow, st: &State) {
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
             let words = st.pill_words();
             // With words it keeps one width, or it would twitch with every line.
-            let shown = if words.is_some() { LINE_W } else { w.clamp(60.0, 210.0) };
+            let shown = if let Some(l) = words { line_width(l, f.sh) } else { w.clamp(60.0, 210.0) };
             let sung = sung(st, f.sh).filter(|s| !s.0.is_empty());
             let at = sung_at(st);
             f.add(shown, |ui, r| {

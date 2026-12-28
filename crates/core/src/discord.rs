@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 
 /// What is asked for: names of servers and channels, what happens in the voice channel, and to switch our microphone and sound.
 pub const SCOPES: [&str; 3] = ["rpc", "rpc.voice.read", "rpc.voice.write"];
+/// Asked for only if somebody wants it: whether we share our screen, and to begin or end that. It is not in Discord's own documents, but in
+/// <https://docs.discord.food/topics/rpc>, and it is about ourselves alone: of the others in a channel nobody is told whether they do.
+pub const STREAM: [&str; 2] = ["rpc.screenshare.read", "rpc.screenshare.write"];
 /// Has to be entered for the application on Discord's site, exactly like this. Nobody is ever sent there.
 pub const REDIRECT: &str = "http://127.0.0.1";
 
@@ -100,14 +103,22 @@ pub struct Tokens {
     refresh: String,
     /// When to ask for new ones, in seconds since 1970. A good while before they end.
     renew: i64,
+    /// They are good for `STREAM` too.
+    pub stream: bool,
 }
 impl Tokens {
     pub fn write(&self) -> Vec<u8> {
-        json!({"client": self.client, "access": self.access, "refresh": self.refresh, "renew": self.renew}).to_string().into_bytes()
+        json!({"client": self.client, "access": self.access, "refresh": self.refresh, "renew": self.renew, "stream": self.stream}).to_string().into_bytes()
     }
     pub fn read(b: &[u8]) -> Option<Tokens> {
         let v: Value = serde_json::from_slice(b).ok()?;
-        Some(Tokens { client: id_in(&v, "client")?.into(), access: token(&v, "access")?, refresh: token(&v, "refresh")?, renew: v.get("renew")?.as_i64()? })
+        Some(Tokens {
+            client: id_in(&v, "client")?.into(),
+            access: token(&v, "access")?,
+            refresh: token(&v, "refresh")?,
+            renew: v.get("renew")?.as_i64()?,
+            stream: v.get("stream").and_then(Value::as_bool) == Some(true),
+        })
     }
     pub fn due(&self, now: i64) -> bool {
         now >= self.renew
@@ -162,7 +173,9 @@ pub fn granted(client: &str, code: u32, body: &str, now: i64) -> Result<Tokens, 
     }
     let read = || {
         let lasts = v.get("expires_in")?.as_i64()?.clamp(600, 30 * 86_400);
-        Some(Tokens { client: client.into(), access: token(&v, "access_token")?, refresh: token(&v, "refresh_token")?, renew: now.saturating_add(lasts - lasts / 7) })
+        let scope = text(&v, "scope").unwrap_or("");
+        let stream = STREAM.iter().all(|s| scope.split(' ').any(|x| x == *s));
+        Some(Tokens { stream, client: client.into(), access: token(&v, "access_token")?, refresh: token(&v, "refresh_token")?, renew: now.saturating_add(lasts - lasts / 7) })
     };
     read().ok_or(NoGrant::Later)
 }
@@ -371,6 +384,18 @@ pub struct Room {
     /// The first of those besides.
     pub rest: Vec<Face>,
     pub link: Option<Link>,
+    pub stream: Stream,
+}
+/// Whether we share our screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stream {
+    /// We were not let in to that.
+    #[default]
+    Closed,
+    /// Discord only says when it changes.
+    Unsure,
+    Off,
+    On,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Face {
@@ -419,6 +444,8 @@ pub enum Switch {
     /// Somebody else, and only for us.
     Volume(Who, u16),
     Hush(Who, bool),
+    /// Ends sharing our screen, or has Discord ask what to share.
+    Stream,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
@@ -426,6 +453,10 @@ pub enum Heard {
     Refused,
     /// It did not let us into a channel, or out of one.
     NoEntry,
+    /// Nor did it share our screen, or end that.
+    NoStream,
+    /// But we may.
+    MayStream,
     /// The voice channels of the server.
     Doors(Vec<Door>),
     /// Who is in those one can go to.
@@ -465,7 +496,8 @@ pub enum Then {
     Stop,
 }
 pub enum Goal {
-    Ask(Proof),
+    /// `true`: for `STREAM` too.
+    Ask(Proof, bool),
     Enter(Tokens),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -640,6 +672,9 @@ pub struct Talk {
     people: bool,
     /// The last two questions to hear of that. If they are refused, the rest works all the same.
     extra: [u32; 2],
+    stream: Stream,
+    /// Its subscription.
+    stream_asked: u32,
     asked: Option<Asked>,
     watch: Watch,
 }
@@ -661,6 +696,8 @@ impl Talk {
             renewed: false,
             people: false,
             extra: [0; 2],
+            stream: Stream::Closed,
+            stream_asked: 0,
             asked: None,
             watch: Watch::default(),
         };
@@ -673,7 +710,7 @@ impl Talk {
     pub fn tokens(&self) -> Option<&Tokens> {
         match &self.goal {
             Goal::Enter(t) => Some(t),
-            Goal::Ask(_) => None,
+            Goal::Ask(..) => None,
         }
     }
     fn cmd(&mut self, cmd: &str, evt: Option<&str>, args: Value) -> Do {
@@ -720,7 +757,7 @@ impl Talk {
             if nonce.is_some_and(|n| self.watch.quiet.contains(&n)) {
                 return vec![];
             }
-            if nonce.is_some_and(|n: u32| self.extra.contains(&n)) {
+            if nonce.is_some_and(|n: u32| self.extra.contains(&n) || n == self.stream_asked) {
                 return vec![];
             }
             return self.error(cmd, data.get("code").and_then(Value::as_i64).unwrap_or(0));
@@ -731,7 +768,7 @@ impl Talk {
                 self.enter(now)
             }
             (Stage::Asking, "AUTHORIZE", _) => {
-                let Goal::Ask(proof) = &self.goal else { return vec![] };
+                let Goal::Ask(proof, _) = &self.goal else { return vec![] };
                 let Some(code) = token(data, "code") else { return Talk::stop(Why::Odd) };
                 self.stage = Stage::Swapping;
                 vec![Do::Swap(form(&[("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", REDIRECT), ("code_verifier", &proof.verifier), ("client_id", &self.client)]))]
@@ -741,13 +778,22 @@ impl Talk {
                 if let Some(me) = data.get("user").and_then(|u| id_in(u, "id")) {
                     self.me = Some(me.into());
                 }
-                vec![
+                let may = self.tokens().is_some_and(|t| t.stream);
+                self.stream = if may { Stream::Unsure } else { Stream::Closed };
+                let mut all = vec![
                     Do::Tell(Heard::Status(Status::Linked)),
                     self.cmd("SUBSCRIBE", Some("VOICE_CHANNEL_SELECT"), json!({})),
                     self.cmd("SUBSCRIBE", Some("VOICE_SETTINGS_UPDATE"), json!({})),
                     self.cmd("GET_VOICE_SETTINGS", None, json!({})),
                     self.cmd("GET_SELECTED_VOICE_CHANNEL", None, json!({})),
-                ]
+                ];
+                if may {
+                    all.push(Do::Tell(Heard::MayStream));
+                    all.push(self.cmd("SUBSCRIBE", Some("SCREENSHARE_STATE_UPDATE"), json!({})));
+                    // Without it one can still begin and end it.
+                    self.stream_asked = self.nonce;
+                }
+                all
             }
             (Stage::In, ..) => self.news(cmd, evt, data),
             _ => vec![],
@@ -756,8 +802,9 @@ impl Talk {
     /// The first thing after the greeting, and after new tokens.
     fn enter(&mut self, now: i64) -> Vec<Do> {
         let args = match &self.goal {
-            Goal::Ask(p) => {
-                let args = json!({"client_id": self.client, "scopes": SCOPES, "code_challenge": p.challenge, "code_challenge_method": "S256"});
+            Goal::Ask(p, stream) => {
+                let scopes: Vec<&str> = SCOPES.into_iter().chain(STREAM.into_iter().filter(|_| *stream)).collect();
+                let args = json!({"client_id": self.client, "scopes": scopes, "code_challenge": p.challenge, "code_challenge_method": "S256"});
                 self.stage = Stage::Asking;
                 return vec![Do::Tell(Heard::Status(Status::Asking)), self.cmd("AUTHORIZE", None, args)];
             }
@@ -772,7 +819,7 @@ impl Talk {
     }
     /// The answer to `Do::Swap`.
     pub fn swapped(&mut self, r: Result<Tokens, NoGrant>, now: i64) -> Vec<Do> {
-        let asked = matches!(self.goal, Goal::Ask(_));
+        let asked = matches!(self.goal, Goal::Ask(..));
         match r {
             Ok(t) => {
                 (self.goal, self.renewed) = (Goal::Enter(t), true);
@@ -788,7 +835,7 @@ impl Talk {
     /// It does not know the application. But it did when it let us in, so then it has only just started and is not online yet.
     fn stranger(&self) -> Vec<Do> {
         match self.goal {
-            Goal::Ask(_) => Talk::stop(Why::Client),
+            Goal::Ask(..) => Talk::stop(Why::Client),
             Goal::Enter(_) => Talk::again(Why::Unready),
         }
     }
@@ -809,6 +856,7 @@ impl Talk {
             (Stage::In, "SUBSCRIBE" | "GET_SELECTED_VOICE_CHANNEL") if code == 4006 => Talk::stop(Why::Scope),
             (Stage::In, "SET_VOICE_SETTINGS") => vec![Do::Tell(Heard::Refused)],
             (Stage::In, "SELECT_VOICE_CHANNEL") => vec![Do::Tell(Heard::NoEntry)],
+            (Stage::In, "TOGGLE_SCREENSHARE") => vec![Do::Tell(Heard::NoStream)],
             // Without a name it is still a channel.
             (Stage::In, "GET_CHANNEL") => {
                 if let Some(p) = &mut self.place {
@@ -869,6 +917,12 @@ impl Talk {
                 }
                 self.tell()
             }
+            ("DISPATCH", "SCREENSHARE_STATE_UPDATE") => {
+                if let Some(on) = data.get("active").and_then(Value::as_bool).filter(|_| self.stream != Stream::Closed) {
+                    self.stream = if on { Stream::On } else { Stream::Off };
+                }
+                self.tell()
+            }
             ("DISPATCH", e) if VOICE.contains(&e) => self.moved(e, data),
             ("DISPATCH", e) if SPEAKING.contains(&e) => {
                 if let (Some(p), Some(id)) = (&mut self.place, id_in(data, "user_id")) {
@@ -895,6 +949,9 @@ impl Talk {
             // The click is the user's word for leaving the other one, which Discord wants.
             Switch::Join(d) if self.place.as_ref().is_none_or(|p| p.id != d.id) => return vec![self.cmd("SELECT_VOICE_CHANNEL", None, json!({"channel_id": d.id, "force": true}))],
             Switch::Join(_) => return vec![],
+            Switch::Stream if self.place.is_none() || self.stream == Stream::Closed => return vec![],
+            // Without the number of a program Discord asks which screen or window it shall be.
+            Switch::Stream => return vec![self.cmd("TOGGLE_SCREENSHARE", None, json!({}))],
             Switch::Leave if self.place.is_none() => return vec![],
             Switch::Leave => return vec![self.cmd("SELECT_VOICE_CHANNEL", None, json!({"channel_id": null}))],
             Switch::Volume(..) | Switch::Hush(..) => {
@@ -1072,6 +1129,10 @@ impl Talk {
     fn leave(&mut self) -> Vec<Do> {
         self.asked = None;
         let Some(p) = self.place.take() else { return vec![] };
+        // Nobody can share anything without a channel.
+        if self.stream == Stream::On {
+            self.stream = Stream::Off;
+        }
         let mut all = self.follow(false, &p.id);
         all.extend(self.tell());
         all.extend(self.watch_on());
@@ -1181,6 +1242,7 @@ impl Talk {
             muted: self.muted || self.deaf || p.silenced,
             deaf: self.deaf,
             silenced: p.silenced,
+            stream: self.stream,
             people: faces(p),
             link: Link::channel(p.server.as_deref(), &p.id),
             rest: if self.people {
@@ -1315,7 +1377,7 @@ mod tests {
     const NOW: i64 = 1_800_000_000;
 
     fn tokens(renew: i64) -> Tokens {
-        Tokens { client: APP.into(), access: "acc-1".into(), refresh: "ref-1".into(), renew }
+        Tokens { client: APP.into(), access: "acc-1".into(), refresh: "ref-1".into(), renew, stream: false }
     }
     fn proof() -> Proof {
         Proof { verifier: "v".repeat(43), challenge: "c".repeat(43) }
@@ -1413,7 +1475,7 @@ mod tests {
     }
     #[test]
     fn asks_once_and_enters_with_what_it_gets() {
-        let (mut t, _) = Talk::new(APP, Goal::Ask(proof()));
+        let (mut t, _) = Talk::new(APP, Goal::Ask(proof(), false));
         assert!(t.waits() && t.tokens().is_none());
         assert_eq!(greet(&mut t), ["Status(Asking)", "AUTHORIZE - -"]);
         assert!(!t.waits(), "people take their time");
@@ -1424,7 +1486,7 @@ mod tests {
     }
     #[test]
     fn asks_for_no_more_than_voice() {
-        let (mut t, _) = Talk::new(APP, Goal::Ask(proof()));
+        let (mut t, _) = Talk::new(APP, Goal::Ask(proof(), false));
         let all = t.hear(Op::Frame, json!({"cmd": "DISPATCH", "evt": "READY", "data": {}}).to_string().as_bytes(), NOW);
         let Some(Do::Say(b)) = all.last() else { panic!() };
         let v: Value = serde_json::from_slice(&b[8..]).unwrap();
@@ -1433,12 +1495,12 @@ mod tests {
     #[test]
     fn a_refusal_is_the_end_of_it() {
         for (code, why) in [(4007, "Client"), (5000, "Denied"), (4006, "Denied")] {
-            let (mut t, _) = Talk::new(APP, Goal::Ask(proof()));
+            let (mut t, _) = Talk::new(APP, Goal::Ask(proof(), false));
             greet(&mut t);
             assert_eq!(error(&mut t, "AUTHORIZE", code), [format!("Status(Trouble({why}))"), "hang up Stop".into()]);
         }
         for (e, why) in [(NoGrant::Later, "Net"), (NoGrant::Setup, "Setup"), (NoGrant::Refused, "Setup")] {
-            let (mut t, _) = Talk::new(APP, Goal::Ask(proof()));
+            let (mut t, _) = Talk::new(APP, Goal::Ask(proof(), false));
             greet(&mut t);
             answer(&mut t, "AUTHORIZE", json!({"code": "x"}));
             assert_eq!(read(t.swapped(Err(e), NOW)), [format!("Status(Trouble({why}))"), "hang up Stop".into()]);
@@ -1468,7 +1530,7 @@ mod tests {
             assert_eq!(error(&mut t, "AUTHENTICATE", code), ["Status(Trouble(Unready))", "hang up Again"], "{code}");
         }
         // But whoever types a wrong number hears of it.
-        let (mut t, _) = Talk::new(APP, Goal::Ask(proof()));
+        let (mut t, _) = Talk::new(APP, Goal::Ask(proof(), false));
         assert_eq!(read(t.hear(Op::Close, br#"{"code": 4000}"#, NOW)), ["Status(Trouble(Client))", "hang up Stop"]);
     }
     #[test]
@@ -1515,12 +1577,14 @@ mod tests {
                 r#"Moved { name: "", came: true, own: true }"#,
                 &format!("GET_GUILD - {SERVER}"),
                 &format!("GET_CHANNELS - {SERVER}"),
-                r#"Room(Some(Room { door: Some(Door), server: None, channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#
+                r#"Room(Some(Room { door: Some(Door), server: None, channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link), stream: Closed }))"#
             ]
         );
         assert_eq!(
             answer(&mut t, "GET_GUILD", json!({"id": SERVER, "name": "Sunucu"})),
-            [r#"Room(Some(Room { door: Some(Door), server: Some("Sunucu"), channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#]
+            [
+                r#"Room(Some(Room { door: Some(Door), server: Some("Sunucu"), channel: "Genel", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link), stream: Closed }))"#
+            ]
         );
         assert_eq!(event(&mut t, "VOICE_STATE_CREATE", who(1, "Ali")), [""; 0]);
         assert_eq!(event(&mut t, "VOICE_CHANNEL_SELECT", json!({"channel_id": ROOM})), [""; 0], "the same again");
@@ -1544,7 +1608,7 @@ mod tests {
         let all = answer(&mut t, "GET_CHANNEL", json!({"id": other, "guild_id": SERVER, "name": "Oyun"}));
         assert_eq!(
             all[1],
-            r#"Room(Some(Room { door: Some(Door), server: Some("Sunucu"), channel: "Oyun", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link) }))"#
+            r#"Room(Some(Room { door: Some(Door), server: Some("Sunucu"), channel: "Oyun", muted: false, deaf: false, silenced: false, people: [], more: 0, rest: [], link: Some(Link), stream: Closed }))"#
         );
     }
     #[test]
@@ -1844,7 +1908,40 @@ mod tests {
         assert_eq!((asked(&mut t, Switch::Mic), asked(&mut t, Switch::Ears)), (json!({"mute": false, "deaf": false}), json!({"deaf": false})));
         assert_eq!(error(&mut t, "SET_VOICE_SETTINGS", 4006), ["Refused"]);
         // Nothing is sent before we are let in.
-        assert!(Talk::new(APP, Goal::Ask(proof())).0.switch(Switch::Mic).is_empty());
+        assert!(Talk::new(APP, Goal::Ask(proof(), false)).0.switch(Switch::Mic).is_empty());
+    }
+    #[test]
+    fn shares_the_screen_only_if_it_may() {
+        let (mut t, _) = Talk::new(APP, Goal::Ask(proof(), true));
+        let all = t.hear(Op::Frame, json!({"cmd": "DISPATCH", "evt": "READY", "data": {}}).to_string().as_bytes(), NOW);
+        let Some(Do::Say(b)) = all.last() else { panic!() };
+        let v: Value = serde_json::from_slice(&b[8..]).unwrap();
+        assert_eq!(v["args"]["scopes"], json!(["rpc", "rpc.voice.read", "rpc.voice.write", "rpc.screenshare.read", "rpc.screenshare.write"]));
+        let body = |scope: &str| json!({"access_token": "A", "refresh_token": "R", "expires_in": 604800, "scope": scope}).to_string();
+        let may = |scope: &str| granted(APP, 200, &body(scope), NOW).ok().unwrap().stream;
+        assert_eq!([may("rpc rpc.screenshare.read rpc.screenshare.write"), may("rpc rpc.screenshare.read"), may("rpc")], [true, false, false]);
+        assert!(Tokens::read(&Tokens { stream: true, ..tokens(1) }.write()).unwrap().stream);
+
+        let told = |t: &Talk| t.told.as_ref().map(|r| r.stream);
+        let mut t = talking();
+        event(&mut t, "SCREENSHARE_STATE_UPDATE", json!({"active": true}));
+        assert_eq!((told(&t), t.switch(Switch::Stream).len()), (Some(Stream::Closed), 0));
+
+        let (mut t, _) = Talk::new(APP, Goal::Enter(Tokens { stream: true, ..tokens(NOW + 9999) }));
+        greet(&mut t);
+        let all = answer(&mut t, "AUTHENTICATE", json!({"user": {"id": ME}}));
+        assert!(all.iter().any(|l| l.contains("SCREENSHARE_STATE_UPDATE")));
+        // An older Discord does not know it. That is no reason to leave.
+        let odd = json!({"cmd": "SUBSCRIBE", "evt": "ERROR", "data": {"code": 4006}, "nonce": t.stream_asked.to_string()});
+        assert!(say(&mut t, odd).is_empty());
+        answer(&mut t, "GET_SELECTED_VOICE_CHANNEL", channel(vec![]));
+        assert_eq!(told(&t), Some(Stream::Unsure));
+        for (v, is) in [(json!({"active": true, "pid": 4}), Stream::On), (json!({"active": 1}), Stream::On), (json!({"active": false}), Stream::Off)] {
+            event(&mut t, "SCREENSHARE_STATE_UPDATE", v);
+            assert_eq!(told(&t), Some(is));
+        }
+        assert!(read(t.switch(Switch::Stream))[0].contains("TOGGLE_SCREENSHARE"));
+        assert_eq!(error(&mut t, "TOGGLE_SCREENSHARE", 1000).len(), 1);
     }
     #[test]
     fn calls_and_channels_without_names() {
@@ -1867,7 +1964,7 @@ mod tests {
         }
         assert_eq!(read(t.hear(Op::Close, b"", NOW)), ["Status(Closed)", "hang up Again"]);
         let odd = ["", "{", "[]", "null", "5", r#"{"cmd": 5}"#, r#"{"cmd": "DISPATCH", "evt": {}, "data": []}"#, "\u{0}"];
-        for mut t in [Talk::new(APP, Goal::Ask(proof())).0, inside(), talking()] {
+        for mut t in [Talk::new(APP, Goal::Ask(proof(), false)).0, inside(), talking()] {
             for o in odd {
                 assert_eq!(read(t.hear(Op::Frame, o.as_bytes(), NOW)), [""; 0], "{o}");
             }

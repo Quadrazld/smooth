@@ -130,8 +130,9 @@ const CODE: Duration = Duration::from_secs(45);
 /// How long prices are good for. The source works them out about every ten minutes.
 /// And not sooner again than this, however often somebody asks.
 const RATES_LEAST: Duration = Duration::from_secs(5);
+/// The weather changes there every quarter of an hour.
+const WEATHER_LEAST: Duration = Duration::from_secs(20);
 /// How often devices are asked for their battery.
-const OFF_FILE: &str = "off.json";
 const BATTERIES: Duration = Duration::from_secs(5 * 60);
 /// And the least time between two times, however often somebody wants to know.
 const BATTERIES_LEAST: Duration = Duration::from_secs(10);
@@ -218,6 +219,7 @@ pub struct App {
     /// When the prices are to be asked for again, if somebody can see them then.
     rates_due: Instant,
     rates_last: Option<Instant>,
+    weather_last: Option<Instant>,
     /// So many in a row were in vain.
     rates_tries: usize,
     /// There were some since the start; those of before do not count.
@@ -419,6 +421,7 @@ impl App {
             agents_at: None,
             rates_due,
             rates_last: None,
+            weather_last: None,
             rates_tries: 0,
             rates_new: false,
             tell_rates: false,
@@ -611,6 +614,7 @@ impl App {
                     return;
                 }
                 self.st.lamps.govee = Some(new);
+                self.learn_lights();
             }
             os::govee::Heard::Taken => self.st.lamps.govee_taken = true,
             os::govee::Heard::Stopped => self.st.lamps.govee_stopped = true,
@@ -630,6 +634,15 @@ impl App {
             }
         }
     }
+    /// The settings can only offer rooms that somebody has seen.
+    fn learn_lights(&mut self) {
+        let mut cards = self.st.cfg.lights.clone();
+        let all = (smooth_core::hue::ALL, "Tüm ışıklar");
+        cards.learn(std::iter::once(all).chain(self.st.lamps.groups().map(|g| (g.id.as_str(), g.name.as_str()))));
+        if cards != self.st.cfg.lights {
+            self.set(|c| c.lights = cards);
+        }
+    }
     fn hue_said(&mut self, h: os::hue::Heard) {
         use os::hue::{Heard, Trouble};
         match h {
@@ -637,6 +650,7 @@ impl App {
                 self.keep_turned(self.st.lamps.home.clone(), &mut new);
                 if self.st.lamps.home.as_ref() != Some(&new) || self.st.lamps.trouble.is_some() {
                     (self.st.lamps.home, self.st.lamps.trouble) = (Some(new), None);
+                    self.learn_lights();
                     self.dirty |= topic::LAMPS;
                 }
             }
@@ -744,7 +758,7 @@ impl App {
         }
         self.discord_number = self.discord_number.wrapping_add(1);
         let (n, link) = (self.discord_number, std::sync::Mutex::new(self.link.clone()));
-        let with = if self.discord_asks { os::discord::With::Ask } else { os::discord::With::Kept };
+        let with = if self.discord_asks { os::discord::With::Ask { stream: self.st.cfg.discord.stream } } else { os::discord::With::Kept };
         let post = std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Discord(n, h)));
         self.discord_runs = false;
         self.discord = os::discord::open(&id, with, file(DISCORD_KEY), self.discord_keep.clone(), post);
@@ -788,12 +802,20 @@ impl App {
         match h {
             Heard::Saved => self.st.voice.saved = true,
             Heard::Over => {
-                (self.discord, self.discord_asks, self.discord_over) = (None, false, true);
+                // Asked for more than before in vain: what there was still holds.
+                let still = self.discord_asks && self.st.voice.saved && self.st.cfg.discord.stream;
+                (self.discord, self.discord_asks, self.discord_over) = (None, false, !still);
                 self.no_voice();
+                if still {
+                    self.st.voice.said = "Yayın izni alınamadı, eski yetkiyle devam ediliyor";
+                    self.follow_discord();
+                }
             }
             Heard::Said(Said::Status(s)) => {
                 self.st.voice.status = Some(s);
                 if s == Status::Linked {
+                    // It says so next, if it is so.
+                    self.st.voice.may_stream = false;
                     // A new line says it anew, but not that there is nobody.
                     self.st.voice.inside.clear();
                     self.discord_asks = false;
@@ -802,6 +824,8 @@ impl App {
             }
             Heard::Said(Said::Refused) => self.say("Discord izin vermedi", "Butonlar için Ayarlar'dan yetkiyi silip yeniden yetkilendir"),
             Heard::Said(Said::NoEntry) => self.say("Discord odayı değiştirmedi", "Oda dolu ya da silinmiş olabilir, ya da girme iznin yok"),
+            Heard::Said(Said::NoStream) => self.say("Discord yayını değiştirmedi", "Yayını Discord'un kendisinden açıp kapatabilirsin"),
+            Heard::Said(Said::MayStream) => self.st.voice.may_stream = true,
             Heard::Said(Said::Inside(all)) => self.st.voice.inside = all,
             Heard::Said(Said::Doors(all)) => {
                 // They may have another name by now.
@@ -872,7 +896,7 @@ impl App {
     pub fn follow_aeri(&mut self) {
         let there = |s: &Overlay| matches!(s.side, Side::Here | Side::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some();
         let pill = self.visible && self.st.pill() == Pill::Media && self.screens.iter().any(there);
-        let card = self.visible && self.st.cfg.home.media && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let card = self.visible && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music);
         let wanted = self.st.aeri_plays() && (pill || card || self.waiting(Tick::Mixer));
         // Opening the card is a reason to try once more.
         if card && !std::mem::replace(&mut self.aeri_card, card) && self.aeri_gone {
@@ -900,7 +924,7 @@ impl App {
     /// Windows remembers a volume for the program from when Aeri could not be reached, and its own would only count within that.
     /// Aeri gets quieter first, and the mixer goes up when it has said so: the other way round it would be loud for a moment.
     pub fn one_volume(&mut self) {
-        let looking = self.panel() == Some(&What::Home) || self.waiting(Tick::Mixer);
+        let looking = self.panel() == Some(&What::Music) || self.waiting(Tick::Mixer);
         if !looking || !self.aeri_answers() || self.aeri_before.is_some() || !matches!(self.grab, crate::input::Grab::None) {
             return;
         }
@@ -987,7 +1011,7 @@ impl App {
             let there = |s: &Overlay| matches!(s.side, Side::Here | Side::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some();
             self.st.cfg.lyrics.pill && playing && self.visible && self.st.pill() == Pill::Media && self.screens.iter().any(there)
         };
-        let read = !self.st.words.song.is_empty() && (home && self.st.cfg.home.media || pill());
+        let read = !self.st.words.song.is_empty() && (home || pill());
         if read && self.st.words.search == Search::Waiting {
             self.at(Tick::Lyrics, self.words_due);
         } else {
@@ -1164,7 +1188,7 @@ impl App {
             }
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -1221,7 +1245,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -1342,6 +1366,7 @@ impl App {
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t);
+                    self.weather_last = Some(Instant::now());
                     self.after(Tick::Weather, 30 * 60_000);
                 }
             }
@@ -1890,14 +1915,20 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
             }
-            Msg::Weather(w) => match w {
-                Some(w) => {
-                    st.weather = Some(w);
-                    self.dirty |= topic::WEATHER;
+            Msg::Weather(w) => {
+                let asked = std::mem::take(&mut st.weather_asked);
+                self.dirty |= topic::WEATHER;
+                match w {
+                    Some(w) => st.weather = Some(w),
+                    // Perhaps there is no network yet.
+                    None => {
+                        self.later(Tick::Weather, 60_000);
+                        if asked {
+                            self.say("Hava durumu yenilenemedi", "Bir dakika sonra kendisi yeniden dener");
+                        }
+                    }
                 }
-                // Perhaps there is no network yet.
-                None => self.later(Tick::Weather, 60_000),
-            },
+            }
             Msg::Towns(v) => {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
@@ -2008,10 +2039,7 @@ impl App {
             Msg::Updated(Ok(())) => {
                 st.update.stage = Stage::Ready;
                 self.dirty |= topic::UPDATE;
-                self.keep_timer();
-                if let Some(p) = &self.st.off {
-                    let _ = store::save(&file(OFF_FILE), &(p.at, util::now()));
-                }
+                self.keep_later();
                 self.quit();
             }
             Msg::Updated(Err(e)) => {
@@ -2554,6 +2582,7 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
+            What::Home => crate::overlay::clock_on(&self.st, monitor),
             What::Start => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -2617,6 +2646,7 @@ impl App {
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
         self.shown.put(Panel { what, monitor, from });
+        self.st.monitor = monitor;
         self.shown.tip = None;
         self.soft = true;
         if self.sees_mixer() {
@@ -2627,7 +2657,7 @@ impl App {
     /// Does the panel show how loud programs are?
     fn sees_mixer(&self) -> bool {
         match self.panel() {
-            Some(What::Home) => self.st.cfg.home.media,
+            Some(What::Music) => true,
             Some(What::Quick(Quick::Sound)) => true,
             Some(What::Quick(Quick::Main)) => self.st.mixer,
             _ => false,
@@ -2636,7 +2666,7 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound)) || *w == What::Home && self.st.cfg.home.media;
+        let watch = matches!(w, What::Quick(Quick::Sound)) || *w == What::Music;
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
@@ -2993,6 +3023,17 @@ impl App {
         self.cancel(Tick::Batteries);
         self.at(Tick::Batteries, self.batteries_due);
     }
+    /// The same for the weather.
+    pub fn ask_weather(&mut self) {
+        if self.st.weather_asked || self.st.cfg.weather.town.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        self.cancel(Tick::Weather);
+        self.at(Tick::Weather, self.weather_last.map_or(now, |t| now.max(t + WEATHER_LEAST)));
+        self.st.weather_asked = true;
+        self.dirty |= topic::WEATHER;
+    }
     /// The same for the prices. In their panel one sees what comes of it.
     pub fn ask_rates(&mut self) {
         if self.st.rates_asked {
@@ -3156,25 +3197,14 @@ impl App {
 
     /// The first moments of this copy. If it is an update, or one that had to be taken back, that is worth a word.
     fn arrived(&mut self) {
-        let kept = file("timer.json");
-        if kept.exists() {
-            let t: KeptTimer = store::load(&kept);
-            let _ = std::fs::remove_file(kept);
-            if let Some(ms) = t.now(util::now()) {
-                let left = Duration::from_millis(ms as u64);
-                self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
-            }
+        let (off, timer) = crate::later::take();
+        if let Some((t, ms)) = timer.and_then(|t| t.now(util::now()).map(|ms| (t, ms))) {
+            let left = Duration::from_millis(ms as u64);
+            self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
         }
-        let kept = file(OFF_FILE);
-        if kept.exists() {
-            let (at, written): (i64, i64) = store::load(&kept);
-            let _ = std::fs::remove_file(kept);
-            // Only right after an update. Later the computer may have been off in between.
-            let now = util::now();
-            if (0..120).contains(&(now - written)) && at > now {
-                self.st.off = Some(shutdown::Plan::at(at, now));
-                self.look_off();
-            }
+        if let Some(at) = off {
+            self.st.off = Some(shutdown::Plan::at(at, util::now()));
+            self.look_off();
         }
         let was = self.memory.clone();
         let own = Version::own();
@@ -3238,12 +3268,10 @@ impl App {
             self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
         }
     }
-    /// A timer goes on in the next copy.
-    fn keep_timer(&self) {
-        if let Some(t) = &self.st.timer {
-            let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
-            let _ = store::save(&file("timer.json"), &t);
-        }
+    /// A timer and the time to switch off go on in the next copy. `true`: there is one of them.
+    fn keep_later(&self) -> bool {
+        let timer = |t: &Timer| KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
+        crate::later::keep(self.st.off.as_ref(), self.st.timer.as_ref().map(timer))
     }
 
     // Switching the computer off.
@@ -3434,6 +3462,10 @@ impl App {
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        // After an update the next copy is on its way already.
+        if self.st.update.stage != Stage::Ready && self.keep_later() {
+            crate::later::start();
+        }
         audio::stop_listening();
         keys::stop();
         tray::stop();

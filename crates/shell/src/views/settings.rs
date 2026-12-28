@@ -168,6 +168,20 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    /// A room in the panel of lights: whether it is there, and a button that puts it above the others.
+    fn room(&mut self, n: usize, card: &smooth_core::config::Card) {
+        const TOP: f32 = 92.0;
+        let Some(q) = self.row(&card.name, "", 44.0 + 10.0 + TOP) else { return };
+        let (id, name) = (card.id.clone(), &card.name);
+        let r = rect(q.right() - 52.0, q.cy() - 17.0, 52.0, 34.0);
+        let same = id.clone();
+        let hide = move |c: &mut Config| c.lights.cards.iter_mut().filter(|c| c.id == same).for_each(|c| c.hidden ^= true);
+        self.ui.toggle(r, 4.0, 12.0, !card.hidden, name, Act::Set(Rc::new(hide)));
+        if n > 0 {
+            let b = rect(r.x - 10.0 - TOP, q.cy() - 16.0, TOP, 32.0);
+            self.ui.button(b, None, "En üste al", Kind::Normal, Act::Set(Rc::new(move |c| c.lights.first(&id)))).detail = name.clone();
+        }
+    }
     /// Something that connects: whether it is on, and when it last did.
     fn link(&mut self, title: &str, sub: &str, on: bool, last: Option<(String, String, bool)>) {
         let Some(q) = self.row(title, sub, 128.0) else { return };
@@ -280,6 +294,13 @@ fn discord(l: &mut List) {
         l.button("Saklı yetki", "Bu bilgisayarda şifreli durur", "Yetkiyi sil", Act::DiscordForget);
     }
     l.toggle("Kanaldakileri göster", "Sen ve üç kişi. Konuşanda yeşil nokta, sesi kapalı olanda simge", cfg.people, |c| c.discord.people ^= true);
+    l.toggle("Yayın durumum", "Ekran paylaşırken adada işaret, sağ tık menüsünde başlat ve durdur", cfg.stream, |c| c.discord.stream ^= true);
+    if cfg.stream && v.saved && !v.may_stream && v.status != Some(Status::Asking) {
+        l.button("Yayın izni", "Discord'un bunun için bir kez daha onaylaman gerekir", "İzin iste", Act::DiscordAsk);
+    }
+    if cfg.stream {
+        l.note("Discord yalnızca senin yayınını söyler, odadaki öbür kişilerinkini söylemez. Bu yol Discord'un resmi belgelerinde yazmaz, bir güncellemeyle çalışmaz olabilir; ses adasının geri kalanını etkilemez.");
+    }
     l.toggle("Katılanları bildir", "", cfg.joins, |c| c.discord.joins ^= true);
     l.toggle("Ayrılanları bildir", "", cfg.leaves, |c| c.discord.leaves ^= true);
     l.toggle("Kendi katılışımı bildir", "", cfg.own, |c| c.discord.own ^= true);
@@ -413,13 +434,14 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Home => {
-            l.section(tr("What the pill opens"));
-            l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
+            l.section("Saate basınca açılan panel");
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
             l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+            l.section("Müzik");
+            l.toggle("Pencere önizlemesinde müzik tuşları", "Çubuktaki uygulamanın üstünde beklerken", cfg.home.media, |c| c.home.media ^= true);
             l.section("Şarkı sözleri");
             l.toggle("Çalan şarkının sözlerini göster", "Şarkının adını, sanatçısını ve süresini Unison'a sorar; onda yoksa LRCLIB'e", cfg.lyrics.on, |c| c.lyrics.on ^= true);
             if cfg.lyrics.on {
@@ -612,6 +634,13 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+            l.section("Işıklar panelinde görünenler");
+            if cfg.lights.cards.is_empty() {
+                l.note("Işıklar panelini bir kez aç, bulunan odalar burada sıralanır.");
+            }
+            for (n, card) in cfg.lights.cards.iter().enumerate() {
+                l.room(n, card);
+            }
             l.section("Philips Hue");
             l.field("Köprünün IP adresi", "Hue uygulamasında, köprünün ayarlarında yazar", Field::Hue, "192.168.1.20");
             let k = &st.lamps;

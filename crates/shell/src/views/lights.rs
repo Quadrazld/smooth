@@ -51,12 +51,19 @@ fn group(st: &State, g: &Group) -> f32 {
     let open = st.lamps.open.as_ref() == Some(&g.id);
     Lamp::group(g).height(st) + if open { g.lights.iter().map(|l| Lamp::light(l).height(st)).sum::<f32>() + 4.0 } else { 0.0 } + GAP
 }
+/// What the panel shows, in the order the user gave it; `None` is the card for all lights.
+fn cards(st: &State) -> Vec<Option<&Group>> {
+    let all = std::iter::once((ALL, None)).filter(|_| st.lamps.groups().next().is_some());
+    let mut v: Vec<_> = all.chain(st.lamps.groups().map(|g| (g.id.as_str(), Some(g)))).filter_map(|(id, g)| Some((st.cfg.lights.place(id)?, g))).collect();
+    v.sort_by_key(|c| c.0);
+    v.into_iter().map(|c| c.1).collect()
+}
 fn list(st: &State) -> f32 {
-    let all = whole(st).map_or(0.0, |l| l.height(st) + GAP);
-    all + st.lamps.groups().map(|g| group(st, g)).sum::<f32>()
+    let one = |g: Option<&Group>| g.map_or_else(|| whole(st).map_or(0.0, |l| l.height(st) + GAP), |g| group(st, g));
+    cards(st).into_iter().map(one).sum()
 }
 pub fn height(st: &State) -> f32 {
-    2.0 * PAD + HEAD + if st.lamps.groups().next().is_none() { 150.0 } else { list(st) - GAP }
+    2.0 * PAD + HEAD + if cards(st).is_empty() { 150.0 } else { list(st) - GAP }
 }
 
 pub fn draw(ui: &mut Ui, mut a: Rect) {
@@ -79,8 +86,13 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
     let some = k.groups().next().is_some();
     title(ui, &mut a, "Işıklar", if some { lost } else { "" });
     if some {
-        ui.out.body = Some((a, list(ui.st) - GAP));
-        return;
+        if !cards(ui.st).is_empty() {
+            ui.out.body = Some((a, list(ui.st) - GAP));
+            return;
+        }
+        let foot = a.cut_bottom(36.0);
+        ui.empty(a, g::HIDE, "Bütün odalar gizli", "Hangilerinin görüneceğini ayarlardan seç");
+        return ui.button(foot, None, "Ayarları aç", Kind::Normal, Act::Open(What::Settings(Page::Feeds))).detail.clear();
     }
     let settings = |ui: &mut Ui, r: Rect| {
         ui.button(r, None, "Ayarları aç", Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
@@ -112,13 +124,15 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
 pub fn body(ui: &mut Ui) {
     let st = ui.st;
     let mut a = ui.p.area();
-    if let Some(all) = whole(st) {
-        let mut r = a.cut_top(all.height(st) + GAP);
-        r.cut_bottom(GAP);
-        ui.card(r);
-        lamp(ui, r, "Tüm ışıklar", "Hepsini birlikte ayarlar", &all);
-    }
-    for x in st.lamps.groups() {
+    for x in cards(st) {
+        let Some(x) = x else {
+            let Some(all) = whole(st) else { continue };
+            let mut r = a.cut_top(all.height(st) + GAP);
+            r.cut_bottom(GAP);
+            ui.card(r);
+            lamp(ui, r, "Tüm ışıklar", "Hepsini birlikte ayarlar", &all);
+            continue;
+        };
         let mut r = a.cut_top(group(st, x));
         r.cut_bottom(GAP);
         ui.card(r);
@@ -241,6 +255,15 @@ mod tests {
         st.lamps.open = Some("g".into());
         assert_eq!(height(&st) - shut, 2.0 * ROW + LEVEL + 4.0);
         assert!(shut < empty);
+        let names = |st: &State| cards(st).iter().map(|c| c.map_or("*", |g| g.id.as_str()).to_string()).collect::<String>();
+        assert_eq!(names(&st), "*g");
+        st.cfg.lights.learn([(ALL, ""), ("g", "")].into_iter());
+        st.cfg.lights.first("g");
+        assert_eq!((names(&st), height(&st)), ("g*".into(), shut + 2.0 * ROW + LEVEL + 4.0));
+        st.cfg.lights.cards[1].hidden = true;
+        assert_eq!(names(&st), "g");
+        st.cfg.lights.cards[0].hidden = true;
+        assert_eq!((names(&st), height(&st)), (String::new(), empty));
         assert_eq!((level(false, 0.0), level(true, 0.4)), (Change::Level(0.01, true), Change::Level(0.4, false)));
     }
 }

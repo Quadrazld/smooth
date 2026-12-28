@@ -59,6 +59,8 @@ fn shortcut() -> PathBuf {
 fn stop(file: &Path) -> Done {
     call(Call::Quit);
     for _ in 0..60 {
+        // It may wait for something with the same file. The next copy goes on with that.
+        crate::later::stop();
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());
         }

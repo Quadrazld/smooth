@@ -62,8 +62,8 @@ pub fn seated<K: Copy>([left, middle, right]: [&[Item<K>]; 3], width: f32, taken
     out
 }
 
-/// One island of a row takes a different width and the others make room for it. `hold` says which
-/// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
+/// One island of a row takes a different width. The others stay where they are, unless it needs their place: then they step aside
+/// just as far. `hold` says which point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
     let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
     let (old, last) = (row[at], (width - margin - w).max(margin));
@@ -71,7 +71,7 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     let mut out = vec![new];
     let mut x = new.x;
     for p in row[..at].iter().rev() {
-        x -= gap + p.w;
+        x = p.x.min(x - gap - p.w);
         if x < margin {
             break;
         }
@@ -79,6 +79,7 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     }
     let mut x = new.x + new.w + gap;
     for p in &row[at + 1..] {
+        x = x.max(p.x);
         if x + p.w > width - margin {
             break;
         }
@@ -223,6 +224,19 @@ mod tests {
         // The one at the end grows outwards and nobody has to move.
         let p = grow(&r, 's', 300.0, 1.0, 1200.0, 8.0, 8.0);
         assert_eq!((p[0].x + p[0].w, p[1], p[2]), (r[0].x + r[0].w, r[1], r[2]));
+    }
+    #[test]
+    fn those_out_of_the_way_do_not_move() {
+        let r = seated([&[it('a', 300.0)], &[it('p', 500.0)], &[it('c', 80.0), it('s', 200.0)]], 1920.0, 0.0, 8.0, 8.0);
+        for w in [456.0, 500.0, 700.0] {
+            let p = grow(&r, 'p', w, 0.5, 1920.0, 8.0, 8.0);
+            assert_eq!((p[0], p[2], p[3]), (r[0], r[2], r[3]), "{w}");
+        }
+        // Only the one that is in the way steps aside, and no further than it has to.
+        let p = grow(&r, 'c', 400.0, 1.0, 1920.0, 8.0, 8.0);
+        assert_eq!((p[0], p[1], p[2].x + p[2].w, p[3]), (r[0], r[1], r[2].x + r[2].w, r[3]));
+        let p = grow(&r, 'a', 800.0, 0.0, 1920.0, 8.0, 8.0);
+        assert_eq!((p[1].x, p[2]), (816.0, r[2]));
     }
     #[test]
     fn what_grows_stays_on_the_screen() {

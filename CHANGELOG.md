@@ -3,6 +3,32 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.3.0
+
+### Yeni
+
+- Uygulamalar adasının ucunda küçük bir ok var: basınca yalnızca açık uygulamalar kalır, bir daha basınca sabitlenenler geri gelir.
+- Müzik adasında resme, Discord adasında oda adına ikinci basış o pencereyi küçültür.
+- Bildirimler sekmesinin yanında hepsini temizleyen düğme.
+- Hava durumunda yenile düğmesi.
+- Işıklar panelinde hangi odaların görüneceği ve hangisinin en üstte duracağı ayarlardan seçilir.
+- Discord'da ekran paylaşırken adada işaret çıkar, sağ tık menüsünden yayın başlatılıp durdurulur. Varsayılan kapalıdır ve Discord'dan yeni bir izin ister.
+
+### Farklı
+
+- Zamanlayıcı, bilgisayarı kapatma, pano, yapılacaklar, bildirimler ve takvim saate basınca açılır. Müzik adası yalnızca müziği açar.
+- Bilgisayarı kapatma süresi ve zamanlayıcı Smooth kapatılsa da sürer. Kapanmadan önce uyarır, oradan iptal edilir. Bilgisayar yeniden başlarsa iptal olur.
+- Sözler görünürken müzik adası kısa satırlı şarkılarda daralır.
+
+### Düzeltilen
+
+- Bir panel açılınca öbür adalar ona doğru toplanmıyor.
+
+### Bilinen
+
+- Discord yalnızca senin yayınını bildirir, odadaki öbür kişilerinkini bildirmez.
+- Aeri'de sözler şarkının önünde gidebilir, çünkü Aeri Windows'a şarkının yüklenmeye başladığı anı bildirir. Gecikme şarkıya göre elle ayarlanabilir.
+
 ## 1.2.2
 
 ### Yeni

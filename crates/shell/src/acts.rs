@@ -5,6 +5,7 @@ use crate::overlay::{floats, grows_from, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::discord::{Stream, Switch};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::lyrics;
@@ -24,6 +25,10 @@ pub struct At {
     pub from: Rect,
     pub x: f32,
     pub y: f32,
+}
+
+fn is_discord(exe: &str) -> bool {
+    exe.rsplit('\\').next().is_some_and(|f| ["discord.exe", "discordptb.exe", "discordcanary.exe"].iter().any(|d| f.eq_ignore_ascii_case(d)))
 }
 
 impl App {
@@ -398,7 +403,21 @@ impl App {
             }
             Act::DiscordForget => self.forget_discord(),
             // What comes of it Discord says itself.
-            Act::DiscordSwitch(s) => self.switch_discord(s),
+            Act::DiscordSwitch(s) => {
+                // Discord asks what to share, in its own window.
+                let room = self.st.voice.room.as_ref().filter(|r| s == Switch::Stream && r.stream != Stream::On);
+                if let Some(link) = room.map(|r| r.link.as_ref().map(|l| l.address())) {
+                    let all: Vec<isize> = self.st.wins.iter().filter(|w| is_discord(&w.exe)).map(|w| w.hwnd).collect();
+                    if let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) {
+                        self.make_way();
+                        wins::activate(w);
+                    } else if let Some(link) = link {
+                        // Only in the notification area.
+                        self.act(Act::Url(link), at);
+                    }
+                }
+                self.switch_discord(s)
+            }
             // Only the song the click was meant for; what comes of it Aeri says itself.
             Act::Like(on) => {
                 if self.st.aeri_likes() == Some(!on) {
@@ -439,6 +458,11 @@ impl App {
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
+            }
+            Act::DiscordGo(address) => {
+                if !self.put_away(|_, exe| is_discord(exe)) {
+                    self.act(Act::Url(address), at);
+                }
             }
             Act::Url(u) => {
                 self.expect();
@@ -493,6 +517,7 @@ impl App {
             Act::LookForUpdate => self.look_for_update(),
             Act::AskBatteries => self.ask_batteries(),
             Act::AskRates => self.ask_rates(),
+            Act::AskWeather => self.ask_weather(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
@@ -561,10 +586,25 @@ impl App {
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
     }
-    /// Bring what is playing to the front. `false`: nobody knows whose it is, or it does not run any more.
+    /// Minimise the window in front if it is one of these, by the app it belongs to and its program.
+    fn put_away(&mut self, which: impl Fn(&str, &str) -> bool) -> bool {
+        let Some(w) = self.st.wins.iter().find(|w| w.hwnd == self.st.active && !w.minimized) else { return false };
+        let owner = self.st.owner.get(&w.hwnd).cloned().unwrap_or_default();
+        if !which(&owner, &w.exe) {
+            return false;
+        }
+        let w = w.hwnd;
+        self.make_way();
+        self.poke(&owner, Poke::Dip);
+        wins::minimize(w);
+        true
+    }
+    /// Bring what is playing to the front, or put it away if it is there. `false`: nobody knows whose it is, or it does not run any more.
     fn show_player(&mut self) -> bool {
         let Some((source, title)) = self.st.track.as_ref().map(|t| (t.app.clone(), t.title.clone())) else { return false };
         match crate::views::home::player_target(&self.st, &source) {
+            // One is looking at it already.
+            Some(Act::App(id)) if self.put_away(|o, _| o == id) => true,
             Some(Act::App(id)) => {
                 self.show(&id);
                 if smooth_core::song::browser(&source) {

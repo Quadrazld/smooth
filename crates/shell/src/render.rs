@@ -89,6 +89,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "music" => What::Music,
         "payments-soon" | "payments-due" | "payments-lit" => {
             use smooth_core::payments::Notice;
             st.payments_due = Some(Notice { urgent: name != "payments-soon", ..Notice::example(st.today()) });
@@ -247,7 +248,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
-        "weather" => What::Weather,
+        "weather" | "weather-asked" => {
+            st.weather_asked = name == "weather-asked";
+            What::Weather
+        }
+        "bar-open" => {
+            st.cfg.bar.only_open = true;
+            return Some(vec![]);
+        }
         "fog" | "fog-panel" => {
             use smooth_core::feeds::Sky;
             if let Some(w) = &mut st.weather {
@@ -275,8 +283,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Island(Island::Battery)
         }
-        "discord" | "discord-muted" | "discord-deaf" | "discord-usual" | "discord-two" | "discord-four" | "discord-crowd" | "discord-wide" | "discord-long" | "discord-call" | "discord-news"
-        | "discord-doors" | "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => {
+        "discord" | "discord-muted" | "discord-deaf" | "discord-usual" | "discord-two" | "discord-four" | "discord-stream" | "discord-crowd" | "discord-wide" | "discord-long" | "discord-call"
+        | "discord-news" | "discord-doors" | "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => {
+            st.cfg.discord.stream = name == "discord-stream";
             talk(st, name);
             match name {
                 "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => What::Settings(Page::Feeds),
@@ -305,7 +314,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 (st.volume_until, st.volume_of) = (Some(Instant::now() + Duration::from_secs(60)), Some(exe.into()));
                 What::Island(Island::Pill)
             } else {
-                What::Home
+                What::Music
             }
         }
         "aeri" | "aeri-liked" | "pill-aeri" => {
@@ -314,7 +323,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 (st.volume_until, st.volume_of) = (Some(Instant::now() + Duration::from_secs(60)), Some(smooth_core::song::AERI.into()));
                 What::Island(Island::Pill)
             } else {
-                What::Home
+                What::Music
             }
         }
         "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-pill-aeri" | "lyrics-settings" => {
@@ -325,7 +334,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             match name {
                 "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-pill-aeri" => What::Island(Island::Pill),
                 "lyrics-settings" => What::Settings(Page::Home),
-                _ => What::Home,
+                _ => What::Music,
             }
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
@@ -365,6 +374,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             room.rest = room.people.split_off(2);
             let who = room.rest[(name == "menu-person") as usize].who.clone()?;
             What::Menu(if name == "menu-people" { Menu::People } else { Menu::Person(who) })
+        }
+        "menu-stream" => {
+            st.cfg.discord.stream = true;
+            talk(st, "discord-stream");
+            What::Menu(Menu::Voice)
         }
         "menu-voice" => What::Menu(Menu::Voice),
         "menu-battery" => What::Menu(Menu::Battery),
@@ -468,10 +482,11 @@ fn talk(st: &mut State, how: &str) {
         muted: matches!(how, "discord-muted" | "discord-long" | "discord-deaf"),
         deaf: how == "discord-deaf",
         silenced: false,
+        stream: if how == "discord-stream" { smooth_core::discord::Stream::On } else { Default::default() },
         rest: vec![],
         people: match how {
             "discord-two" => vec![("Sen", false), ("Ali", true)],
-            "discord-four" | "discord-crowd" => vec![("Sen", false), ("Veli -", false), ("Ayşe =", false), ("Can", true)],
+            "discord-four" | "discord-crowd" | "discord-stream" => vec![("Sen", false), ("Veli -", false), ("Ayşe =", false), ("Can", true)],
             "discord-wide" => vec![("Karanlık Şövalye 34", true), ("Uykucu Kaplumbağa -", false), ("Mehmet Can Yılmaz 1", false), ("xX_GeceKuşu_06_Xx", true)],
             _ => vec![],
         }

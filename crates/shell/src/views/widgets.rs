@@ -203,11 +203,16 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     let Some(w) = &st.weather else { return };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
     let mut h = a.cut_top(64.0);
+    let b = h.cut_right(26.0);
+    h.cut_right(6.0);
+    if !st.weather_asked {
+        ui.icon_button(rect(b.x, h.y + 8.0, 26.0, 26.0), g::REFRESH, "Hava durumunu yenile", Act::AskWeather).tip = Some("Hava durumunu yenile".into());
+    }
     sky(ui, w.sky, w.day, h.cut_left(60.0), 42.0, smooth_compose::Align::Left);
     h.cut_left(8.0);
     ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
     ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
-    ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
+    ui.right(if st.weather_asked { "Yenileniyor…" } else { sky_name(w.sky) }, rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
     a.cut_top(8.0);
     let row = a.cut_top(24.0).columns(3, 4.0);
     for (r, (l, v)) in

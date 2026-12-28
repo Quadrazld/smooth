@@ -1,4 +1,4 @@
-//! The pill's main panel: music, timer, things kept, the day.
+//! The panel of the clock: timer, things kept, the day. And the one of the pill: what is playing.
 use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
@@ -52,7 +52,24 @@ fn media_height(st: &State) -> f32 {
 }
 /// Where the player is in the panel.
 pub fn card(st: &State) -> Option<Rect> {
-    (st.cfg.home.media && st.track.is_some()).then(|| rect(PAD, PAD + 50.0 + 12.0, W - 2.0 * PAD, media_height(st)))
+    st.track.is_some().then(|| rect(PAD, PAD, W - 2.0 * PAD, media_height(st)))
+}
+pub fn music_size(st: &State) -> (f32, f32) {
+    let words = words_height(st);
+    (W, 2.0 * PAD + if st.track.is_some() { media_height(st) + if words > 0.0 { 10.0 + words } else { 0.0 } } else { 120.0 })
+}
+pub fn music(ui: &mut Ui) {
+    let st = ui.st;
+    let mut a = ui.p.area().inset(PAD, PAD);
+    if st.track.is_none() {
+        // It was closed while the panel was open.
+        return ui.empty(a, g::VOLUME[3], "Çalan bir şey yok", "Bir oynatıcı başlatınca burada görünür");
+    }
+    media(ui, a.cut_top(media_height(st)));
+    if words_height(st) > 0.0 {
+        a.cut_top(10.0);
+        words(ui, a);
+    }
 }
 
 /// How high the words are; 0 if nobody wants them.
@@ -67,19 +84,13 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let list = if tab(st).is_some() { LIST - list_height(st, ctx) } else { 0.0 };
     (W, (height(st) - list).min(ctx.h - 24.0))
 }
-/// Where the screen is too low for everything, the list makes room for the words and the volume.
+/// Where the screen is too low for everything, the list makes room.
 fn list_height(st: &State, ctx: Ctx) -> f32 {
     (LIST - (height(st) - (ctx.h - 24.0)).max(0.0)).max(94.0)
 }
 fn height(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
-    if h.media && st.track.is_some() {
-        y += media_height(st) + 10.0;
-        if words_height(st) > 0.0 {
-            y += words_height(st) + 10.0;
-        }
-    }
     if h.timer {
         y += 2.0 * (52.0 + 10.0);
     }
@@ -114,15 +125,6 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
-    if h.media && st.track.is_some() {
-        media(ui, a.cut_top(media_height(st)));
-        a.cut_top(10.0);
-        let h = words_height(st);
-        if h > 0.0 {
-            words(ui, a.cut_top(h));
-            a.cut_top(10.0);
-        }
-    }
     if h.timer {
         timer(ui, a.cut_top(52.0));
         a.cut_top(10.0);
@@ -141,7 +143,14 @@ pub fn draw(ui: &mut Ui) {
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
             })
             .collect();
-        ui.segments(a.cut_top(36.0), &items);
+        let mut row = a.cut_top(36.0);
+        if on == Tab::Notes && !st.notes.is_empty() {
+            let b = row.cut_right(36.0);
+            row.cut_right(8.0);
+            ui.p.fill(b, 14.0, c.track);
+            ui.icon_button(b, g::DELETE, "Bütün bildirimleri temizle", Act::NotesClear).tip = Some("Hepsini temizle".into());
+        }
+        ui.segments(row, &items);
         a.cut_top(10.0);
         let mut list = a.cut_top(list_height(st, ui.ctx));
         a.cut_top(10.0);
@@ -162,7 +171,7 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
+            let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
@@ -530,7 +539,6 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
 }

@@ -58,6 +58,7 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
+        What::Music => tr("Music").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
@@ -83,8 +84,8 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Clock) => CLOCK,
-        What::Island(I::Status) => PAYMENTS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Clock) => CLOCK | TIMER | MEDIA,
+        What::Island(I::Status) => TIMER | MEDIA | PAYMENTS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop | I::Lights) => 0,
         What::Widget(I::Lights) => LAMPS | VIEW,
@@ -99,7 +100,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | LYRICS | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Music => MEDIA | LYRICS | SOUND | ICONS | VIEW,
+        What::Home => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -174,6 +176,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
+        What::Music => home::music_size(st),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -222,6 +225,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
+        What::Music => home::music(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -261,7 +265,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 /// Whether it has an arrow in the corner that puts it back into the bar. The others have a cross, or go by themselves.
 fn folds(w: &What) -> bool {
-    matches!(w, What::Home | What::Start | What::Clips | What::Quick(_) | What::Widget(_) | What::Weather)
+    matches!(w, What::Home | What::Music | What::Start | What::Clips | What::Quick(_) | What::Widget(_) | What::Weather)
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.

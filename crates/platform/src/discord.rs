@@ -97,7 +97,7 @@ impl Drop for Line {
 const PURPOSE: &str = "Smooth: Discord";
 pub enum With {
     /// Discord asks the user first.
-    Ask,
+    Ask { stream: bool },
     /// What is in the file.
     Kept,
 }
@@ -119,7 +119,7 @@ struct World {
 fn open_in(world: World, client: &str, with: With, file: PathBuf, keep: Keep, post: Post<Heard>) -> Option<Line> {
     let (tx, rx) = channel();
     let wake = Arc::new(Owned(unsafe { CreateEventW(None, false, false, None) }.ok()?));
-    let mut s = Serve { world, client: client.into(), file, post, rx, wake: wake.clone(), keep, people: false, doors: vec![] };
+    let mut s = Serve { world, client: client.into(), file, post, rx, wake: wake.clone(), keep, people: false, stream: matches!(with, With::Ask { stream: true }), doors: vec![] };
     std::thread::Builder::new().name("discord".into()).spawn(move || s.run(with)).ok()?;
     Some(Line { tx, wake })
 }
@@ -148,6 +148,7 @@ struct Serve {
     wake: Arc<Owned>,
     keep: Keep,
     people: bool,
+    stream: bool,
     doors: Vec<Door>,
 }
 enum End {
@@ -168,7 +169,7 @@ impl Serve {
     }
     fn run(&mut self, with: With) {
         let mut tokens = None;
-        let mut asking = matches!(with, With::Ask);
+        let mut asking = matches!(with, With::Ask { .. });
         if !asking {
             tokens = kept(&self.file).filter(|t| t.client == self.client);
             if tokens.is_none() {
@@ -183,7 +184,7 @@ impl Serve {
                 Some(p) => {
                     let goal = match (tokens.take(), proof()) {
                         (Some(t), _) => Goal::Enter(t),
-                        (None, Some(p)) => Goal::Ask(p),
+                        (None, Some(p)) => Goal::Ask(p, self.stream),
                         (None, None) => return self.over(Status::Trouble(Why::Odd)),
                     };
                     self.tell(Status::Linking);
@@ -541,7 +542,7 @@ mod tests {
             assert!(d.hear().is_none());
         });
         std::thread::sleep(Duration::from_millis(200));
-        let mut t = Test::new("ask", AT, With::Ask, good);
+        let mut t = Test::new("ask", AT, With::Ask { stream: false }, good);
         t.status(Status::Asking);
         t.until(Heard::Saved);
         t.status(Status::Linked);
@@ -610,7 +611,7 @@ mod tests {
     }
     #[test]
     fn without_discord_or_permission_it_ends_at_once() {
-        let t = Test::new("none", r"\\.\pipe\smooth-test-none-", With::Ask, never);
+        let t = Test::new("none", r"\\.\pipe\smooth-test-none-", With::Ask { stream: false }, never);
         assert_eq!((t.next(), t.next()), (Heard::Said(talk::Heard::Status(Status::Closed)), Heard::Over));
         assert_eq!(t.rx.recv_timeout(SOON), Err(RecvTimeoutError::Disconnected));
         // As it comes from another computer.
@@ -637,7 +638,7 @@ mod tests {
             assert!(d.hear().is_none());
         });
         std::thread::sleep(Duration::from_millis(200));
-        let mut t = Test::new("forget", AT, With::Ask, slow);
+        let mut t = Test::new("forget", AT, With::Ask { stream: false }, slow);
         t.status(Status::Asking);
         std::thread::sleep(Duration::from_millis(200));
         // Also when the line was gone before.

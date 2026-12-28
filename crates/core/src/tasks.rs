@@ -49,6 +49,11 @@ pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Tas
     own.filter(|t| !t.windows.is_empty() || pins && t.pinned).collect()
 }
 
+/// Whether there are pins without a window, so that leaving them out would make a difference.
+pub fn any_shut(tasks: &[Task]) -> bool {
+    tasks.iter().any(|t| t.windows.is_empty())
+}
+
 /// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
 pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));

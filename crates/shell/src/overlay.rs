@@ -50,21 +50,27 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     if floats(st, w) {
         None
     } else {
-        panel_owner(w)
+        panel_owner(st, w)
     }
 }
 /// Whether it opens above its button instead. Start always does: the pill is about something else, and may be far away from it.
 pub fn floats(st: &State, w: &What) -> bool {
-    (st.cfg.bar.floating_panels || *w == What::Start) && panel_owner(w).is_some()
+    (st.cfg.bar.floating_panels || *w == What::Start) && panel_owner(st, w).is_some()
 }
 
 /// The island that normally expands, even when the panel is set to float.
-pub fn panel_owner(w: &What) -> Option<Island> {
+pub fn panel_owner(st: &State, w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Home => Some(clock_on(st, st.monitor)),
+        What::Music | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
+}
+/// Which island tells the time on a screen.
+pub fn clock_on(st: &State, monitor: isize) -> Island {
+    let order = st.cfg.bar.order_for(st.screen_of(monitor));
+    [Island::Clock, Island::Status].into_iter().find(|i| order.contains(i)).unwrap_or(Island::Pill)
 }
 pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
@@ -1059,7 +1065,8 @@ mod tests {
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             assert_eq!(grows_from(&st, &What::Start), None);
-            for what in [What::Home, What::Clips, What::Code, What::Shot, What::Update] {
+            assert_eq!(grows_from(&st, &What::Home), (!floating).then_some(Island::Status));
+            for what in [What::Music, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
