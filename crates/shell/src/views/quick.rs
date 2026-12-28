@@ -466,12 +466,16 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
 }
 /// How loud one program is.
 pub(super) fn session_slider(ui: &mut Ui, line: Rect, label: &str, s: &smooth_platform::audio::Session, slide: Slide) {
+    line_slider(ui, line, label, if s.muted { 0.0 } else { s.volume }, true, slide);
+}
+/// A thin one. `lit`: what it stands for is on.
+pub(super) fn line_slider(ui: &mut Ui, line: Rect, label: &str, v: f32, lit: bool, slide: Slide) {
     let c = ui.c;
-    let v = if s.muted { 0.0 } else { s.volume };
+    let col = if lit { c.accent } else { c.faint };
     let b = rect(line.x, line.cy() - 3.0, line.w, 6.0);
     ui.p.fill(b, 3.0, c.track);
-    ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent);
-    ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
+    ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, col);
+    ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, col.mix(c.text, 0.35));
     let s = ui.spot(line, label, 0.0, Act::Slide(slide));
     s.role = Role::Slider;
     s.glow = None;

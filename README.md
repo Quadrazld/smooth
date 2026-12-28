@@ -100,6 +100,9 @@ Turn on *Settings → Bar → Islands → Pil* to see what is left in your heads
 Windows knows their level. Of those with a receiver of their own it is the SteelSeries Arctis Nova 7 Gen 2 and the Logitech G PRO Wireless. Whatever does not
 tell its level is not there. *Settings → Notifications* has the switch for a word when one runs low.
 
+Turn on *Settings → Bar → Islands → Işıklar* for the rooms and zones of a Philips Hue bridge: a switch and a slider for each, and for each of their lights
+behind a click. Type the address of the bridge under *Settings → Weather and accounts* first and pair it there.
+
 To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
 Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
@@ -165,6 +168,7 @@ else talks to the network only once you switch it on:
 | GitHub activity | your public contributions page, once you enter a user name |
 | Exchange rates and gold | nothing about you or your computer, to [Truncgil](https://finans.truncgil.com), while the *Kurlar* island is on the bar |
 | Song lyrics | artist, title and length of the song that is playing, to [LRCLIB](https://lrclib.net) and, if it does not have them, to [Unison](https://unison.betterlyrics.org); only for the players you choose. In a browser that is every video of up to 15 minutes |
+| Philips Hue | what you do to your lights, to the bridge in your own network whose address you type, while the panel of the *Işıklar* island is open; nothing beyond it |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
 

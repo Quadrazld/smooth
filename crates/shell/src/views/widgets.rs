@@ -34,6 +34,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::Rates => (320.0, PAD * 2.0 + 30.0 + 3.0 * 54.0 + 20.0),
+            Island::Lights => (360.0, super::lights::height(st).min(max).min(640.0)),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
@@ -46,7 +47,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
-fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
+pub(super) fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
     a.cut_top(6.0);
     let w = ui.p.measure(right, 12.5, 400) + 4.0;
@@ -135,6 +136,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
         Island::Rates => rates(ui, a),
+        Island::Lights => super::lights::draw(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
@@ -559,6 +561,9 @@ pub fn body(ui: &mut Ui, w: &What) {
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
         }
         return;
+    }
+    if *w == What::Widget(Island::Lights) {
+        return super::lights::body(ui);
     }
     if *w != What::Widget(Island::Wallpaper) {
         return;

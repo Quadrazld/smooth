@@ -547,6 +547,10 @@ impl App {
                     self.dirty |= topic::SOUND | topic::PILL;
                 }
             }
+            Slide::Light(t) => {
+                let Some((on, _)) = self.st.lamps.home.as_ref().and_then(|h| h.state(t)) else { return };
+                self.light(t.clone(), crate::views::lights::level(on, v));
+            }
             Slide::Brightness(m) => {
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;

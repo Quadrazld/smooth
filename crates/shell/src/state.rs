@@ -113,6 +113,8 @@ pub enum Field {
     Town,
     Github,
     Calendar,
+    /// The address of the bridge of Philips Hue.
+    Hue,
     /// A file or address with limits.
     Limits,
     Name,
@@ -129,6 +131,7 @@ pub enum Slide {
     App(String),
     /// The volume Aeri has of its own.
     Aeri,
+    Light(smooth_core::hue::Target),
     Seek,
     Tint,
     IconSize,
@@ -225,6 +228,12 @@ pub enum Act {
     MuteApp(String, bool),
     /// Like the song Aeri plays, or not any more.
     Like(bool),
+    /// Switch a light or a group.
+    Light(smooth_core::hue::Target, bool),
+    /// Show the lights of a group, or not any more.
+    LightGroup(String),
+    HuePair,
+    HueForget,
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
@@ -263,6 +272,22 @@ pub struct Hit {
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
     pub score: i32,
+}
+
+/// The lights at home.
+#[derive(Clone, Debug, Default)]
+pub struct Lamps {
+    /// There is a key to the bridge.
+    pub paired: bool,
+    /// Waiting for its button.
+    pub pairing: bool,
+    /// How that went, for the settings.
+    pub said: &'static str,
+    /// Known while the panel is open.
+    pub home: Option<smooth_core::hue::Home>,
+    pub trouble: Option<os::hue::Trouble>,
+    /// The group whose lights are shown.
+    pub open: Option<String>,
 }
 
 /// How far the search for the words of a song has come.
@@ -439,6 +464,7 @@ pub struct State {
     pub volume_until: Option<Instant>,
     /// Whose volume the pill shows; `None` for that of the computer.
     pub volume_of: Option<String>,
+    pub lamps: Lamps,
     /// What Aeri says, while we are connected to it.
     pub aeri: Option<smooth_core::aeri::Snapshot>,
     pub tray: Vec<os::tray::Icon>,
@@ -532,6 +558,7 @@ impl State {
             shot: None,
             volume_until: None,
             volume_of: None,
+            lamps: Lamps::default(),
             aeri: None,
             tray: vec![],
             weather: None,

@@ -110,6 +110,7 @@ pub enum Island {
     Github,
     Rates,
     Battery,
+    Lights,
     ScreenTime,
     Wallpaper,
     Tray,
@@ -129,6 +130,7 @@ impl Island {
         Island::Github,
         Island::Rates,
         Island::Battery,
+        Island::Lights,
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
@@ -153,6 +155,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub lyrics: LyricsCfg,
+    pub hue: HueCfg,
     pub ai: Ai,
 }
 
@@ -346,6 +349,14 @@ pub struct Feeds {
     pub clipboard: bool,
 }
 
+/// The bridge of Philips Hue. The key to it is not here but in a file of its own, encrypted.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HueCfg {
+    /// As typed; `hue::Lan` decides whether it is one at home.
+    pub address: String,
+}
+
 /// The words of the song that is playing. Whoever has them is told what is playing, so nothing is asked unless this is on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -533,6 +544,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             lyrics: section(&t, "lyrics"),
+            hue: section(&t, "hue"),
             ai: section(&t, "ai"),
         };
         c.repair();
@@ -679,6 +691,7 @@ mod tests {
     }
     #[test]
     fn devices_are_only_asked_when_wanted() {
+        assert!(!Config::default().bar.shows(Island::Lights) && Config::parse("[bar]\norder = [\"lights\"]\n").bar.shows(Island::Lights));
         assert!(!Config::default().bar.shows(Island::Battery) && Config::default().alerts.battery);
         let c = Config::parse("[bar]\norder = [\"pill\"]\nall_screens = true\nother = [\"battery\"]\n[alerts]\nbattery = false");
         assert!(c.bar.shows(Island::Battery) && !c.alerts.battery);

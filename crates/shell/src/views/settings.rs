@@ -191,6 +191,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::Rates => "Kurlar",
         Island::Battery => "Pil",
+        Island::Lights => "Işıklar",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
@@ -202,6 +203,7 @@ fn island_sub(i: Island) -> &'static str {
     match i {
         Island::Rates => "15 dakikada bir finans.truncgil.com'a sorar",
         Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
+        Island::Lights => "Philips Hue. Köprüye yalnızca paneli açıkken bağlanır",
         _ => "",
     }
 }
@@ -539,6 +541,17 @@ fn rows(l: &mut List, p: Page) {
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+            l.section("Philips Hue");
+            l.field("Köprünün IP adresi", "Hue uygulamasında, köprünün ayarlarında yazar", Field::Hue, "192.168.1.20");
+            let k = &st.lamps;
+            if k.pairing {
+                l.row("Köprünün üstündeki düğmeye bas", "30 saniye boyunca deneniyor…", 0.0);
+            } else if k.paired {
+                l.button("Eşleşti", if k.said.is_empty() { "Işıklar adasını Çubuk sayfasından ekleyebilirsin" } else { k.said }, "Bağlantıyı kaldır", Act::HueForget);
+            } else {
+                l.button("Eşleşmedi", if k.said.is_empty() { "Önce Eşleştir'e, sonra köprünün düğmesine bas" } else { k.said }, "Eşleştir", Act::HuePair);
+            }
+            l.note("Yalnızca ev ağındaki bu adrese bağlanılır. Köprünün sertifikası eşleşirken kaydedilir ve her bağlantıda karşılaştırılır; anahtar bu bilgisayarda şifreli durur. Bağlantıyı kaldırınca buradan silinir, köprünün kendi listesinde kalır.");
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
@@ -549,6 +562,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.note("Kurlar adasını çubuğa eklerseniz dolar, euro ve gram altın fiyatları finans.truncgil.com adresinden alınır. Ada kapalıyken istek yapılmaz.");
             l.note("Şarkı sözlerini açarsanız çalan şarkının adı, sanatçısı ve süresi lrclib.net adresine, orada yoksa unison.betterlyrics.org adresine sorulur. Yalnızca seçtiğiniz uygulamalar için; tarayıcı seçiliyse 15 dakikaya kadar her video sorulur. Kapalıyken istek yapılmaz.");
+            l.note("Philips Hue köprüsüyle yalnızca Işıklar paneli açıkken ve eşleştirirken konuşulur. Bağlantı ev ağınızda kalır, internete çıkmaz.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

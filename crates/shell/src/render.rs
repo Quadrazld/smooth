@@ -206,6 +206,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "weather" => What::Weather,
         "rates" => What::Island(Island::Rates),
         "battery" => What::Island(Island::Battery),
+        "lights" => What::Island(Island::Lights),
+        "lights-panel" | "lights-open" | "lights-lost" | "lights-stranger" | "lights-new" | "hue" | "hue-pairing" | "hue-paired" => {
+            shine(st, name);
+            match name.starts_with("hue") {
+                true => What::Settings(Page::Feeds),
+                false => What::Widget(Island::Lights),
+            }
+        }
         "player-app" | "player-browser" | "pill-player" => {
             let (exe, id) = if name == "player-browser" { (r"C:\Edge\msedge.exe", "MSEdge") } else { (r"C:\Program Files\Notes\notes.exe", "Notes") };
             if let Some(a) = st.apps.iter_mut().find(|a| a.id == id) {
@@ -280,6 +288,38 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// A home with five lights, or what is said without them.
+fn shine(st: &mut State, how: &str) {
+    use smooth_core::hue::{Group, Home, Light};
+    let light = |name: &str, on, level, there| Light { id: name.into(), name: name.into(), on, level, there };
+    let group = |name: &str, zone, on, level, lights: &[&Light]| Group { id: name.into(), name: name.into(), zone, on, level, lights: lights.iter().map(|l| (*l).clone()).collect() };
+    let [a, b, c, d, e] = [
+        light("Abajur", true, Some(0.4), true),
+        light("Kitaplığın arkasındaki uzun ışık şeridi", true, Some(0.7), false),
+        light("Tavan", true, Some(0.8), true),
+        light("Priz", true, None, true),
+        light("Tezgâh", false, Some(0.6), true),
+    ];
+    st.cfg.hue.address = "192.168.1.20".into();
+    st.lamps.paired = !matches!(how, "lights-new" | "hue" | "hue-pairing");
+    st.lamps.pairing = how == "hue-pairing";
+    match how {
+        "lights-stranger" => st.lamps.trouble = Some(os::hue::Trouble::Stranger),
+        "lights-new" => {}
+        _ => {
+            st.lamps.home = Some(Home {
+                groups: vec![group("Mutfak", false, true, None, &[&d, &e]), group("Salon", false, true, Some(0.6), &[&a, &b, &c]), group("Okuma köşesi", true, false, Some(0.4), &[&e])],
+            })
+        }
+    }
+    if how == "lights-lost" {
+        st.lamps.trouble = Some(os::hue::Trouble::Silent);
+    }
+    if how == "lights-open" {
+        st.lamps.open = Some("Salon".into());
+    }
 }
 
 /// Aeri plays the song.

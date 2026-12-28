@@ -103,6 +103,10 @@ struct TrayMenu {
 
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
+/// Where the key to the lights is, encrypted by Windows.
+const HUE_KEY: &str = "hue.bin";
+/// For so long what was changed here counts more than what the bridge says.
+const HUE_LATE: Duration = Duration::from_millis(2500);
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// How long prices are good for. The source works them out about every ten minutes.
@@ -220,6 +224,11 @@ pub struct App {
     pub player_steps: i32,
     /// The last program whose volume was turned: what Windows says of it is late for a moment.
     pub player_turned: Option<(String, Instant)>,
+    /// The line to the bridge of the lights, and its number.
+    hue: Option<os::hue::Line>,
+    hue_number: u32,
+    /// What was changed here, and when: what the bridge says of that is late for a moment.
+    hue_turned: Vec<(smooth_core::hue::Target, Instant)>,
     /// The line to Aeri, and the number of it, so that nothing late is heard from the one before.
     aeri: Option<os::aeri::Line>,
     aeri_number: u32,
@@ -311,6 +320,7 @@ impl App {
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
+        st.lamps.paired = file(HUE_KEY).exists();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         let to = Services {
@@ -359,6 +369,9 @@ impl App {
             turned: 0,
             player_steps: 0,
             player_turned: None,
+            hue: None,
+            hue_number: 0,
+            hue_turned: vec![],
             aeri: None,
             aeri_number: 0,
             aeri_silent: false,
@@ -455,6 +468,110 @@ impl App {
             self.cancel(Tick::Rates);
             self.at(Tick::Rates, self.rates_due);
         }
+    }
+    /// The bridge is asked only while the panel of the lights is open.
+    fn follow_hue(&mut self) {
+        let open = self.visible && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights));
+        if !open {
+            // What was asked for last is still sent.
+            if self.hue.take().is_some() || self.st.lamps.trouble.is_some() {
+                self.hue_turned.clear();
+                (self.st.lamps.home, self.st.lamps.trouble) = (None, None);
+            }
+            return;
+        }
+        if self.hue.is_some() || !self.st.lamps.paired || self.st.lamps.trouble.is_some() {
+            return;
+        }
+        let Some(at) = smooth_core::hue::Lan::read(&self.st.cfg.hue.address) else { return };
+        let Some(secret) = std::fs::read(file(HUE_KEY)).ok().and_then(|b| os::hue::unlock(&b)) else {
+            // From another computer or user, or broken.
+            self.st.lamps.trouble = Some(os::hue::Trouble::Refused);
+            self.dirty |= topic::LAMPS;
+            return;
+        };
+        self.hue_number = self.hue_number.wrapping_add(1);
+        let (n, link) = (self.hue_number, std::sync::Mutex::new(self.link.clone()));
+        self.hue = Some(os::hue::open(at, secret, std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Hue(n, h)))));
+    }
+    fn hue_said(&mut self, h: os::hue::Heard) {
+        use os::hue::{Heard, Trouble};
+        match h {
+            Heard::Home(mut new) => {
+                self.hue_turned.retain(|t| t.1.elapsed() < HUE_LATE);
+                let grabbed = match &self.grab {
+                    crate::input::Grab::Slide(Slide::Light(t), ..) => Some(t.clone()),
+                    _ => None,
+                };
+                if let Some(old) = &self.st.lamps.home {
+                    for t in self.hue_turned.iter().map(|t| &t.0).chain(&grabbed) {
+                        new.keep(old, t);
+                    }
+                }
+                if self.st.lamps.home.as_ref() != Some(&new) || self.st.lamps.trouble.is_some() {
+                    (self.st.lamps.home, self.st.lamps.trouble) = (Some(new), None);
+                    self.dirty |= topic::LAMPS;
+                }
+            }
+            Heard::Trouble(t) => {
+                if matches!(t, Trouble::Stranger | Trouble::Refused) {
+                    self.st.lamps.home = None;
+                }
+                self.st.lamps.trouble = Some(t);
+                self.dirty |= topic::LAMPS;
+            }
+        }
+    }
+    /// Change a light or a group; it shows at once.
+    pub fn light(&mut self, t: smooth_core::hue::Target, c: smooth_core::hue::Change) {
+        let (Some(line), Some(home)) = (&self.hue, &mut self.st.lamps.home) else { return };
+        home.apply(&t, c);
+        line.say(t.clone(), c);
+        self.hue_turned.retain(|x| x.0 != t);
+        self.hue_turned.push((t, Instant::now()));
+        self.dirty |= topic::LAMPS;
+    }
+    pub fn pair_hue(&mut self) {
+        if self.st.lamps.pairing {
+            return;
+        }
+        self.dirty |= topic::LAMPS;
+        let Some(at) = smooth_core::hue::Lan::read(&self.st.cfg.hue.address) else {
+            self.st.lamps.said = "Ev ağından bir IP adresi yaz, örneğin 192.168.1.20";
+            return;
+        };
+        (self.st.lamps.pairing, self.st.lamps.said) = (true, "");
+        jobs::pair(&self.link, at);
+    }
+    fn paired(&mut self, r: std::result::Result<smooth_core::hue::Secret, os::hue::NoPair>) {
+        use os::hue::{NoPair, Trouble};
+        let k = &mut self.st.lamps;
+        k.pairing = false;
+        self.dirty |= topic::LAMPS;
+        k.said = match r {
+            Ok(s) => {
+                k.paired = os::hue::lock(&s).is_some_and(|b| store::write_atomic(&file(HUE_KEY), &b).is_ok());
+                if k.paired {
+                    ""
+                } else {
+                    "Anahtar bu bilgisayara kaydedilemedi"
+                }
+            }
+            Err(NoPair::Late) => "30 saniyede düğmeye basılmadı, yeniden dene",
+            Err(NoPair::Trouble(Trouble::Silent)) => "Bu adreste köprü yanıt vermiyor",
+            Err(NoPair::Trouble(Trouble::Stranger)) => "Sertifika deneme sırasında değişti, eşleşmedi",
+            Err(NoPair::Trouble(_)) => "Bu adresteki cihaz bir Hue köprüsü gibi yanıt vermedi",
+        };
+    }
+    /// The key and the certificate; the address can stay.
+    pub fn forget_hue(&mut self) {
+        let gone = match std::fs::remove_file(file(HUE_KEY)) {
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            Ok(()) => true,
+        };
+        self.hue = None;
+        self.st.lamps = Lamps { paired: !gone, said: if gone { "Bağlantı kaldırıldı" } else { "Anahtar silinemedi, yeniden dene" }, ..Default::default() };
+        self.dirty |= topic::LAMPS;
     }
     /// We are connected to Aeri only while it is the player and can be seen as that, in the pill or in its card, or
     /// somebody turns its volume: as long as anybody listens, it says every second where the song is.
@@ -704,6 +821,7 @@ impl App {
         }
         self.follow_words(home, playing);
         self.follow_aeri();
+        self.follow_hue();
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
@@ -1176,6 +1294,12 @@ impl App {
                 }
                 self.dirty |= topic::LYRICS | topic::PILL;
             }
+            Msg::Hue(n, h) => {
+                if self.hue.is_some() && n == self.hue_number {
+                    self.hue_said(h);
+                }
+            }
+            Msg::Paired(r) => self.paired(r),
             Msg::Aeri(n, h) => {
                 if self.aeri.is_some() && n == self.aeri_number {
                     self.aeri_said(h);
@@ -2028,7 +2152,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Hue, &c.hue.address)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();

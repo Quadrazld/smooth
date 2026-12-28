@@ -10,6 +10,7 @@ pub mod date;
 pub mod edit;
 pub mod feeds;
 pub mod ghub;
+pub mod hue;
 pub mod i18n;
 pub mod ics;
 pub mod layout;

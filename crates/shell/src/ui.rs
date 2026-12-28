@@ -87,6 +87,7 @@ pub mod g {
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
     pub const EDIT: char = '\u{E70F}';
+    pub const LAMP: char = '\u{EA80}';
     pub const HEART: [char; 2] = ['\u{EB51}', '\u{EB52}'];
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';

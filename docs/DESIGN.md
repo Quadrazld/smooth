@@ -261,6 +261,21 @@ after Ctrl and the wheel. Nothing is painted if only the time has moved on. If n
 
 The heart is there only if Aeri and Windows name the same title and artist, letter for letter, and it shows what Aeri says, not what was clicked.
 
+## Lights
+
+The lights of Philips Hue are asked of their bridge, over version 2 of its own interface (`core/hue.rs`, `platform/hue.rs`), and only while their panel is open: the rooms and zones once,
+the state of the lights every four seconds and a moment after each change. Closing the panel sends what was last asked for, and then the line is gone.
+
+The bridge signs its own certificate, so Windows cannot say whether it is the right one. Smooth remembers its SHA-256 from the moment it is paired. Every connection is
+compared with that when it stands and before anything is sent, in the callback WinHTTP makes there, and closed if it differs; the first request of each line carries no key, so a
+Windows that no longer made that callback would be noticed before the key is out. What this cannot see is somebody who already sat in between while pairing.
+
+The address is typed by hand and has to be one at home, in numbers; `hue::Lan` cannot hold any other. The key and the certificate's print are in `hue.bin`, encrypted by Windows for
+this user (DPAPI), and nowhere else: not in the settings, not in a log.
+
+A slider sends at most five levels a second for a light and two and a half for a group, since a group makes the bridge speak to every lamp in it. Those in between are dropped, the last never is. The bridge
+takes 0 for its darkest, so the slider ends at 1 %, and off is only what the switch says.
+
 ## Batteries of devices
 
 A wrong level is worse than none, so `core/battery.rs` turns away whatever it does not fully understand, and what has no known battery is not shown.
@@ -336,7 +351,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `lyrics`, `lyrics-pill`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `lyrics`, `lyrics-pill`, `switcher`, `settings-look`, `widget-ai`, `lights-open`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

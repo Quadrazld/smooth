@@ -327,6 +327,16 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.dirty |= topic::SOUND;
             }
+            Act::Light(t, on) => self.light(t, smooth_core::hue::Change::On(on)),
+            Act::LightGroup(id) => {
+                self.st.lamps.open = if self.st.lamps.open.as_ref() == Some(&id) { None } else { Some(id) };
+                self.dirty |= topic::LAMPS;
+            }
+            Act::HuePair => {
+                self.commit_field();
+                self.pair_hue();
+            }
+            Act::HueForget => self.forget_hue(),
             // Only the song the click was meant for; what comes of it Aeri says itself.
             Act::Like(on) => {
                 if self.st.aeri_likes() == Some(!on) {
@@ -628,7 +638,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Hue => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -638,6 +648,12 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Hue => {
+                if self.st.cfg.hue.address != t {
+                    self.st.lamps.said = "";
+                    self.set(|c| c.hue.address = t);
+                }
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

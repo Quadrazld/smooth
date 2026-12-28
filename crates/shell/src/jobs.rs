@@ -62,6 +62,10 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Rates(Option<Rates>),
+    /// From the line to the bridge with that number.
+    Hue(u32, os::hue::Heard),
+    /// We are known to the bridge now, or why not.
+    Paired(Result<smooth_core::hue::Secret, os::hue::NoPair>),
     /// And whether somebody wanted to know.
     Batteries(Vec<Reading>, bool),
     Mouse(Reading),
@@ -380,6 +384,11 @@ pub fn github(link: &Link, user: &str) {
             link.send(Msg::Github(feeds::contributions(&t)));
         }
     });
+}
+/// Wait for somebody to press the button on the bridge.
+pub fn pair(link: &Link, at: smooth_core::hue::Lan) {
+    let link = link.clone();
+    thread("hue", move || link.send(Msg::Paired(os::hue::pair(at))));
 }
 pub fn rates(link: &Link) {
     let link = link.clone();
