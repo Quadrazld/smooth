@@ -199,7 +199,7 @@ pub fn speed(v: f64) -> String {
 
 /// What the island of prices shows, in its order: sign, name, price. Gold has a coin for a sign.
 pub fn prices(r: &Rates) -> [(&'static str, &'static str, &Price); 3] {
-    [("$", "Dolar", &r.dollar), ("€", "Euro", &r.euro), ("", "Çeyrek altın", &r.quarter)]
+    [("$", "Dolar", &r.dollar), ("€", "Euro", &r.euro), ("", "Gram altın", &r.gram)]
 }
 /// The way a price has gone today; nothing if it has not moved.
 pub fn arrow(c: &Palette, p: &Price) -> (&'static str, Color) {

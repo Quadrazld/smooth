@@ -71,7 +71,7 @@ fn network_answers() {
         &[r#"{"Update_Date":"2026-12-27 23:26:01","USD":{"Buying":51.6108,"Selling":51.6242},"EUR":{"Buying":55.2617,"Selling":55.2974},"CEYREKALTIN":{"Selling":9957,"Change":-0.4,"Buying":9845}}"#],
         |t| {
             if let Some(r) = rates::read(t) {
-                let _ = (r.time().len(), rates::lira(r.quarter.sells), rates::percent(r.quarter.today));
+                let _ = (r.time().len(), rates::lira(r.gram.sells), rates::percent(r.gram.today));
             }
         },
     );

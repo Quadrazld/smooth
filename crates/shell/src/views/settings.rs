@@ -544,7 +544,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
-            l.note("Kurlar adasını çubuğa eklerseniz dolar, euro ve çeyrek altın fiyatları finans.truncgil.com adresinden alınır. Ada kapalıyken istek yapılmaz.");
+            l.note("Kurlar adasını çubuğa eklerseniz dolar, euro ve gram altın fiyatları finans.truncgil.com adresinden alınır. Ada kapalıyken istek yapılmaz.");
             l.note("Şarkı sözlerini açarsanız çalan şarkının adı, sanatçısı ve süresi lrclib.net adresine, orada yoksa unison.betterlyrics.org adresine sorulur. Yalnızca seçtiğiniz uygulamalar için; tarayıcı seçiliyse 15 dakikaya kadar her video sorulur. Kapalıyken istek yapılmaz.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }

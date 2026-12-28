@@ -724,7 +724,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     use smooth_core::battery::Kind as Device;
     st.gauges = vec![gauge("Headphones", Device::Headset, 64, true, true), gauge("Mouse", Device::Mouse, 89, false, false), gauge("Phone", Device::Phone, 12, true, false)];
     let price = |sells, today| smooth_core::rates::Price { sells, today };
-    st.rates = Some(smooth_core::rates::Rates { dollar: price(51.62, 0.08), euro: price(55.3, -0.2), quarter: price(9957.0, -0.4), stamp: "2026-05-14 16:26:01".into() });
+    st.rates = Some(smooth_core::rates::Rates { dollar: price(51.62, 0.08), euro: price(55.3, -0.2), gram: price(6018.3, -0.4), stamp: "2026-05-14 16:26:01".into() });
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);
