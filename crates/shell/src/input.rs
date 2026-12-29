@@ -42,6 +42,8 @@ pub enum Grab {
     Sky(i32, i32),
     /// The same with the island of Discord, which brings it or puts it away.
     Logo(i32, i32),
+    /// And the player, for a look at the songs around the one that plays.
+    Peek(i32, i32),
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
@@ -52,7 +54,9 @@ pub enum Grab {
     /// A song of the queue by its handle.
     Song,
     /// The panel of the music by its end: where it was pressed, how high the list was, and whether it has moved.
-    Stretch(f32, f32, bool),
+    Stretch((f32, f32), f32, bool),
+    /// The same panel, pinned, sideways: how far the pointer is from its middle.
+    Tow(f32),
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
@@ -212,6 +216,19 @@ impl App {
                         self.logo_goes();
                         self.grab = Grab::Logo(sx, sy);
                     }
+                    (Slot::Bar(Island::Pill), None)
+                        if far > ISLAND_DRAG && (y - py).abs() > (x - px).abs() && since.elapsed() < HOLD && self.shown.panel.is_none() && self.st.pill() == Pill::Media =>
+                    {
+                        let (place, up) = (*place, *py - y);
+                        self.hide_tip();
+                        self.squeeze(n, Slot::Bar(Island::Pill), false);
+                        self.feel(n, Slot::Bar(Island::Pill), place, None);
+                        win::pointer(win::Pointer::Gone);
+                        self.cancel(Tick::Peek);
+                        self.grab = Grab::Peek(sx, sy);
+                        self.st.peek.get_or_insert_default().begin();
+                        self.pull_peek(up);
+                    }
                     (slot, None) if far > ISLAND_DRAG && (x - px).abs() > (y - py).abs() && self.swipes(n, *slot, *px, *py, since.elapsed()) => {
                         let (slot, place, px) = (*slot, *place, *px);
                         self.hide_tip();
@@ -220,7 +237,7 @@ impl App {
                         self.grab = Grab::Swipe(px, 0.0, false);
                         self.swipe(n, x - px);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.at_rest(n, *i) && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.at_rest(n, *i) && self.shown.panel.is_none() && self.st.away.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -280,22 +297,37 @@ impl App {
                     self.after(Tick::Carry, 1);
                 }
             }
+            Grab::Tow(grip) => {
+                let to = x - *grip;
+                self.tow(n, to);
+            }
             Grab::Stretch(py, was, moved) => {
-                let (py, was) = (*py, *was);
-                if !*moved && (y - py).abs() <= APP_DRAG {
+                let ((px, py), was, moved) = (*py, *was, *moved);
+                if !moved && (x - px).abs().max((y - py).abs()) <= APP_DRAG {
                     return;
                 }
-                self.grab = Grab::Stretch(py, was, true);
+                if !moved && self.st.pinned && (x - px).abs() > (y - py).abs() {
+                    if let Some(r) = self.screens[n].surface(Slot::Pinned).map(|s| s.rect) {
+                        self.hide_tip();
+                        self.grab = Grab::Tow(px - r.cx());
+                        self.st.towing = true;
+                        return self.tow(n, x - (px - r.cx()));
+                    }
+                }
+                if !crate::views::home::stretches(&self.st) {
+                    return;
+                }
+                self.grab = Grab::Stretch((px, py), was, true);
                 self.st.stretching = true;
                 let up = if self.st.cfg.bar.edge == smooth_core::config::Edge::Top { y - py } else { py - y };
                 self.set(|c| c.home.words = was + up);
                 self.dirty |= topic::VIEW;
             }
-            &(Grab::Dial(px, py) | Grab::Sky(px, py) | Grab::Logo(px, py)) => {
+            &(Grab::Dial(px, py) | Grab::Sky(px, py) | Grab::Logo(px, py) | Grab::Peek(px, py)) => {
                 // Where it is now, not where it was: some of what is still to come is from before it was put back.
                 let now = if self.run.hands_off { (sx, sy) } else { util::cursor() };
                 if self.run.hands_off {
-                    if let Grab::Dial(x, y) | Grab::Sky(x, y) | Grab::Logo(x, y) = &mut self.grab {
+                    if let Grab::Dial(x, y) | Grab::Sky(x, y) | Grab::Logo(x, y) | Grab::Peek(x, y) = &mut self.grab {
                         (*x, *y) = (sx, sy);
                     }
                 } else if now != (px, py) {
@@ -305,6 +337,7 @@ impl App {
                 match self.grab {
                     Grab::Sky(..) => self.pull_sky(up),
                     Grab::Logo(..) => self.pull_logo(up),
+                    Grab::Peek(..) => self.pull_peek(up),
                     _ if up != 0.0 && self.st.lamps.dial.as_mut().is_some_and(|d| d.pull(up)) => self.dial_says(),
                     _ => {}
                 }
@@ -603,7 +636,7 @@ impl App {
                     Grab::None
                 }
             }
-            (Act::Stretch, Button::Left) => Grab::Stretch(y, crate::views::home::box_height(&self.st, self.screens[n].ctx), false),
+            (Act::Stretch, Button::Left) => Grab::Stretch((x, y), crate::views::home::box_height(&self.st, self.screens[n].ctx), false),
             _ => {
                 if button == Button::Left && matches!(slot, Slot::Bar(_)) {
                     self.squeeze(n, slot, true);
@@ -708,6 +741,7 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Song => self.land_song(true),
+            Grab::Tow(..) => self.towed(),
             Grab::Sheet { moved, .. } => self.drop_sheet(n, moved),
             Grab::Sticker(_, _, true) => self.drop_sticker(),
             Grab::Stretch(_, _, false) => self.act(Act::Stretch, At { monitor, slot: Slot::Bar(Island::Pill), from: rect(x, y, 0.0, 0.0), x, y }),
@@ -715,6 +749,7 @@ impl App {
             Grab::Dial(..) => self.dial_ends(),
             Grab::Sky(..) => self.sky_ends(),
             Grab::Logo(..) => self.logo_ends(),
+            Grab::Peek(..) => self.peek_ends(),
             Grab::Swipe(px, _, wound) => {
                 if let Some((.., w)) = self.st.wind.take() {
                     if let Some(t) = &mut self.st.track {
@@ -770,11 +805,13 @@ impl App {
             }
             Grab::Sticker(_, _, true) => self.drop_sticker(),
             Grab::Song => self.land_song(false),
+            Grab::Tow(..) => self.towed(),
             Grab::Stretch(..) => self.st.stretching = false,
             Grab::Swipe(..) => self.swiped(),
             Grab::Dial(..) => self.dial_ends(),
             Grab::Sky(..) => self.sky_ends(),
             Grab::Logo(..) => self.logo_ends(),
+            Grab::Peek(..) => self.peek_ends(),
             Grab::Text(..) | Grab::Bar(..) | Grab::Sheet { .. } | Grab::Sticker(..) => {}
         }
     }
@@ -892,6 +929,23 @@ impl App {
     fn on_player(&self, n: usize, slot: Slot, x: f32, y: f32) -> bool {
         let Some(s) = self.screens[n].surface(slot).filter(|s| s.what == What::Music) else { return false };
         crate::views::home::card(&self.st).is_some_and(|c| c.contains(x - s.rect.x, y - s.rect.y))
+    }
+    /// Take the pinned panel and its pill along the bar, with its middle at `x`.
+    fn tow(&mut self, n: usize, x: f32) {
+        let s = &self.screens[n];
+        let edge = crate::layout::MARGIN + crate::views::home::W / 2.0;
+        self.st.away = Some((s.m.id, x.clamp(edge, (s.ctx.w - edge).max(edge))));
+        self.dirty |= topic::VIEW;
+    }
+    /// It was let go. Close to where it was it goes back there.
+    fn towed(&mut self) {
+        self.st.towing = false;
+        if let (Some((_, x)), Some(p)) = (self.st.away, &self.shown.pinned) {
+            if (x - p.from.cx()).abs() < 24.0 {
+                self.st.away = None;
+            }
+        }
+        self.dirty |= topic::VIEW;
     }
     /// How far down the list a point is.
     fn down_the_list(&self, n: usize, slot: Slot, y: f32) -> Option<f32> {
@@ -1019,6 +1073,18 @@ impl App {
         win::pointer(win::Pointer::Arrow);
         self.after(Tick::Dial, 1800);
         self.dirty |= topic::LAMPS;
+    }
+    /// Up for the songs to come, down for those that were played. The one that plays goes on.
+    fn pull_peek(&mut self, up: f32) {
+        let (back, on) = self.st.around();
+        if self.st.peek.get_or_insert_default().pull(up, back, on) {
+            self.dirty |= topic::PILL;
+        }
+    }
+    /// There is a moment left to read it.
+    fn peek_ends(&mut self) {
+        win::pointer(win::Pointer::Arrow);
+        self.after(Tick::Peek, 5000);
     }
     fn pull_sky(&mut self, up: f32) {
         let Some(sky) = self.st.sky.as_mut().filter(|_| up != 0.0) else { return };

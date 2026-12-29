@@ -75,6 +75,10 @@ impl Color {
 /// The hue covering the most of an image, weighted towards colours that read as colours.
 /// `None` for a grey image.
 pub fn accent(rgba: &[u8]) -> Option<Color> {
+    hues(rgba, 1).pop().map(vivid)
+}
+/// Up to `most` hues of an image that can be told apart, the strongest first, as they are in it. None for a grey image.
+fn hues(rgba: &[u8], most: usize) -> Vec<Color> {
     let mut w = [0f32; 36];
     let mut sum = [(0f32, 0f32, 0f32); 36];
     let mut n = 0f32;
@@ -93,12 +97,38 @@ pub fn accent(rgba: &[u8]) -> Option<Color> {
         sum[i].2 += c.b * k;
     }
     let smooth = |i: usize| w[i] + 0.6 * (w[(i + 1) % 36] + w[(i + 35) % 36]);
-    let i = (0..36).max_by(|&a, &b| smooth(a).total_cmp(&smooth(b)))?;
-    if w[i] < n * 0.004 || w[i] == 0.0 {
-        return None;
+    // So far apart are two that do not look like the same.
+    const APART: usize = 4;
+    let mut found: Vec<usize> = vec![];
+    while found.len() < most {
+        let far = |i: &usize| found.iter().all(|f| i.abs_diff(*f).min(36 - i.abs_diff(*f)) >= APART);
+        let Some(i) = (0..36).filter(far).max_by(|&a, &b| smooth(a).total_cmp(&smooth(b))) else { break };
+        // A few dots of it are not a colour of the picture.
+        let least = found.first().map_or(0.0, |f| smooth(*f) * 0.08);
+        if w[i] < n * 0.004 || w[i] == 0.0 || smooth(i) < least {
+            break;
+        }
+        found.push(i);
     }
-    let c = Color { r: sum[i].0 / w[i], g: sum[i].1 / w[i], b: sum[i].2 / w[i], a: 1.0 };
-    Some(vivid(c))
+    found.into_iter().map(|i| Color { r: sum[i].0 / w[i], g: sum[i].1 / w[i], b: sum[i].2 / w[i], a: 1.0 }).collect()
+}
+/// Two colours that go with an image, the one it is made of and the one that stands out in it: two shades if there is only one hue, two
+/// greys if there is none. Those of a dark picture are deeper than those of a bright one.
+pub fn colors(rgba: &[u8]) -> [Color; 2] {
+    let (mut sum, mut n) = (0f32, 0f32);
+    for p in rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 128) {
+        (sum, n) = (sum + (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0, n + 1.0);
+    }
+    let bright = (sum / n.max(1.0) * 2.0).min(1.0);
+    let tone = |c: Color| {
+        let (h, s, l) = c.hsl();
+        clear(Color::from_hsl(h, s.clamp(0.45, 0.88), l.clamp(0.44 + 0.14 * bright, 0.68)), 4.0)
+    };
+    match hues(rgba, 2)[..] {
+        [a, b] => [tone(a), tone(b)],
+        [a] => [tone(a), tone(a).mix(Color::WHITE, 0.45)],
+        _ => [rgb(0xa2a2aa).mix(rgb(0xc8c8ce), bright), rgb(0xf0f0f3)],
+    }
 }
 
 /// Same hue, in the range where it works as an accent on dark and light glass.
@@ -107,10 +137,13 @@ pub fn vivid(c: Color) -> Color {
     readable(Color::from_hsl(h, s.clamp(0.55, 0.85), l.clamp(0.58, 0.68)))
 }
 /// Same colour, only lighter where it would be lost on dark glass. A grey one stays grey.
-pub fn readable(mut out: Color) -> Color {
+pub fn readable(out: Color) -> Color {
+    clear(out, 5.0)
+}
+fn clear(mut out: Color, contrast: f32) -> Color {
     // Blues and violets look darker than their lightness says.
     for _ in 0..8 {
-        if out.contrast(rgb(0x131318)) >= 5.0 {
+        if out.contrast(rgb(0x131318)) >= contrast {
             break;
         }
         out = out.mix(Color::WHITE, 0.08);
@@ -232,6 +265,23 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+        // The strongest first, and what is only a few dots is left out.
+        let hue = |c: Color| c.hsl().0;
+        let near = |c: Color, h: f32| (hue(c) - h + 540.0).rem_euclid(360.0) - 180.0;
+        assert!(near(colors(&px)[0], 345.0).abs() < 8.0 && near(colors(&px)[1], 220.0).abs() < 8.0);
+        let mut one = img(0xd05070, 300);
+        one.extend(img(0x3060c0, 4));
+        assert!(near(colors(&one)[1], 345.0).abs() < 8.0);
+        assert_ne!(colors(&one)[0], colors(&one)[1]);
+        assert!(colors(&img(0x404040, 100)).iter().chain(&colors(&[])).all(|c| c.hsl().1 < 0.2));
+        // A dark picture has deeper colours, that can still be seen on dark glass.
+        let on = |back: u32| {
+            let mut v = img(back, 900);
+            v.extend(img(0x7a5a14, 100));
+            colors(&v)[0]
+        };
+        assert!(on(0x080808).luminance() < on(0xe0e0e0).luminance());
+        assert!(on(0x080808).contrast(rgb(0x131318)) >= 4.0);
     }
     #[test]
     fn text_is_readable_on_every_accent() {

@@ -21,6 +21,8 @@ pub struct Snapshot {
     pub repeat: Option<Repeat>,
     /// The songs to come.
     pub next: Vec<Next>,
+    /// The song that plays as one of the queue.
+    pub own: Option<Next>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Repeat {
@@ -120,8 +122,9 @@ impl Snapshot {
         let id = Some(text("id")).filter(|i| is_id(i));
         let on = |k: &str| v.get(k).and_then(Value::as_bool);
         let repeat = [Repeat::Off, Repeat::All, Repeat::One].into_iter().find(|r| r.name() == text("repeat"));
+        let own = next(&v);
         let next = v.get("up_next").and_then(Value::as_array).map(|a| a.iter().take(MOST).filter_map(next).collect()).unwrap_or_default();
-        Some(Snapshot { id, title: text("title"), artist: text("artist"), liked: on("liked"), volume, shuffle: on("shuffle"), repeat, next })
+        Some(Snapshot { id, title: text("title"), artist: text("artist"), liked: on("liked"), volume, shuffle: on("shuffle"), repeat, next, own })
     }
     /// Is this the song somebody else knows by that title and artist? Without both names there is no telling.
     pub fn is(&self, title: &str, artist: &str) -> bool {
@@ -246,6 +249,7 @@ mod tests {
         assert_eq!(
             s,
             Snapshot {
+                own: Some(Next { index: 2, id: "dQw4w9WgXcQ".into(), title: "Song".into(), artist: "Artist".into(), seconds: 301, cover: String::new() }),
                 id: Some("dQw4w9WgXcQ".into()),
                 title: "Song".into(),
                 artist: "Artist".into(),

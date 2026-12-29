@@ -9,7 +9,7 @@ use windows::Win32::Networking::WinHttp::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
-    State(Snapshot),
+    State(Box<Snapshot>),
     /// Nobody answers, or not any more. It is tried again a few times.
     Lost,
     /// And then no more.
@@ -89,7 +89,7 @@ fn talk(s: &Socket, tx: &Sender<Order>, rx: &Receiver<Order>, post: &Post<Heard>
                 let guess = told.lock().unwrap().is_some_and(|t| t.elapsed() < GUESS);
                 if guess || last.as_ref() != Some(&state) {
                     last = Some(state.clone());
-                    post(Heard::State(state));
+                    post(Heard::State(Box::new(state)));
                 }
             }
             let _ = tx.send(Order::Ended);
@@ -285,7 +285,7 @@ mod tests {
         let long = format!(r#"{{"title":"Song","artist":"A","liked":false,"volume":0.5,"up_next":"{}"}}"#, "x".repeat(40_000));
         send(&mut s, "nonsense");
         send(&mut s, &long);
-        let state = Heard::State(Snapshot { id: None, title: "Song".into(), artist: "A".into(), liked: Some(false), volume: Some(0.5), ..Default::default() });
+        let state = Heard::State(Box::new(Snapshot { id: None, title: "Song".into(), artist: "A".into(), liked: Some(false), volume: Some(0.5), ..Default::default() }));
         assert_eq!(heard.recv_timeout(SOON), Ok(state));
         // While the other half waits for more to hear.
         std::thread::sleep(Duration::from_millis(100));

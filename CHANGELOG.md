@@ -8,9 +8,22 @@ those who use Smooth: what they will notice, in plain words.
 ### Yeni
 
 - Müzik panelinde iğne düğmesi: basınca panel müzik adasının üstünde açık kalır, başka yere tıklamak kapatmaz. İğneye ya da müzik adasına basınca kapanır. Tam ekran bir pencere varken çekilir, sonra geri gelir.
+- İğnelenen müzik paneli üst kenarındaki çizgiden sağa sola çekilir, müzik adası da onunla birlikte ekranın köşesine kadar gider. Öbür adalar yer açar. İğne çıkınca ikisi de eski yerine kayar.
+- Müzik adası yukarı çekilince sıradaki şarkıların, aşağı çekilince önce çalanların adı görünür. Her çekiş bir şarkıdır. Çalan şarkı değişmez; bırakınca 5 saniye sonra ada ona döner. Aeri'de renkli dalgaya basınca adına bakılan şarkı çalar. Sıradakileri yalnızca Aeri söyler, son çalan iki şarkı her oynatıcıda görünür (Smooth açıldığından beri çalanlardan). Yana çekmek eskisi gibi şarkıyı değiştirir.
 - Aeri'nin sıradaki şarkılarından birine sağ tıklayınca “Sıradaki olarak çal” çıkar: şarkı çalanın hemen arkasına geçer, öbürleri sırada kalır.
 - Sıradaki şarkılar, sağlarındaki iki çizgiden tutulup yukarı aşağı taşınır. Listenin ucuna gelince liste de kayar.
 - Müzik panelinde Aeri'den çalan şarkıya sağ tıklayınca “Sıraya ekle” ve “Sıradaki olarak çal” çıkar.
+- Yunan, Kiril ve Kore alfabesiyle yazılmış sözlerin Türkçe okunuşu yazılır: adada okunuşu, panelde orijinal sözün altında. “Она хорошо говорит” için “Ana haraşo gavarit”. Yaklaşık bir okunuştur ve bilgisayarda yapılır, hiçbir yere bir şey sorulmaz. Japonca, Çince ve Arapça gibi dillerde yalnızca Aeri biliyorsa yazılır. Ayarlardan kapatılır.
+- Apple Music de sözleri gösterilen oynatıcılar arasında; ayarlardan seçilir.
+
+### Farklı
+
+- Müzik dalgası artık 5 yerine 7 çubuk, kapladığı yer aynı. Kapağın iki rengini taşır: çoğu ana renkte, arada bir çubuk kapakta öne çıkan renkte. Müzik çaldıkça bunlar yana kayar. Koyu kapakta tonlar da daha koyudur, siyah beyaz kapakta gridir. Arkadaki dolgu ana renktedir. Başka bir şarkının adına bakarken dalga o şarkının kapak renklerine döner.
+- Müzik panelinde sözlerin başında ve sonunda kocaman boşluk kalmaz: sözler en üstten başlar, okunan satır ortaya gelince liste kaymaya başlar, son satırlar da alta doğru iner.
+
+### Düzeltilen
+
+- Sözler bazen şarkının daha uzun bir versiyonundan alınıyor ve çok geç geliyordu (örneğin Punkrocker). Şarkı bittikten sonra da süren sözler artık kullanılmaz, daha önce kaydedilmiş olanlar şarkı çalınca yeniden aranır.
 
 ## 1.4.1
 

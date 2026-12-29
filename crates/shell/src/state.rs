@@ -571,6 +571,10 @@ pub struct State {
     pub stretching: bool,
     /// The panel of the music stays until the pin is taken out.
     pub pinned: bool,
+    /// It was taken to another place along the bar, together with its pill: the screen, and where its middle is.
+    pub away: Option<(isize, f32)>,
+    /// That is being done now, so both stay right under the pointer.
+    pub towing: bool,
     /// A song of the queue that is being dragged to another place.
     pub lifted: Option<smooth_core::queue::Lift>,
     pub desk: crate::diary::Desk,
@@ -604,7 +608,8 @@ pub struct State {
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
-    pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    /// The picture of the song, and its colours.
+    pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, [Color; 2])>,
     pub words: Words,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
@@ -623,6 +628,9 @@ pub struct State {
     pub turned: Option<(smooth_core::song::Turn, Instant)>,
     /// The island of Discord is pulled up or down, or was a moment ago.
     pub logo: Option<smooth_core::discord::Logo>,
+    /// The pill shows the name of another song than the one that plays.
+    pub peek: Option<smooth_core::queue::Peek>,
+    pub heard: smooth_core::queue::Heard,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -740,6 +748,8 @@ impl State {
             wind: None,
             turned: None,
             logo: None,
+            peek: None,
+            heard: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -760,6 +770,8 @@ impl State {
             sheet_by: (0.0, 0.0),
             stretching: false,
             pinned: false,
+            away: None,
+            towing: false,
             lifted: None,
             desk: Default::default(),
             corner_taken: vec![],
@@ -1021,6 +1033,36 @@ impl State {
     /// What it says of itself, while it is the player.
     pub fn aeri_says(&self) -> Option<&smooth_core::aeri::Snapshot> {
         self.aeri.as_ref().filter(|_| self.aeri_plays())
+    }
+    /// Aeri tells where the song is that plays, which is good to know once it is over.
+    pub fn place_song(&mut self) {
+        let Some(t) = self.track.as_ref().filter(|_| self.aeri_plays()) else { return };
+        if let Some(own) = self.aeri.as_ref().filter(|a| a.is(&t.title, &t.artist)).and_then(|a| a.own.as_ref()) {
+            self.heard.placed(&t.app, own);
+        }
+    }
+    /// How many songs are known before the one that plays, and after it. Only Aeri tells what comes next.
+    pub fn around(&self) -> (usize, usize) {
+        let back = self.track.as_ref().map_or(0, |t| self.heard.before(&t.app).count());
+        (back, self.aeri_says().map_or(0, |a| a.next.len()))
+    }
+    /// The song the pill shows in place of the one that plays: its title, a line below that, and its place in the queue if it can be played.
+    pub fn peeked(&self) -> Option<(String, String, Option<&smooth_core::aeri::Next>)> {
+        let (by, t) = (self.peek.map(|p| p.by).filter(|b| *b != 0)?, self.track.as_ref()?);
+        let n = by.unsigned_abs() as usize;
+        let line = |place: String, artist: &str| if artist.is_empty() { place } else { format!("{place} · {artist}") };
+        Some(if by > 0 {
+            match self.aeri_says().map(|a| a.next.get(n - 1)) {
+                Some(Some(s)) => (s.title.clone(), line(if n == 1 { "Sıradaki".into() } else { format!("{n}. sırada") }, &s.artist), Some(s)),
+                Some(None) => ("Sırada şarkı yok".into(), "Liste burada bitiyor".into(), None),
+                None => ("Sıradaki belli değil".into(), format!("{} söylemiyor", self.program_name(&t.app)), None),
+            }
+        } else {
+            match self.heard.before(&t.app).nth(n - 1) {
+                Some(p) => (p.title.clone(), line(if n == 1 { "Önceki".into() } else { format!("{n} şarkı önce") }, &p.artist), p.place.as_ref().filter(|_| self.aeri_says().is_some())),
+                None => ("Önceki şarkı yok".into(), "Bundan önce çalan olmadı".into(), None),
+            }
+        })
     }
     /// Whether songs are mixed and played again, by whoever may change it: Aeri itself, or Windows for the other players.
     pub fn order(&self) -> (Option<bool>, Option<smooth_core::aeri::Repeat>) {

@@ -160,12 +160,19 @@ pub fn passes(old: &Key, new: &Key) -> bool {
     song(old) && song(new)
 }
 
+/// Only the look at the songs around it has moved, by so many: they lie above each other.
+pub fn peeks(old: &Key, new: &Key) -> Option<i32> {
+    let read = |k: &Key| k.shell.strip_prefix("m\n")?.split_once('\n').and_then(|(by, t)| Some((by.parse::<i32>().ok()?, t.to_string())));
+    let (a, b) = (read(old)?, read(new)?);
+    (a.1 == b.1 && a.0 != b.0).then(|| b.0 - a.0)
+}
+
 pub fn key(st: &State, w: &What) -> Key {
     use smooth_core::config::Island as I;
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
-                Pill::Media => format!("m\n{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
+                Pill::Media => format!("m\n{}\n{}", st.peek.map_or(0, |p| p.by), st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
                 p => format!("{p:?}"),

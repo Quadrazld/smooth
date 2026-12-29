@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island, Pin};
-use smooth_core::layout::{fit_apps, grow, seated, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, seated, tow, under, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -13,6 +13,10 @@ pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
+/// Where the pinned panel of the music begins on this screen, if it was taken aside.
+fn aside(st: &State, ctx: Ctx) -> Option<f32> {
+    st.away.filter(|a| a.0 == ctx.monitor).map(|a| a.1 - crate::views::home::W / 2.0)
+}
 /// Whether the button for the diaries stands in its own corner. With the bar at the top that is a place of the bar.
 pub fn cornered(st: &State) -> bool {
     st.cfg.diary.corner && st.cfg.bar.edge == Edge::Bottom
@@ -77,6 +81,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         room
     });
+    // The pill goes along with the pinned panel of the music.
+    if let (Some(x), Some(p)) = (aside(st, *ctx), placed.iter().find(|p| p.kind == Island::Pill)) {
+        let x = under(x, crate::views::home::W, p.w, ctx.w, MARGIN);
+        placed = tow(&placed, Island::Pill, x, corner.map_or(ctx.w, |c| c.x - GAP + MARGIN), GAP, MARGIN);
+    }
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);

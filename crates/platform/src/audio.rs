@@ -333,7 +333,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     });
     tx
 }
-pub const BANDS: usize = 5;
+pub const BANDS: usize = 7;
 static LISTENING: AtomicU32 = AtomicU32::new(0);
 
 /// Listen to what `app` plays and report how much each band moves, about 30 times a second. `app` is the name the
@@ -491,18 +491,18 @@ impl Dance {
     }
 }
 
-/// Loudness of five bands in dB, from the last `N` samples.
+/// Loudness of the bands in dB, from the last `N` samples.
 fn bands(ring: &[f32], at: usize, rate: f32) -> [f32; BANDS] {
     let mut re: Vec<f32> = (0..N).map(|i| ring[(at + i) % N] * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos())).collect();
     let mut im = vec![0f32; N];
     fft(&mut re, &mut im);
-    const EDGES: [f32; BANDS + 1] = [50.0, 160.0, 400.0, 1000.0, 3000.0, 10000.0];
+    const EDGES: [f32; BANDS + 1] = [50.0, 150.0, 290.0, 550.0, 1100.0, 2400.0, 5000.0, 10000.0];
     std::array::from_fn(|b| {
         let i = |hz: f32| ((hz * N as f32 / rate) as usize).clamp(1, N / 2 - 1);
         let (lo, hi) = (i(EDGES[b]), i(EDGES[b + 1]).max(i(EDGES[b]) + 1));
         let peak = (lo..hi).map(|k| re[k].hypot(im[k])).fold(0.0, f32::max) / (N as f32 / 4.0);
         // Music gets quieter towards the treble; lift it so that all bars dance.
-        20.0 * (peak * (1.0 + b as f32 * 0.9)).max(1e-6).log10()
+        20.0 * (peak * (1.0 + b as f32 * 0.6)).max(1e-6).log10()
     })
 }
 fn fft(re: &mut [f32], im: &mut [f32]) {
@@ -543,7 +543,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_tone_lights_up_its_band() {
-        for (hz, band) in [(90.0, 0), (250.0, 1), (700.0, 2), (2000.0, 3), (6000.0, 4)] {
+        for (hz, band) in [(90.0, 0), (200.0, 1), (400.0, 2), (800.0, 3), (1700.0, 4), (3500.0, 5), (7000.0, 6)] {
             let ring: Vec<f32> = (0..N).map(|i| (std::f32::consts::TAU * hz * i as f32 / 48000.0).sin() * 0.5).collect();
             let b = bands(&ring, 0, 48000.0);
             let top = (0..BANDS).max_by(|x, y| b[*x].total_cmp(&b[*y])).unwrap();
@@ -553,7 +553,7 @@ mod tests {
     }
     #[test]
     fn silence_settles_to_exact_zero_and_goes_idle() {
-        let mut d = Dance { out: [0.8, 0.6, 0.9, 0.4, 0.5], ..Default::default() };
+        let mut d = Dance { out: [0.8, 0.6, 0.9, 0.4, 0.5, 0.7, 0.3], ..Default::default() };
         let sent: Vec<_> = (0..40).filter_map(|_| d.step([SILENCE; BANDS])).collect();
         assert_eq!(sent.last().copied(), Some([0.0; BANDS]));
         assert_eq!(d.step([SILENCE; BANDS]), None);

@@ -68,7 +68,8 @@ Three things move on layers of their own, so that they never have to know about 
   and hops.
 - One song in the pill follows another as if they lay side by side on a belt (`Surface::pass`). The belt has one spring, so turning again before it rests goes on from there.
 - Pulled aside and held for half a second, the player winds the song (`song::Wind`). Only what is shown moves meanwhile; the player is told once, on letting go.
-- Behind what the pill says of a song it fills with the colour of the cover as the song goes on. It is drawn again only when that is a step more (`song::next_step`),
+- The bars of the wave wear the two colours of the cover (`color::colors`; shades if there is one hue, greys if there is none, and deeper ones if it is dark), two bars in the main one for every bar in the other. These pass from bar to bar in steps that come with the levels, so they rest when the music does, and with reduced motion.
+- Behind what the pill says of a song it fills with the main colour of the cover as the song goes on. It is drawn again only when that is a step more (`song::next_step`),
   at most once a second, and not at all while the pill cannot be seen or the song is stopped.
 - The island of Discord is pulled like that too (`Grab::Logo`, `discord::Logo`): up brings its window to the front, or starts it if it is only in the notification area, down
   minimises it. Its logo comes out of the ground in the island or goes under, and then the room is back. The picture is the one of the installed app. What was popped out of
@@ -321,6 +322,10 @@ length is closest counts, up to eight seconds away: so far the lines of recordin
 Further off only the words are taken, without their times. Spotify hangs things on the title, such as the film a song is from, so it is looked for without them as well,
 unless they make it another recording. Each song has a file, also if nobody has its words; that is asked again after three days, or at once when `Kept::WAY` has gone up.
 
+Of words in Greek, Cyrillic or Korean letters we also show how they sound, written the way Turkish is (`core/roman.rs`): the pill, which has one line, shows that alone, and the panel has it below the line as it is written. It is found by rules, on this computer, after the words were read, so that what is kept stays as it was. Every character says what it gives, and with that the times of the words go along. Russian needs to know where a word is stressed to tell an o from an a; that is known for the words that are sung most. Where the letters do not say how they sound (Japanese, Chinese, Arabic, Hebrew, Thai) there is nothing, unless Aeri has it (`Line::said`).
+
+Apple Music writes “Artist — Album” where the artist belongs; `song::guesses_from` leaves the album out.
+
 It is off from the start, because somebody else learns what is playing. Nothing is asked before the song has played for a moment, and only while the words
 can be seen: in the home panel, or in the pill. The clock is not polled either. The position Windows told is carried on, and there is one timer, for the moment the next line begins;
 paused or out of sight there is none.
@@ -347,13 +352,16 @@ Aeri tells Windows that it is at 0:00 when it begins to load a song, and nothing
 alone, and different each time; whoever sets a delay by hand sets it for the lines of that song.
 
 The panel of the music has all the words, in a list with a bar at its side. The line that is sung lights up letter by letter like in the pill, but is never bigger, so that no other line moves; for that we break all lines
-into rows ourselves (`verses`). It is always in the middle: there is as much empty room at both ends of the list as the first line and the last need for that.
+into rows ourselves (`verses`). The list begins at its upper end. Once the line that is sung has come down to the middle it stays there, and the list moves until its end is there; the last lines go on down to it. There is no empty room at the ends but for a line and a half below the last one, which would fade at the edge otherwise.
 The panel is dragged higher by the end that is away from the bar (`home.words`), or goes from one end of that to the other with a click. It is never lower than seven lines. The list
 goes along with the song (`Out.follow`), but not within five seconds of somebody scrolling it. A click on a line with a time goes there, by way of Windows, if the player
 lets it; the delay set by hand is counted in. The bar belongs to the list and not to the state, so a drag only moves layers (`Grab::Bar`, `Body::pull`).
 
 A pin in that panel keeps it (`Shown.pinned`, `Slot::Pinned`). It then leaves the pill and floats right above it, so the pill still has room for notifications and the volume, and it does not count as an open panel: windows of apps still show
 when pointed at, and it has no keyboard. It makes room for a panel that needs its place and for what is full screen, and comes back. The pin or a click on the pill closes it. It is not remembered when Smooth ends.
+Pinned, it can be pulled sideways by its end, and its pill goes along (`State::away`, `tow` in `core/layout.rs`): the others step aside or into the place it has left, and the order in the settings stays as it was. Without the pin both slide back, and only then does the panel close.
+
+Pulled up or down (`Peek` in `core/queue.rs`), the pill shows the names of the songs to come or of those before, like a reel, one for every pull however long it is, while the song goes on; a moment after it is let go it is back. What comes next only Aeri tells: Windows knows nothing but the song that plays. Those before are the last two Smooth has seen the player play (`Heard`), in memory only. With Aeri the wave is a button meanwhile and plays the song that is looked at.
 
 A game covers one screen. On the others the pill goes on, with its words and bars.
 

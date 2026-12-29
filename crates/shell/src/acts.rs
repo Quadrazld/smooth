@@ -443,8 +443,13 @@ impl App {
                 }
             }
             Act::Jump(index, id) => {
-                self.sides(media::Cmd::Next);
+                let back = self.st.aeri_says().and_then(|a| a.own.as_ref()).is_some_and(|o| index < o.index);
+                self.sides(if back { media::Cmd::Prev } else { media::Cmd::Next });
                 self.tell_aeri(smooth_core::aeri::jump(index, &id));
+                // Its name stays in the pill until it plays.
+                if self.waiting(crate::app::Tick::Peek) {
+                    self.after(crate::app::Tick::Peek, 3000);
+                }
             }
             Act::Sooner(index, id) => {
                 if let Some(from) = self.st.aeri_says().and_then(|a| a.row(index, &id)) {
@@ -467,6 +472,7 @@ impl App {
             Act::Repeat(r) => {
                 let _ = self.to.media.send(media::Cmd::Repeat(r));
             }
+            Act::Stretch if !crate::views::home::stretches(&self.st) => {}
             Act::Stretch => {
                 use smooth_core::config::Home;
                 self.set(|c| c.home.words = if c.home.words < (Home::WORDS_MIN + Home::WORDS_MAX) / 2.0 { Home::WORDS_MAX } else { Home::WORDS_MIN });

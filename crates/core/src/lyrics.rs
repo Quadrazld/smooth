@@ -14,6 +14,14 @@ pub struct Line {
     /// When its words are sung, if that is known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beats: Vec<Beat>,
+    /// How it sounds, in Latin letters. Not kept.
+    #[serde(skip)]
+    pub said: Option<Said>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Said {
+    pub text: String,
+    pub beats: Vec<Beat>,
 }
 /// So many letters, spaces not counted, that are sung in one go. In milliseconds of the song.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -24,7 +32,11 @@ pub struct Beat {
 }
 impl Line {
     fn new(at: u32, text: String) -> Line {
-        Line { at, text, beats: vec![] }
+        Line { at, text, beats: vec![], said: None }
+    }
+    /// The words to sing along with: as they sound, if they are written in other letters.
+    pub fn sung(&self) -> (&str, &[Beat]) {
+        self.said.as_ref().map_or((&self.text, &self.beats), |s| (&s.text, &s.beats))
     }
 }
 pub fn letters(text: &str) -> usize {
@@ -86,6 +98,13 @@ pub struct Lyrics {
     pub source: String,
     pub by: String,
     pub link: String,
+}
+
+impl Lyrics {
+    /// Words are still to come when a song of that length is over: they are of a longer recording, whatever length was given with them.
+    pub fn outlasts(&self, seconds: u32) -> bool {
+        self.timed && seconds > 0 && self.lines.iter().any(|l| !l.text.trim().is_empty() && l.at / 1000 > seconds + NEAR)
+    }
 }
 
 /// More lines than any song has.
@@ -270,7 +289,7 @@ pub fn ttml(text: &str) -> Vec<Line> {
                     if !ordered || l.beats.iter().map(|b| b.letters).sum::<usize>() != letters(&words) {
                         l.beats.clear();
                     }
-                    out.push(Line { at: l.at, text: words, beats: l.beats });
+                    out.push(Line { at: l.at, text: words, beats: l.beats, said: None });
                     ended = l.end.filter(|e| *e > l.at);
                 }
             }
@@ -320,12 +339,19 @@ impl Lyrics {
     pub fn first_in(&self, seconds: f64) -> Option<f64> {
         (self.timed && !self.lines.is_empty()).then(|| (self.turns(0) - seconds).max(0.0))
     }
-    /// The line that is sung at that moment, all of it.
+    /// The line that is sung at that moment, all of it, as it is written.
     pub fn whole(&self, seconds: f64) -> Option<Part> {
-        self.shown(seconds, |t| vec![letters(t)])
+        self.part(seconds, |l| (&l.text, &l.beats), |t| vec![letters(t)])
+    }
+    /// The same as it sounds.
+    pub fn along(&self, seconds: f64) -> Option<Part> {
+        self.part(seconds, Line::sung, |t| vec![letters(t)])
     }
     /// What the pill shows at that moment, if a line is shown in parts. `parts` tells how many letters each has, spaces not counted.
     pub fn shown(&self, seconds: f64, parts: impl Fn(&str) -> Vec<usize>) -> Option<Part> {
+        self.part(seconds, Line::sung, parts)
+    }
+    fn part(&self, seconds: f64, of: impl Fn(&Line) -> (&str, &[Beat]), parts: impl Fn(&str) -> Vec<usize>) -> Option<Part> {
         if !self.timed {
             return None;
         }
@@ -333,13 +359,16 @@ impl Lyrics {
         let l = &self.lines[i];
         let at = l.at as f64 / 1000.0;
         let next = self.lines.get(i + 1).map(|_| self.turns(i + 1));
-        let parts = parts(&l.text);
+        let (text, beats) = of(l);
+        let parts = parts(text);
         let all = parts.iter().sum::<usize>();
         let (mut k, mut first, mut began, mut until) = (0, 0, at, next);
-        let known: Vec<Letter> = l.beats.iter().flat_map(|b| wave((b.at as f32 - l.at as f32) / 1000.0, b.time as f32 / 1000.0, b.letters)).collect();
+        let known: Vec<Letter> = beats.iter().flat_map(|b| wave((b.at as f32 - l.at as f32) / 1000.0, b.time as f32 / 1000.0, b.letters)).collect();
         let known = Some(known).filter(|v| v.len() == all && all > 0);
         // Before a break the line is over long before the next one begins.
-        let sung = all as f64 * SLOWEST;
+        // As it is written and as it sounds it takes the same time.
+        let count = l.said.as_ref().map_or(all, |s| letters(&s.text).max(letters(&l.text))).max(1) as f64;
+        let sung = count * SLOWEST;
         let whole = self.lines.get(i + 1).map_or(sung, |n| (n.at as f64 / 1000.0 - at).min(sung));
         while k + 1 < parts.len() {
             let second = first + parts[k];
@@ -362,7 +391,7 @@ impl Lyrics {
             Some(v) => v[first..first + n].to_vec(),
             None => vec![],
         };
-        Some(Part { line: i, part: k, began, letters, pace: PACE.min(whole * 0.92 / all.max(1) as f64) as f32, left: until.map(|u| (u - seconds).max(0.0)) })
+        Some(Part { line: i, part: k, began, letters, pace: (PACE.min(whole * 0.92 / count) * count / all.max(1) as f64) as f32, left: until.map(|u| (u - seconds).max(0.0)) })
     }
 }
 
@@ -415,7 +444,8 @@ fn aeri_source(s: &Value) -> Option<Lyrics> {
             beats.clear();
         }
         ended = ended.max(at.saturating_add(ms(l, "dur")));
-        lines.push(Line { at, text: words, beats });
+        let said = Some(clean(&text(l, "romanization"))).filter(|s| !s.is_empty()).map(|text| Said { text, beats: vec![] });
+        lines.push(Line { at, text: words, beats, said });
     }
     // Nobody sings to the end.
     if lines.last().is_some_and(|l| ended > l.at) {
@@ -513,7 +543,7 @@ pub fn read_lrclib(json: &str, s: &Song) -> Option<Lyrics> {
         if !same_title(text("trackName"), &s.title) || !same_artist(text("artistName"), &s.artist) {
             continue;
         }
-        let timed = Lyrics::synced(lrc(text("syncedLyrics")), LRCLIB).filter(|_| off <= FAR as f64).map(|l| (0, l));
+        let timed = Lyrics::synced(lrc(text("syncedLyrics")), LRCLIB).filter(|l| off <= FAR as f64 && !l.outlasts(s.seconds)).map(|l| (0, l));
         let found = timed.or_else(|| Lyrics::plain(text("plainLyrics"), LRCLIB).map(|l| (1, l)));
         let none = || x.get("instrumental").and_then(Value::as_bool).filter(|i| *i && off <= NEAR as f64).map(|_| (2, Lyrics { source: LRCLIB.into(), ..Default::default() }));
         let Some((rank, l)) = found.or_else(none) else { continue };
@@ -540,7 +570,7 @@ pub fn read_unison(json: &str, s: &Song) -> Option<Lyrics> {
         _ => None,
     }?;
     // It goes by the length itself, but does not tell it: words that outlast the song are of another one.
-    if s.seconds > 0 && l.lines.last().is_some_and(|x| x.at / 1000 > s.seconds + NEAR) {
+    if l.outlasts(s.seconds) {
         return None;
     }
     l.by = d.get("submitter").map_or(String::new(), |s| text(s, "displayName"));
@@ -577,7 +607,7 @@ impl Kept {
         // A clock that was put back must not keep it for years.
         match &self.lyrics {
             None => self.way < Self::WAY || !(0..Self::PATIENCE).contains(&(now - self.at)),
-            Some(l) => self.way < Self::WAY && !l.by_word() && !l.wordless(),
+            Some(l) => l.outlasts(self.seconds) || self.way < Self::WAY && !l.by_word() && !l.wordless(),
         }
     }
 }
@@ -646,6 +676,18 @@ mod tests {
         assert_eq!(show(&l), [(1234, "İlk"), (26030, "Bak"), (29050, "Kırıldı kolum kanadım"), (62500, "Vur"), (63000, "Son")]);
         assert_eq!(show(&lrc("[00:12:50]a\r\n[100:00.00]b\r\n")), [(12500, "a"), (6_000_000, "b")]);
         assert_eq!(show(&lrc("\u{feff}[00:01.00]a")), [(1000, "a")]);
+    }
+    #[test]
+    fn words_of_a_longer_recording_are_left_out() {
+        let one = |last: &str| format!(r#"{{"trackName":"Yol","artistName":"Ada","duration":247,"plainLyrics":"a","syncedLyrics":"[00:14.00] a\n[{last}] b\n[09:00.00]"}}"#);
+        let s = song("Yol", "Ada", 247);
+        let both = format!("[{},{}]", one("04:38.16"), one("03:51.01"));
+        assert_eq!(read_lrclib(&both, &s).unwrap().lines[1].at, 231_010);
+        // Alone, only the text of it is of use.
+        assert!(!read_lrclib(&one("04:38.16"), &s).unwrap().timed);
+        let l = Lyrics::synced(lrc("[00:28.14] a\n[04:38.16] b"), LRCLIB);
+        let kept = |seconds| Kept { seconds, way: Kept::WAY, lyrics: l.clone(), ..Default::default() };
+        assert!(kept(247).stale(0) && !kept(291).stale(0) && !kept(0).stale(0));
     }
     #[test]
     fn a_refrain_has_several_times() {

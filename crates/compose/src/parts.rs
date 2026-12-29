@@ -8,7 +8,7 @@ use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Matrix4x4, Vector2, Vector3};
@@ -118,29 +118,44 @@ impl Frame {
     }
 }
 
-/// Bars that dance to the music.
+/// Bars that dance to the music. With several colours they pass from bar to bar, one step at a time and only while something is heard.
 pub struct Wave {
     pub visual: ShapeVisual,
     props: CompositionPropertySet,
-    shapes: Vec<CompositionSpriteShape>,
+    brushes: Vec<CompositionColorBrush>,
+    colors: Vec<Color>,
+    /// How many steps the colours have gone, and when the last one was.
+    gone: Cell<(usize, Instant)>,
 }
-const BAR: [&HSTRING; 5] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e")];
+/// How many bars there are.
+pub const BARS: usize = 7;
+const BAR: [&HSTRING; BARS] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e"), h!("f"), h!("g")];
+
+/// The colours stay for so long before they go on.
+const PASS: Duration = Duration::from_millis(1100);
+/// The colour of a bar when they have gone so many steps to the right.
+fn worn(colors: &[Color], bar: usize, gone: usize) -> Color {
+    let n = colors.len().max(1);
+    colors.get((bar + n - gone % n) % n).copied().unwrap_or(Color::WHITE)
+}
 
 impl Wave {
-    pub fn new(gfx: &Gfx, r: Rect, col: Color) -> Result<Wave> {
+    pub fn new(gfx: &Gfx, r: Rect, colors: Vec<Color>) -> Result<Wave> {
         let c = &gfx.compositor;
         let visual = c.CreateShapeVisual()?;
         visual.SetSize(v2(r.w, r.h))?;
         visual.SetOffset(v3(r.x, r.y))?;
         let props = c.CreatePropertySet()?;
-        let step = r.w / BAR.len() as f32;
-        let w = (step * 0.62).round().max(2.0);
-        let mut shapes = vec![];
+        // Whole pixels, or the gaps between them would differ.
+        let w = (r.w / BARS as f32 * 0.6).round().max(2.0);
+        let step = ((r.w - w) / (BARS - 1) as f32).floor();
+        let left = ((r.w - w - step * (BARS - 1) as f32) / 2.0).floor();
+        let mut brushes = vec![];
         for (i, n) in BAR.iter().enumerate() {
             props.InsertScalar(n, 0.0)?;
             let geo = c.CreateRoundedRectangleGeometry()?;
             geo.SetCornerRadius(v2(w / 2.0, w / 2.0))?;
-            let x = (i as f32 * step + (step - w) / 2.0).round();
+            let x = left + i as f32 * step;
             let tall = format!("({w} + ({} - {w}) * p.{n})", r.h);
             for (name, e) in [(h!("Size"), format!("Vector2({w}, {tall})")), (h!("Offset"), format!("Vector2({x}, ({} - {tall}) / 2)", r.h))] {
                 let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(e))?;
@@ -148,19 +163,37 @@ impl Wave {
                 geo.StartAnimation(name, &e)?;
             }
             let s = c.CreateSpriteShapeWithGeometry(&geo)?;
+            let b = c.CreateColorBrushWithColor(ui_color(worn(&colors, i, 0)))?;
+            s.SetFillBrush(&b)?;
             visual.Shapes()?.Append(&s)?;
-            shapes.push(s);
+            brushes.push(b);
         }
-        let w = Wave { visual, props, shapes };
-        w.color(gfx, col)?;
-        Ok(w)
+        Ok(Wave { visual, props, brushes, colors, gone: Cell::new((0, Instant::now())) })
     }
-    pub fn color(&self, gfx: &Gfx, col: Color) -> Result<()> {
-        let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
-        self.shapes.iter().try_for_each(|s| s.SetFillBrush(&b))
+    pub fn color(&mut self, colors: Vec<Color>) -> Result<()> {
+        self.colors = colors;
+        self.wear(Duration::from_millis(400), Duration::ZERO)
     }
-    /// Loudness of each bar, 0–1; it is reached in `time`.
-    pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
+    fn wear(&self, time: Duration, later: Duration) -> Result<()> {
+        let c = self.props.Compositor()?;
+        for (i, b) in self.brushes.iter().enumerate() {
+            let a = c.CreateColorKeyFrameAnimation()?;
+            // Straight from one to the other: around the wheel there would be colours the cover does not have.
+            a.SetInterpolationColorSpace(CompositionColorSpace::Rgb)?;
+            a.InsertKeyFrame(1.0, ui_color(worn(&self.colors, i, self.gone.get().0)))?;
+            a.SetDuration(span(time))?;
+            a.SetDelayTime(span(later * i as u32))?;
+            b.StartAnimation(h!("Color"), &a)?;
+        }
+        Ok(())
+    }
+    /// Loudness of each bar, 0–1; it is reached in `time`. `still`: the colours stay where they are.
+    pub fn set(&self, levels: &[f32; BARS], time: Duration, still: bool) -> Result<()> {
+        let (n, at) = self.gone.get();
+        if !still && self.colors.len() > 1 && at.elapsed() >= PASS && levels.iter().any(|l| *l > 0.02) {
+            self.gone.set(((n + 1) % self.colors.len(), Instant::now()));
+            self.wear(Duration::from_millis(550), Duration::from_millis(70))?;
+        }
         let c = self.props.Compositor()?;
         for (n, v) in BAR.iter().zip(levels) {
             let a = c.CreateScalarKeyFrameAnimation()?;

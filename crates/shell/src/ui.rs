@@ -240,12 +240,14 @@ pub struct Out {
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
-    pub wave: Option<(Rect, Color)>,
+    pub wave: Option<(Rect, Vec<Color>)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// What is sung, which comes in like a wave.
     pub verse: Option<Sung>,
+    /// The same line as it sounds, below it.
+    pub said: Option<Sung>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
 }

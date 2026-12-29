@@ -414,7 +414,7 @@ impl Overlay {
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {
-                        _ if held || unseen || st.stretching || pulled.is_some() && *i == Island::Pill => None,
+                        _ if held || unseen || st.stretching || (pulled.is_some() || st.towing) && *i == Island::Pill => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -484,9 +484,13 @@ impl Overlay {
             };
             (!in_the_middle(&over.what) && !o.touches(&rect_of(&p))).then_some(p)
         });
+        let kept_at = |p: &Panel| {
+            let from = st.away.filter(|a| a.0 == p.monitor).map_or(p.from, |a| rect(a.1, p.from.y, 0.0, 0.0));
+            layout::popover(st, cx.ctx, from, views::size(st, &sh, cx.ctx, &p.what))
+        };
         // What is pinned makes room for a panel that needs its place, but not for a look at the windows of an app, which lies above it.
         let pinned = mine(&shown.pinned).filter(|_| !self.kept_off).filter(|p| {
-            let r = layout::popover(st, cx.ctx, p.from, views::size(st, &sh, cx.ctx, &p.what));
+            let r = kept_at(p);
             let over = match (&panel, grown) {
                 (Some(_), Some((i, _))) => places.iter().find(|x| x.0 == i).map(|x| x.1),
                 (Some(o), None) if !in_the_middle(&o.what) && !matches!(o.what, What::Windows(_)) => Some(rect_of(o)),
@@ -527,11 +531,11 @@ impl Overlay {
         }
         match (self.pinned.as_mut(), pinned) {
             (Some(s), Some(p)) => {
-                let r = layout::popover(st, cx.ctx, p.from, views::size(st, &sh, cx.ctx, &p.what));
-                s.update(&cx, &p.what, r, dirty, if st.stretching { None } else { motion.panel() })?;
+                let r = kept_at(&p);
+                s.update(&cx, &p.what, r, dirty, if st.stretching || st.towing { None } else { motion.panel() })?;
             }
             (None, Some(p)) => {
-                let r = layout::popover(st, cx.ctx, p.from, views::size(st, &sh, cx.ctx, &p.what));
+                let r = kept_at(&p);
                 let s = Surface::new(&cx, &self.style, size, &p.what, r, edge)?;
                 // It may come back while something else is open.
                 self.panels.Children()?.InsertAtBottom(&s.glass.root)?;
@@ -827,9 +831,9 @@ impl Overlay {
         let _ = self.lens.follow((x - left) * self.scale);
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
+    pub fn levels(&self, v: &[f32; smooth_platform::audio::BANDS], time: Duration, still: bool) {
         for (_, s) in &self.bar {
-            s.page.levels(v, time);
+            s.page.levels(v, time, still);
         }
     }
     pub fn has_wave(&self) -> bool {

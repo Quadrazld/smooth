@@ -53,7 +53,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 let mut st = demo(!has("light"), None, val("accent").and_then(Color::parse));
                 st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
-                    let tint = smooth_core::color::accent(&p.rgba());
+                    let tint = smooth_core::color::colors(&p.rgba());
                     st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
                 }
                 st
@@ -362,7 +362,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Music
         }
-        "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-pill-aeri" | "lyrics-settings" => {
+        "lyrics" | "lyrics-read" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-pill-aeri" | "lyrics-settings" => {
             sing(st, name);
             if name == "lyrics-pill-aeri" {
                 aeri(st, true);
@@ -656,6 +656,7 @@ fn aeri(st: &mut State, liked: bool) {
             volume: Some(0.62),
             shuffle: Some(liked),
             repeat: Some(smooth_core::aeri::Repeat::All),
+            own: None,
             next,
         });
     }
@@ -683,6 +684,14 @@ fn sing(st: &mut State, how: &str) {
                 .collect();
             l = Lyrics::synced(lrc(&format!("{WORDS}{more}")), "Aeri").unwrap_or_default();
             st.words.late = -200;
+        }
+        "lyrics-read" => {
+            for (i, t) in ["За мною гори, яке там горе", "Она хорошо говорит, любовь моя", "Στην αγκαλιά σου μπορώ να ζω", "사랑해요 너를 좋아해"].into_iter().enumerate()
+            {
+                l.lines[i].text = t.into();
+            }
+            smooth_core::roman::read(&mut l);
+            st.words.late = -5;
         }
         "lyrics-start" => st.words.late = 150,
         "lyrics" => st.words.late = -5,
@@ -812,7 +821,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             let view = serde_json::json!({
                 "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
-                "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
+                "wave": out.wave.as_ref().map(|(r, c)| serde_json::json!({ "at": four(*r), "colours": c.iter().map(|c| hex(*c)).collect::<Vec<_>>() })),
                 "caret": out.caret.map(four),
                 "windows": out.thumbs.iter().map(|(h, r)| serde_json::json!({ "id": h, "at": four(*r) })).collect::<Vec<_>>(),
                 "spots": out.spots.iter().map(|s| serde_json::json!({ "name": s.label, "at": four(s.r) })).collect::<Vec<_>>(),
@@ -943,16 +952,16 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         for s in &out.sprites {
             draw_sprite(p, &st.pal, &s.draw, s.r);
         }
-        if let Some((r, c)) = out.wave {
-            for i in 0..5 {
-                let h = r.h * [0.45, 0.8, 1.0, 0.6, 0.3][i];
-                p.fill(rect(r.x + i as f32 * 5.6, r.cy() - h / 2.0, 3.4, h), 1.7, c);
+        if let Some((r, c)) = &out.wave {
+            for (i, h) in [0.45, 0.8, 0.6, 1.0, 0.7, 0.5, 0.3].iter().enumerate() {
+                let h = r.h * h;
+                p.fill(rect(r.x + i as f32 * 4.0, r.cy() - h / 2.0, 2.0, h), 1.0, c[i % c.len()]);
             }
         }
         if let Some((r, t, s)) = &out.marquee {
             p.text(t, *r, *s);
         }
-        if let Some(v) = &out.verse {
+        for v in out.verse.iter().chain(&out.said) {
             v.rows.iter().for_each(|(r, t)| p.text(t, *r, v.style));
         }
         if let Some(r) = out.caret {
@@ -979,7 +988,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
-                if let Some(v) = &o.verse {
+                for v in o.verse.iter().chain(&o.said) {
                     v.rows.iter().for_each(|(r, t)| p.text(t, *r, v.style));
                 }
                 if let Some((r, q)) = o.ring {
@@ -1111,7 +1120,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     let cover = Arc::new(Pixels { w: 96, h: 96, bgra: cover });
-    let tint = smooth_core::color::accent(&cover.rgba());
+    let tint = smooth_core::color::colors(&cover.rgba());
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.track = Some(os::media::Track {
         app: "MSEdge".into(),

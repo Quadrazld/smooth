@@ -247,8 +247,8 @@ fn island_sub(i: Island) -> &'static str {
 
 /// The players whose songs can have words: the usual ones, those chosen before, and whatever offers something to play now.
 fn players(st: &State) -> Vec<(String, String)> {
-    use smooth_core::song::{player, AERI, BROWSER, SPOTIFY};
-    let mut all = [(AERI, "Aeri"), (SPOTIFY, "Spotify"), (BROWSER, "Tarayıcı")].map(|(k, n)| (k.to_string(), n.to_string())).to_vec();
+    use smooth_core::song::{player, AERI, APPLE, BROWSER, SPOTIFY};
+    let mut all = [(AERI, "Aeri"), (SPOTIFY, "Spotify"), (APPLE, "Apple Music"), (BROWSER, "Tarayıcı")].map(|(k, n)| (k.to_string(), n.to_string())).to_vec();
     let now = st.players.iter().map(|p| p.app.as_str()).chain(st.track.as_ref().map(|t| t.app.as_str()));
     let named = now.map(|a| (player(a), st.app_name(a)));
     for (key, name) in named.chain(st.cfg.lyrics.apps.iter().map(|k| (player(k), smooth_core::i18n::capital(k)))) {
@@ -473,6 +473,9 @@ fn rows(l: &mut List, p: Page) {
             l.section("Şarkı sözleri");
             l.toggle("Çalan şarkının sözlerini göster", "Şarkının adını, sanatçısını ve süresini Unison'a sorar; onda yoksa LRCLIB'e", cfg.lyrics.on, |c| c.lyrics.on ^= true);
             if cfg.lyrics.on {
+                l.toggle("Yabancı alfabelerin Türkçe okunuşu yazılsın", "Yunan, Kiril ve Kore alfabesi. Adada okunuşu, panelde sözün altında", cfg.lyrics.sounds, |c| {
+                    c.lyrics.sounds ^= true
+                });
                 l.toggle("Söylenen satır çubukta da görünsün", "Şarkı çalarken, ortadaki adada", cfg.lyrics.pill, |c| c.lyrics.pill ^= true);
                 for (key, name) in players(st) {
                     let on = cfg.lyrics.chosen(&key);

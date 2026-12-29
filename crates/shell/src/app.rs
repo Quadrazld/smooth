@@ -67,6 +67,10 @@ pub enum Tick {
     Wind,
     /// The songs make way for one that is dragged.
     Carry,
+    /// The pinned panel is back over its place, and closes.
+    Unpin,
+    /// The pill goes back to the song that plays.
+    Peek,
     /// Nobody turns the volume of the player any more.
     Mixer,
     Windows,
@@ -1058,7 +1062,7 @@ impl App {
                 if let Some(own) = self.st.aeri.as_ref().filter(|_| turning) {
                     s.volume = own.volume;
                 }
-                Some(s)
+                Some(*s)
             }
             // The line stays when it has given up, so that nobody tries again before the card is opened anew.
             Heard::Lost | Heard::GaveUp => {
@@ -1074,6 +1078,7 @@ impl App {
         }
         if new != self.st.aeri {
             self.st.aeri = new;
+            self.st.place_song();
             self.dirty |= topic::MEDIA | topic::SOUND | if self.st.volume_of.is_some() { topic::PILL } else { 0 };
             self.words_of_aeri();
         }
@@ -1105,7 +1110,7 @@ impl App {
         let Some(id) = self.st.aeri.as_ref().filter(|a| a.is(&t.title, &t.artist)).and_then(|a| a.id.clone()) else { return };
         if self.st.words.aeri.as_ref().is_none_or(|a| a.0 != id) {
             self.st.words.aeri = Some((id.clone(), false));
-            jobs::aeri_lyrics(&self.link, id);
+            jobs::aeri_lyrics(&self.link, id, self.st.cfg.lyrics.sounds);
         }
     }
     /// The words are only looked for, and only move on, where somebody can read them.
@@ -1354,7 +1359,7 @@ impl App {
                 self.st.levels = [0.0; os::audio::BANDS];
                 let time = if self.motion.reduced { Duration::from_millis(1) } else { Duration::from_millis(250) };
                 for s in &self.screens {
-                    s.levels(&[0.0; 5], time);
+                    s.levels(&[0.0; os::audio::BANDS], time, true);
                 }
             }
         }
@@ -1377,6 +1382,11 @@ impl App {
             Tick::Song => self.dirty |= topic::SONG,
             Tick::Wind => self.wind(),
             Tick::Carry => self.carry_song(),
+            Tick::Unpin => self.unpin(),
+            Tick::Peek => {
+                self.st.peek = None;
+                self.dirty |= topic::PILL;
+            }
             Tick::Off => self.look_off(),
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
@@ -1556,7 +1566,7 @@ impl App {
             Tick::Lyrics => {
                 self.st.words.search = Search::Asking;
                 self.dirty |= topic::LYRICS;
-                jobs::lyrics(&self.link, self.st.words.song.clone());
+                jobs::lyrics(&self.link, self.st.words.song.clone(), self.st.cfg.lyrics.sounds);
             }
             Tick::Line => self.dirty |= topic::LYRICS | if self.st.cfg.lyrics.pill { topic::PILL } else { 0 },
             Tick::Limits => {
@@ -1852,7 +1862,7 @@ impl App {
                 match new {
                     Some(p) => {
                         if !st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, &p)) {
-                            let tint = smooth_core::color::accent(&p.rgba());
+                            let tint = smooth_core::color::colors(&p.rgba());
                             st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
                         }
                     }
@@ -1866,7 +1876,15 @@ impl App {
                 } else {
                     topic::LYRICS | topic::PILL
                 };
+                if let Some(t) = &t {
+                    st.heard.hears(&t.app, &t.title, &t.artist);
+                }
+                // What was looked at is counted from the song that played.
+                if t.as_ref().map(|t| (&t.app, &t.title)) != st.track.as_ref().map(|t| (&t.app, &t.title)) {
+                    st.peek = None;
+                }
                 st.track = t;
+                st.place_song();
                 self.song_changed();
             }
             Msg::Lyrics(song, kept) => {
@@ -1924,7 +1942,7 @@ impl App {
                 st.levels = v;
                 let flat = v == [0.0; os::audio::BANDS];
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
-                    s.levels(&v, Duration::from_millis(60));
+                    s.levels(&v, Duration::from_millis(60), self.motion.reduced);
                 }
             }
             Msg::Sound(mut s) => {
@@ -2387,6 +2405,7 @@ impl App {
     pub fn start_over(&mut self) {
         let kept = self.shown.staying().cloned();
         let pinned = self.shown.pinned.take();
+        (self.st.away, self.st.towing) = (None, false);
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -2806,6 +2825,7 @@ impl App {
         // There is only one of these: asked for on another screen, the pinned one goes there.
         if let (What::Music, Some(p)) = (&what, &mut self.shown.pinned) {
             (p.monitor, p.from) = (monitor, from.unwrap_or(p.from));
+            self.st.away = None;
             self.dirty |= topic::VIEW;
             return;
         }
@@ -2870,7 +2890,19 @@ impl App {
     }
     /// Keep the open panel of the music where it is, whatever else is clicked, or close the one that is kept.
     pub fn pin_music(&mut self) {
-        if self.shown.pinned.take().is_none() {
+        if self.shown.pinned.is_some() {
+            if self.waiting(Tick::Unpin) {
+                return;
+            }
+            // From another place it first goes back to where it was, with its pill.
+            if self.st.away.take().is_some() && !self.motion.reduced {
+                (self.st.pinned, self.st.towing) = (false, false);
+                self.after(Tick::Unpin, 420);
+                self.dirty |= topic::VIEW;
+                return;
+            }
+            self.shown.pinned = None;
+        } else {
             let Some(mut p) = self.shown.panel.clone().filter(|p| p.what == What::Music) else { return };
             // Right above where it is now.
             if let Some(r) = self.screen(p.monitor).filter(|_| !crate::overlay::floats(&self.st, &p.what)).and_then(|s| s.island(Island::Pill)) {
@@ -2880,6 +2912,11 @@ impl App {
             self.shown.pinned = Some(p);
         }
         self.st.pinned = self.shown.pinned.is_some();
+        let _ = self.to.audio.send(audio::Cmd::Watch(self.sees_mixer()));
+        self.dirty |= topic::VIEW;
+    }
+    fn unpin(&mut self) {
+        (self.shown.pinned, self.st.pinned) = (None, false);
         let _ = self.to.audio.send(audio::Cmd::Watch(self.sees_mixer()));
         self.dirty |= topic::VIEW;
     }
@@ -3562,6 +3599,11 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.lyrics.sounds != now.lyrics.sounds {
+            // They are read again from the disk, in the other letters.
+            self.st.words = Words::default();
+            self.song_changed();
+        }
         if was.rates != now.rates {
             self.dirty |= topic::RATES;
         }
@@ -3762,7 +3804,7 @@ mod tests {
     }
     #[test]
     fn stale_levels_after_pause_are_ignored() {
-        let live = [0.7, 0.5, 0.9, 0.4, 0.6];
+        let live = [0.5; os::audio::BANDS];
         assert_eq!(active_levels(true, true, live), Some(live));
         assert_eq!(active_levels(false, false, live), None);
         assert_eq!(active_levels(true, false, live), None);

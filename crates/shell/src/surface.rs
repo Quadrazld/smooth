@@ -73,6 +73,7 @@ struct Body {
     thumb: SpriteVisual,
     /// The line that is sung, in the words of a song.
     verse: Option<(Sung, Verse)>,
+    said: Option<(Sung, Verse)>,
     gone: Gone,
     /// The handle of a list whose bar stays and can be dragged.
     knob: Option<Frame>,
@@ -120,6 +121,7 @@ impl Body {
             focus: None,
             caret: None,
             verse: None,
+            said: None,
             gone: vec![],
             thumb,
             knob,
@@ -201,7 +203,8 @@ impl Body {
                 }
             }
         }
-        sing(cx, &self.scroller, &mut self.verse, self.out.verse.clone(), &mut self.gone, true)
+        sing(cx, &self.scroller, &mut self.verse, self.out.verse.clone(), &mut self.gone, true)?;
+        sing(cx, &self.scroller, &mut self.said, self.out.said.clone(), &mut self.gone, true)
     }
     /// Scroll no further than it takes to see all of `r`.
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
@@ -360,7 +363,7 @@ pub struct Page {
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
-    wave: Option<(Rect, Color, Wave)>,
+    wave: Option<(Rect, Vec<Color>, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Sung, Verse)>,
     sprites: HashMap<String, Live>,
@@ -533,21 +536,21 @@ impl Page {
                 }
             }
         }
-        match self.out.wave {
+        match self.out.wave.clone() {
             Some((r, c)) => {
                 let r = px(r, k);
                 match &mut self.wave {
                     Some((at, col, w)) if *at == r => {
                         if *col != c {
-                            *col = c;
-                            w.color(cx.gfx, c)?;
+                            *col = c.clone();
+                            w.color(c)?;
                         }
                     }
                     _ => {
                         if let Some(w) = self.wave.take() {
                             self.drop_part(&w.2.visual);
                         }
-                        let w = Wave::new(cx.gfx, r, c)?;
+                        let w = Wave::new(cx.gfx, r, c.clone())?;
                         kids.InsertAtTop(&w.visual)?;
                         self.wave = Some((r, c, w));
                     }
@@ -762,9 +765,9 @@ impl Page {
         Ok(())
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
+    pub fn levels(&self, v: &[f32; smooth_platform::audio::BANDS], time: Duration, still: bool) {
         if let Some(w) = &self.wave {
-            let _ = w.2.set(v, time);
+            let _ = w.2.set(v, time, still);
         }
     }
     pub fn has_wave(&self) -> bool {
@@ -968,7 +971,7 @@ pub struct Surface {
     pub page: Page,
     old: Vec<(Page, Instant)>,
     /// Songs lie side by side on this, and it is pushed along under the glass. How far it is or will be.
-    belt: Option<(CompositionPropertySet, f32)>,
+    belt: Option<(CompositionPropertySet, (f32, f32))>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
 }
@@ -1001,6 +1004,7 @@ impl Surface {
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
         let passing = views::passes(&self.key, &key);
+        let peeks = views::peeks(&self.key, &key);
         if change == views::Change::Content {
             // The chrome is painted again where it stands; only the list cross-fades.
             self.key = key;
@@ -1038,7 +1042,7 @@ impl Surface {
             let was = std::mem::replace(&mut self.page, next);
             let mut out = out;
             if passing && !into.is_zero() {
-                self.pass(cx, &was)?;
+                self.pass(cx, &was, peeks)?;
                 out = cx.motion.turn() * 2;
             }
             was.leave(out)?;
@@ -1051,28 +1055,37 @@ impl Surface {
     }
     /// The page that has just come lies beside `was`, on the side it was asked for. The belt goes there from wherever it is, as fast
     /// as it moves, so turning again and again, or back, is one movement.
-    fn pass(&mut self, cx: &Cx, was: &Page) -> Result<()> {
+    /// `peeks`: it goes up or down instead, for a look at other songs.
+    fn pass(&mut self, cx: &Cx, was: &Page, peeks: Option<i32>) -> Result<()> {
         let c = &cx.gfx.compositor;
         if self.belt.is_none() {
             let set = c.CreatePropertySet()?;
             set.InsertScalar(h!("x"), 0.0)?;
-            self.belt = Some((set, 0.0));
+            set.InsertScalar(h!("y"), 0.0)?;
+            self.belt = Some((set, (0.0, 0.0)));
         }
         let Some((set, at)) = &mut self.belt else { return Ok(()) };
-        let lay = |p: &Page, at: f32| -> Result<()> {
+        let lay = |p: &Page, at: (f32, f32)| -> Result<()> {
             for v in [&p.root, &p.above] {
-                let x = c.CreateExpressionAnimationWithExpression(h!("at - belt.x"))?;
-                x.SetScalarParameter(h!("at"), at)?;
-                x.SetReferenceParameter(h!("belt"), &*set)?;
-                v.StartAnimation(h!("TransformMatrix._41"), &x)?;
+                for (at, way, part) in [(at.0, h!("at - belt.x"), h!("TransformMatrix._41")), (at.1, h!("at - belt.y"), h!("TransformMatrix._42"))] {
+                    let x = c.CreateExpressionAnimationWithExpression(way)?;
+                    x.SetScalarParameter(h!("at"), at)?;
+                    x.SetReferenceParameter(h!("belt"), &*set)?;
+                    v.StartAnimation(part, &x)?;
+                }
             }
             Ok(())
         };
         lay(was, *at)?;
-        let wide = was.size.w.max(self.page.size.w);
-        *at += if cx.st.way() == smooth_core::song::Turn::Next { wide } else { -wide };
+        let size = (was.size.w.max(self.page.size.w), was.size.h.max(self.page.size.h));
+        match peeks {
+            Some(by) => at.1 += size.1 * by.signum() as f32,
+            None if cx.st.way() == smooth_core::song::Turn::Next => at.0 += size.0,
+            None => at.0 -= size.0,
+        }
         lay(&self.page, *at)?;
-        go(&*set, h!("x"), None, *at, cx.motion.panel(), Duration::ZERO)
+        go(&*set, h!("y"), None, at.1, cx.motion.panel(), Duration::ZERO)?;
+        go(&*set, h!("x"), None, at.0, cx.motion.panel(), Duration::ZERO)
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {

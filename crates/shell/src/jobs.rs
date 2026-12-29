@@ -490,16 +490,20 @@ fn lyrics_file(s: &Song) -> PathBuf {
     data_dir().join("lyrics").join(lyrics::file_name(s))
 }
 /// The words of a song, from the disk if it was asked for before.
-pub fn lyrics(link: &Link, guesses: Vec<Song>) {
+pub fn lyrics(link: &Link, guesses: Vec<Song>, sounds: bool) {
     let link = link.clone();
     thread("lyrics", move || {
-        let kept = guesses.first().and_then(|s| words(s, &guesses));
+        let mut kept = guesses.first().and_then(|s| words(s, &guesses));
+        // On the disk they stay as they were found.
+        if let Some(l) = kept.as_mut().and_then(|k| k.lyrics.as_mut()).filter(|_| sounds) {
+            smooth_core::roman::read(l);
+        }
         link.send(Msg::Lyrics(guesses, kept));
     });
 }
 /// The words Aeri has already found for the song it plays, with the times of the words. The file is only read, and nobody is asked.
 /// Aeri may still be looking for them itself.
-pub fn aeri_lyrics(link: &Link, id: String) {
+pub fn aeri_lyrics(link: &Link, id: String, sounds: bool) {
     const WAITS: [u64; 4] = [0, 2, 5, 12];
     let Some(dir) = std::env::var_os("APPDATA").map(PathBuf::from) else { return };
     let link = link.clone();
@@ -507,7 +511,11 @@ pub fn aeri_lyrics(link: &Link, id: String) {
         let dir = dir.join("ytm-rs").join("data").join("lyrics_cache");
         for wait in WAITS {
             std::thread::sleep(std::time::Duration::from_secs(wait));
-            if let Some(l) = [0, 1].iter().find_map(|n| kept_by_aeri(&dir.join(format!("{id}-{n}.json.gz")))) {
+            if let Some(mut l) = [0, 1].iter().find_map(|n| kept_by_aeri(&dir.join(format!("{id}-{n}.json.gz")))) {
+                match sounds {
+                    true => smooth_core::roman::read(&mut l),
+                    false => smooth_core::roman::forget(&mut l),
+                }
                 return link.send(Msg::AeriLyrics(id, l));
             }
         }
@@ -539,8 +547,9 @@ fn words(s: &Song, guesses: &[Song]) -> Option<Kept> {
         Err(_) => return old.lyrics.is_some().then_some(old),
     };
     // A delay set by hand was for the lines of before.
-    let better = found.as_ref().is_some_and(Lyrics::by_word);
-    let found = found.or(old.lyrics);
+    let wrong = old.lyrics.as_ref().is_some_and(|l| l.outlasts(s.seconds));
+    let better = wrong || found.as_ref().is_some_and(Lyrics::by_word);
+    let found = found.or(old.lyrics.filter(|_| !wrong));
     let new = Kept { way: Kept::WAY, title: s.title.clone(), artist: s.artist.clone(), seconds: s.seconds, at: now, late: if better { 0 } else { old.late }, lyrics: found };
     // What somebody else may still know is asked for again next time.
     if everybody {

@@ -89,6 +89,63 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     out
 }
 
+/// One island of a row is taken to `x`, past the others if need be. They stay where they are, unless it needs their place: then they step
+/// aside just as far, or into the place it has left. Between the edges and it there is always room for those on that side.
+pub fn tow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, x: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(own) = row.iter().find(|p| p.kind == who).copied() else { return row.to_vec() };
+    let mut rest: Vec<_> = row.iter().filter(|p| p.kind != who).copied().collect();
+    rest.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let need = |some: &[Placed<K>]| some.iter().map(|p| p.w + gap).sum::<f32>();
+    let end = width - margin;
+    let x = x.clamp(margin, (end - own.w).max(margin));
+    let mut left = rest.iter().filter(|p| p.x + p.w / 2.0 < x + own.w / 2.0).count();
+    while left > 0 && need(&rest[..left]) > x - margin {
+        left -= 1;
+    }
+    while left < rest.len() && need(&rest[left..]) > end - x - own.w && need(&rest[..=left]) <= x - margin {
+        left += 1;
+    }
+    let x = x.min(end - own.w - need(&rest[left..])).max(margin + need(&rest[..left])).round();
+    let mut next = x;
+    for p in rest[..left].iter_mut().rev() {
+        p.x = p.x.min(next - gap - p.w);
+        next = p.x;
+    }
+    let mut from = margin;
+    for p in &mut rest[..left] {
+        p.x = p.x.max(from);
+        from = p.x + p.w + gap;
+    }
+    let mut from = x + own.w + gap;
+    for p in &mut rest[left..] {
+        p.x = p.x.max(from);
+        from = p.x + p.w + gap;
+    }
+    let mut next = end + gap;
+    for p in rest[left..].iter_mut().rev() {
+        p.x = p.x.min(next - gap - p.w);
+        next = p.x;
+    }
+    rest.insert(left, Placed { x, ..own });
+    rest
+}
+/// Where an island of width `w` goes that belongs to a panel from `x` on, `wide` across: under its middle, but at the edge of the
+/// screen with it.
+pub fn under(x: f32, wide: f32, w: f32, width: f32, margin: f32) -> f32 {
+    let half = (wide - w) / 2.0;
+    let (left, right) = (x - margin, width - margin - wide - x);
+    let at = if half <= 0.0 {
+        x + half
+    } else if left < half {
+        margin + 2.0 * left
+    } else if right < half {
+        width - margin - w - 2.0 * right
+    } else {
+        x + half
+    };
+    at.clamp(margin, (width - margin - w).max(margin))
+}
+
 /// How many apps fit. With overflow one slot goes to the "more" button.
 pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     let slots = ((room - pad) / slot).floor().max(1.0) as usize;
@@ -158,6 +215,41 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_island_is_towed_past_the_others() {
+        let row = |v: &[(char, f32, f32)]| v.iter().map(|&(kind, x, w)| Placed { kind, x, w }).collect::<Vec<_>>();
+        let all = row(&[('r', 8.0, 60.0), ('d', 76.0, 80.0), ('p', 300.0, 200.0), ('a', 508.0, 150.0), ('s', 666.0, 80.0)]);
+        let to = |x: f32| tow(&all, 'p', x, 1000.0, 8.0, 8.0);
+        let short = |v: Vec<Placed<char>>| v.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>();
+        assert_eq!(short(to(300.0)), [('r', 8.0), ('d', 76.0), ('p', 300.0), ('a', 508.0), ('s', 666.0)]);
+        // At the left edge the two that were there go into the place it has left; the others do not have to move.
+        assert_eq!(short(to(0.0)), [('p', 8.0), ('r', 216.0), ('d', 284.0), ('a', 508.0), ('s', 666.0)]);
+        assert_eq!(
+            short(to(5000.0)),
+            [('r', 8.0), ('d', 76.0), ('a', 546.0), ('s', 704.0), ('p', 792.0)].map(|(k, x)| (
+                k,
+                if k == 'a' {
+                    508.0
+                } else if k == 's' {
+                    666.0
+                } else {
+                    x
+                }
+            ))
+        );
+        for x in 0..1000 {
+            let v = to(x as f32);
+            assert!(v.len() == 5 && v[0].x >= 8.0 && v[4].x + v[4].w <= 992.0, "{x} {v:?}");
+            assert!(v.windows(2).all(|w| w[0].x + w[0].w + 8.0 <= w[1].x + 0.01), "{x} {v:?}");
+        }
+    }
+    #[test]
+    fn an_island_goes_to_the_edge_with_its_panel() {
+        let at = |x| under(x, 400.0, 300.0, 1000.0, 8.0);
+        assert_eq!([at(8.0), at(300.0), at(592.0), at(58.0)], [8.0, 350.0, 692.0, 108.0]);
+        assert_eq!(under(8.0, 400.0, 500.0, 1000.0, 8.0), 8.0);
+    }
     #[test]
     fn a_dragged_panel_stays_in_reach() {
         let (room, middle) = (rect(8.0, 8.0, 1904.0, 1004.0), rect(520.0, 218.0, 880.0, 620.0));

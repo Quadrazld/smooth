@@ -330,8 +330,11 @@ fn shorter(title: &str, line: bool) -> Option<String> {
 }
 /// The same, knowing who plays it.
 pub fn guesses_from(source: &str, raw_title: &str, raw_artist: &str, seconds: f64) -> Vec<Song> {
+    let from = player(source);
+    // Apple Music writes the album behind the artist: “Artist — Album”.
+    let raw_artist = raw_artist.split_once(" — ").filter(|_| from == APPLE).map_or(raw_artist, |a| a.0);
     let mut v = guesses(raw_title, raw_artist, seconds);
-    let spotify = player(source) == SPOTIFY;
+    let spotify = from == SPOTIFY || from == APPLE;
     if spotify && !artist(raw_artist).is_empty() {
         // It keeps title and artist apart, so nobody stands in front of the line.
         let t = title(raw_title);
@@ -355,6 +358,10 @@ pub fn player(source: &str) -> String {
     if s.starts_with("spotify") {
         return SPOTIFY.into();
     }
+    // `AppleInc.AppleMusicWin_…!App`
+    if s.starts_with("appleinc.applemusic") || s == "applemusic" {
+        return APPLE.into();
+    }
     // `Chrome.UserData.Profile1`, `Brave._crx_…`, `OperaSoftware.OperaGXWebBrowser.…`
     if s.split(|c: char| !c.is_alphanumeric()).next().is_some_and(|w| BROWSERS.contains(&w)) {
         return BROWSER.into();
@@ -363,6 +370,7 @@ pub fn player(source: &str) -> String {
 }
 pub const AERI: &str = "aeri";
 pub const SPOTIFY: &str = "spotify";
+pub const APPLE: &str = "applemusic";
 /// Whichever browser it is: people change them, and the song is the same.
 pub const BROWSER: &str = "browser";
 /// How far a song is, from 0 to 1; nothing if nobody says how long it is.
@@ -635,5 +643,13 @@ mod tests {
                 && !likely("Brave", f64::INFINITY)
         );
         assert!(likely("ytm-rs.exe", 0.0) && likely("ytm-rs.exe", 1400.0));
+    }
+
+    #[test]
+    fn apple_music_puts_the_album_behind_the_artist() {
+        let id = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+        assert_eq!(player(id), APPLE);
+        let v = guesses_from(id, "Группа крови", "Кино — Группа крови", 285.0);
+        assert_eq!((v[0].title.as_str(), v[0].artist.as_str(), v[0].seconds), ("Группа крови", "Кино", 285));
     }
 }

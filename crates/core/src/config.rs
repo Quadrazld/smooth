@@ -662,6 +662,8 @@ pub struct LyricsCfg {
     pub on: bool,
     /// The pill shows the line that is being sung.
     pub pill: bool,
+    /// Greek, Cyrillic and Korean words are written as they sound.
+    pub sounds: bool,
     /// Only for these players, by the names of `song::player`.
     pub apps: Vec<String>,
 }
@@ -797,7 +799,7 @@ impl Default for Feeds {
 
 impl Default for LyricsCfg {
     fn default() -> Self {
-        Self { on: false, pill: true, apps: vec![crate::song::AERI.into()] }
+        Self { on: false, pill: true, sounds: true, apps: vec![crate::song::AERI.into()] }
     }
 }
 impl Default for Ai {

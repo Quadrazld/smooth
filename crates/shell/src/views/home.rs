@@ -10,7 +10,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-const W: f32 = 456.0;
+pub const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 /// What is said when a song has no words.
@@ -80,14 +80,14 @@ pub fn music(ui: &mut Ui) {
         a.cut_top(10.0);
         under(ui, a);
     }
-    if stretches(st) {
+    if stretches(st) || st.pinned {
         // In the margin at the end that is away from the bar, which is the one that moves.
         let a = ui.p.area();
         let top = st.cfg.bar.edge == smooth_core::config::Edge::Top;
         let r = rect(a.cx() - 60.0, if top { a.bottom() - 17.0 } else { 1.0 }, 120.0, 16.0);
         ui.p.fill(r.center(38.0, 4.0), 2.0, ui.c.dim.alpha(0.55));
-        let s = ui.spot(r, "Paneli uzat ya da kısalt", 8.0, Act::Stretch);
-        s.tip = Some("Boyunu değiştirmek için sürükle".into());
+        let s = ui.spot(r, if st.pinned { "Paneli taşı, uzat ya da kısalt" } else { "Paneli uzat ya da kısalt" }, 8.0, Act::Stretch);
+        s.tip = Some(if st.pinned { "Sağa sola çekince taşınır, yukarı aşağı çekince boyu değişir" } else { "Boyunu değiştirmek için sürükle" }.into());
     }
 }
 
@@ -110,7 +110,7 @@ fn words_found(st: &State) -> Option<&lyrics::Lyrics> {
     }
 }
 /// Whether there is a list that can be made higher.
-fn stretches(st: &State) -> bool {
+pub fn stretches(st: &State) -> bool {
     st.track.is_some() && (queue(st) || words_found(st).is_some())
 }
 /// How high the box under the player is; 0 if there is nothing for it.
@@ -414,9 +414,13 @@ fn under(ui: &mut Ui, r: Rect) {
     } else if let Some(l) = words_found(st) {
         foot(ui, a.cut_bottom(28.0).inset(8.0, 0.0), l);
         let rows = verses(ui, l, a.w - BAR);
-        let total: f32 = rows.iter().map(|x| verse_height(x, l.timed)).sum();
-        // So much room at both ends that the first line and the last can be in the middle too.
-        total + if l.timed { a.h - ends(&rows) } else { 0.0 }
+        let high = rows.iter().map(|x| verse_height(x, l.timed)).sum::<f32>();
+        // The last line stays clear of the edge, where everything fades.
+        if high > a.h {
+            high + 48.0
+        } else {
+            high
+        }
     } else {
         let say = match &st.words.search {
             Search::Waiting | Search::Asking => "Sözler aranıyor…",
@@ -466,32 +470,36 @@ fn verse_style(timed: bool) -> (f32, u16, f32, f32) {
         (13.5, 400, 19.0, 5.0)
     }
 }
+/// The same for how it sounds, which stands below a line in other letters.
+const SAID: (f32, u16, f32) = (13.0, 400, 18.0);
+struct Verse {
+    rows: Vec<String>,
+    said: Vec<String>,
+}
 /// The lines of the words, each broken into rows for a list so wide. We break them ourselves, or the letters that light up would not be
 /// where the others were. Found once for each song, as all of it has to be measured.
-fn verses(ui: &Ui, l: &lyrics::Lyrics, w: f32) -> Rc<Vec<Vec<String>>> {
+fn verses(ui: &Ui, l: &lyrics::Lyrics, w: f32) -> Rc<Vec<Verse>> {
     use std::hash::{Hash, Hasher};
-    type Known = (u64, Rc<Vec<Vec<String>>>);
+    type Known = (u64, Rc<Vec<Verse>>);
     thread_local!(static KNOWN: std::cell::RefCell<Known> = std::cell::RefCell::default());
     let mut h = std::hash::DefaultHasher::new();
     (l.timed, w.to_bits()).hash(&mut h);
-    l.lines.iter().for_each(|l| l.text.hash(&mut h));
+    l.lines.iter().for_each(|l| (&l.text, l.said.as_ref().map(|s| &s.text)).hash(&mut h));
     let song = h.finish();
     if let Some(v) = KNOWN.with_borrow(|k| (k.0 == song).then(|| k.1.clone())) {
         return v;
     }
     let (size, weight, ..) = verse_style(l.timed);
-    let rows = |t: &str| if t.is_empty() { vec!["♪".to_string()] } else { lyrics::rows(t, w - 18.0, |s| ui.p.measure(s, size, weight)) };
-    let v = Rc::new(l.lines.iter().map(|x| rows(&x.text)).collect::<Vec<_>>());
+    let broken = |t: &str, size, weight| lyrics::rows(t, w - 18.0, |s| ui.p.measure(s, size, weight));
+    let rows = |t: &str| if t.is_empty() { vec!["♪".to_string()] } else { broken(t, size, weight) };
+    let said = |s: &lyrics::Said| broken(&s.text, SAID.0, SAID.1);
+    let v = Rc::new(l.lines.iter().map(|x| Verse { rows: rows(&x.text), said: x.said.as_ref().map(said).unwrap_or_default() }).collect::<Vec<_>>());
     KNOWN.set((song, v.clone()));
     v
 }
-fn verse_height(rows: &[String], timed: bool) -> f32 {
+fn verse_height(v: &Verse, timed: bool) -> f32 {
     let (_, _, row, gap) = verse_style(timed);
-    rows.len() as f32 * row + gap
-}
-/// Half of the first line and half of the last.
-fn ends(all: &[Vec<String>]) -> f32 {
-    all.first().into_iter().chain(all.last()).map(|x| verse_height(x, true) / 2.0).sum()
+    v.rows.len() as f32 * row + v.said.len() as f32 * SAID.2 + gap
 }
 /// How long until the list turns to another line.
 pub fn next_line(st: &State) -> Option<f64> {
@@ -555,19 +563,14 @@ pub fn music_body(ui: &mut Ui) {
     }
     let Some(l) = words_found(st) else { return };
     let at = super::bar::sung_at(st);
-    let now = l.whole(at);
+    let (now, along) = (l.whole(at), l.along(at));
     let seek = l.timed && st.track.as_ref().is_some_and(|t| t.can_seek);
     let (size, weight, high, gap) = verse_style(l.timed);
     let style = |color| Ui::style(size, weight, color, Align::Left);
     let all = verses(ui, l, a.w);
-    if l.timed {
-        // What is left over of the whole is the room at the ends.
-        let total: f32 = all.iter().map(|x| verse_height(x, true)).sum();
-        let first = all.first().map_or(0.0, |x| verse_height(x, true));
-        a.cut_top(((a.h - total + ends(&all) - first) / 2.0).max(0.0));
-    }
-    for (i, rows) in all.iter().enumerate() {
-        let r = a.cut_top(verse_height(rows, l.timed));
+    for (i, verse) in all.iter().enumerate() {
+        let rows = &verse.rows;
+        let r = a.cut_top(verse_height(verse, l.timed));
         let place = |n: usize| rect(r.x + 8.0, r.y + gap / 2.0 + n as f32 * high, r.w - 16.0, high);
         let here = now.as_ref().filter(|p| p.line == i);
         if here.is_some() {
@@ -591,6 +594,29 @@ pub fn music_body(ui: &mut Ui) {
                     true => c.faint,
                 };
                 rows.iter().enumerate().for_each(|(n, t)| ui.p.text(t, place(n), style(color)));
+            }
+        }
+        if !verse.said.is_empty() {
+            let at_row = |n: usize| {
+                let top = place(rows.len());
+                rect(top.x, top.y + n as f32 * SAID.2, top.w, SAID.2)
+            };
+            let style = |color| Ui::style(SAID.0, SAID.1, color, Align::Left);
+            // It goes along with the line above, and both are over at the same time.
+            match along.as_ref().filter(|p| p.line == i) {
+                Some(p) => {
+                    ui.out.said = Some(Sung {
+                        rows: verse.said.iter().enumerate().map(|(n, t)| (at_row(n), t.clone())).collect(),
+                        style: style(c.text),
+                        letters: if p.letters.is_empty() { lyrics::guessed(&verse.said, p.pace) } else { p.letters.clone() },
+                        glow: None,
+                        clock: Sings::new(at - p.began, st.track.as_ref().is_some_and(|t| t.playing)),
+                    });
+                }
+                None => {
+                    let color = if l.timed { c.faint } else { c.dim };
+                    verse.said.iter().enumerate().for_each(|(n, t)| ui.p.text(t, at_row(n), style(color)));
+                }
             }
         }
         if seek {

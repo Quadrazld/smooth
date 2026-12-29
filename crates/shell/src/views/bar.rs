@@ -972,7 +972,17 @@ pub const SONG_STEPS: u32 = 240;
 
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State) -> Color {
-    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.accent)
+    st.cover.as_ref().map(|c| c.2[0]).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.accent)
+}
+/// What the bars of the wave wear, one after another. The colour that stands out in the cover does so here too: it has one in three.
+fn worn([main, other]: [Color; 2]) -> Vec<Color> {
+    vec![main, main, other]
+}
+/// Those of the picture of a song that is only looked at, once that is there.
+fn song_colors(st: &State, s: &smooth_core::aeri::Next) -> Option<[Color; 2]> {
+    let b = Some(&s.cover).filter(|c| st.cfg.look.album_colour && !c.is_empty()).and_then(|c| st.icon(&format!("{}{c}", crate::icons::SONG)))?;
+    let rgba: Vec<u8> = b.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+    Some(smooth_core::color::colors(&rgba))
 }
 
 /// Where the picture of a screenshot sits in the pill.
@@ -993,7 +1003,7 @@ fn sung(st: &State, sh: &Shared) -> Option<(Vec<String>, lyrics::Part)> {
     let wide = LINE_W - 2.0;
     let rows = |t: &str| lyrics::rows(t, wide, |s| sh.measure(s, 13.0, 600, None).0);
     let mut p = l.shown(sung_at(st), |t| rows(t).chunks(2).map(|p| p.iter().map(|r| lyrics::letters(r)).sum()).collect())?;
-    let rows = rows(&l.lines[p.line].text).chunks(2).nth(p.part).unwrap_or_default().to_vec();
+    let rows = rows(l.lines[p.line].sung().0).chunks(2).nth(p.part).unwrap_or_default().to_vec();
     if p.letters.is_empty() {
         p.letters = lyrics::guessed(&rows, p.pace);
     }
@@ -1045,16 +1055,30 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
+            let peeked = st.peeked();
             f.add(0.0, |ui, _| {
+                if peeked.is_some() {
+                    return;
+                }
                 let Some(part) = smooth_core::song::part(t.now(), t.duration) else { return };
                 let (a, tint) = (ui.p.area(), music_color(st));
                 ui.p.clip(rect(a.x, a.y, a.w * part, a.h));
-                ui.p.fill_gradient(a, a.h / 2.0, &[(0.0, tint.alpha(0.16)), (1.0, tint.alpha(0.3))], true);
+                ui.p.fill_gradient(a, a.h / 2.0, &[(0.0, tint.alpha(0.22)), (1.0, tint.alpha(0.36))], true);
                 ui.p.unclip();
             });
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
+                if let Some((.., song)) = &peeked {
+                    match song.filter(|s| !s.cover.is_empty()).and_then(|s| st.icon(&format!("{}{}", crate::icons::SONG, s.cover))) {
+                        Some(b) => ui.p.image(&b, r, 9.0, 1.0),
+                        None => {
+                            ui.p.fill(r, 9.0, music_color(st).alpha(0.16));
+                            ui.p.icon(g::NOTE, r, 13.0, c.dim);
+                        }
+                    }
+                    return;
+                }
                 match &st.cover {
                     Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
@@ -1072,8 +1096,19 @@ fn pill(f: &mut Flow, st: &State) {
             let sung = sung(st, f.sh).filter(|s| !s.0.is_empty());
             let at = sung_at(st);
             let wind = st.wind.map(|w| w.2);
-            let shown = if wind.is_some() { shown.max(104.0) } else { shown };
+            // Room for what is said in their place.
+            let shown = if peeked.is_some() {
+                shown.max(150.0)
+            } else if wind.is_some() {
+                shown.max(104.0)
+            } else {
+                shown
+            };
             f.add(shown, |ui, r| {
+                if let Some((title, below, _)) = &peeked {
+                    ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                    return ui.text(below, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                }
                 let words = |rows, p: &lyrics::Part| Sung {
                     rows,
                     style: Ui::style(13.0, 600, c.text, Align::Left),
@@ -1119,7 +1154,19 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(12.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            let song = peeked.as_ref().and_then(|p| p.2);
+            f.add(26.0, |ui, r| {
+                let own = || st.cover.as_ref().map(|c| c.2).filter(|_| st.cfg.look.album_colour);
+                let colors = song.and_then(|s| song_colors(st, s)).or_else(own).map_or_else(|| vec![st.pal.accent], worn);
+                let tint = colors[0];
+                ui.out.wave = Some((r.center(26.0, 20.0), colors));
+                // The song that is looked at can be played there.
+                if let Some(s) = song {
+                    let r = r.center(34.0, 30.0);
+                    ui.p.fill(r, 15.0, tint.alpha(0.2));
+                    ui.spot(r, &format!("Çal: {}", s.title), 15.0, Act::Jump(s.index, s.id.clone())).tip = Some("Bu şarkıyı çal".into());
+                }
+            });
             f.gap(6.0);
             use smooth_platform::media::Cmd;
             // Close together: the words need the room more.

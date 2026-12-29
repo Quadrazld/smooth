@@ -1,5 +1,7 @@
 //! A row of a list that is carried to another place by its handle, while the others make way.
 
+use crate::aeri::Next;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lift {
     /// Where it was, counted from the first row.
@@ -81,9 +83,118 @@ pub fn drift(y: f32, high: f32) -> f32 {
     (near(high - y) - near(y)) * FAST
 }
 
+/// A look at the songs around the one that plays, which goes on: how many further on, or back if it is less than 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Peek {
+    pub by: i32,
+    /// Where this pull began, and how far it is up from there.
+    from: i32,
+    up: f32,
+}
+impl Peek {
+    /// So far it is pulled for the next song.
+    const STEP: f32 = 9.0;
+    /// Farther than this does not count, so that it is not far to turn round either.
+    const END: f32 = 40.0;
+    /// Every pull is one song, however long it is: one up and one down lead back to where it was.
+    pub fn begin(&mut self) {
+        (self.from, self.up) = (self.by, 0.0);
+    }
+    /// Pulled up by so much. `back` and `on` are the songs known on either side; one step further says that there is none.
+    pub fn pull(&mut self, up: f32, back: usize, on: usize) -> bool {
+        let was = self.by;
+        self.up = (self.up + up).clamp(-Self::END, Self::END);
+        let step = if self.up.abs() >= Self::STEP { self.up.signum() as i32 } else { 0 };
+        self.by = (self.from + step).clamp(-(back.max(1) as i32), on.max(1) as i32);
+        self.by != was
+    }
+}
+/// What was played since Smooth began, by each player. It is only kept in memory.
+#[derive(Clone, Debug, Default)]
+pub struct Heard(Vec<Played>);
+#[derive(Clone, Debug, PartialEq)]
+pub struct Played {
+    app: String,
+    pub title: String,
+    pub artist: String,
+    /// Where it was in the queue of a player that tells, to play it again.
+    pub place: Option<Next>,
+}
+impl Heard {
+    const MOST: usize = 40;
+    /// So many are shown. The others only move up when somebody turns back.
+    const SHOWN: usize = 2;
+    /// This is what an app plays now. The name of the artist may come later than the title.
+    pub fn hears(&mut self, app: &str, title: &str, artist: &str) {
+        if title.trim().is_empty() {
+            return;
+        }
+        let mut own = self.0.iter().enumerate().rev().filter(|x| x.1.app == app).map(|x| (x.0, x.1.title == title));
+        match (own.next(), own.next()) {
+            (Some((i, true)), _) => self.0[i].artist = artist.into(),
+            // Somebody turned back to it.
+            (Some((last, _)), Some((_, true))) => _ = self.0.remove(last),
+            _ => {
+                self.0.push(Played { app: app.into(), title: title.into(), artist: artist.into(), place: None });
+                if self.0.len() > Self::MOST {
+                    self.0.remove(0);
+                }
+            }
+        }
+    }
+    /// The song an app plays now is there in its queue.
+    pub fn placed(&mut self, app: &str, at: &Next) {
+        if let Some(p) = self.0.iter_mut().rev().find(|p| p.app == app).filter(|p| p.title == at.title) {
+            p.place = Some(at.clone());
+        }
+    }
+    /// What it played before this, the last one first.
+    pub fn before<'a>(&'a self, app: &'a str) -> impl Iterator<Item = &'a Played> {
+        self.0.iter().rev().filter(move |p| p.app == app).skip(1).take(Self::SHOWN)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_pull_looks_one_song_further() {
+        let mut p = Peek::default();
+        let mut go = |up: &[f32]| {
+            p.begin();
+            up.iter().for_each(|u| _ = p.pull(*u, 2, 3));
+            p.by
+        };
+        // One up and one down is where it was, whatever their length.
+        assert_eq!([go(&[10.0]), go(&[-300.0]), go(&[300.0, 200.0]), go(&[-9.0])], [1, 0, 1, 0]);
+        assert_eq!([go(&[50.0]), go(&[50.0]), go(&[50.0]), go(&[50.0]), go(&[-50.0])], [1, 2, 3, 3, 2]);
+        // Without letting go it can be taken back.
+        assert_eq!([go(&[300.0, -35.0]), go(&[4.0, 4.0]), go(&[-20.0]), go(&[-20.0]), go(&[-20.0]), go(&[-20.0]), go(&[-20.0])], [2, 2, 1, 0, -1, -2, -2]);
+    }
+    #[test]
+    fn remembers_what_each_player_played() {
+        let mut h = Heard::default();
+        for (app, t, a) in [("s", "A", ""), ("s", "A", "x"), ("b", "Video", ""), ("s", "B", "y"), ("s", " ", ""), ("s", "C", "z")] {
+            h.hears(app, t, a);
+        }
+        assert_eq!(h.before("s").map(|p| (p.title.as_str(), p.artist.as_str())).collect::<Vec<_>>(), [("B", "y"), ("A", "x")]);
+        assert_eq!((h.before("b").count(), h.before("other").count()), (0, 0));
+        // Back to the one before: that is no longer behind it.
+        h.hears("s", "B", "y");
+        assert_eq!(h.before("s").map(|p| (p.title.as_str(), p.artist.as_str())).collect::<Vec<_>>(), [("A", "x")]);
+        // Where a song was goes with it, but only with the one that plays.
+        let at = |t: &str| Next { index: 4, id: "x".into(), title: t.into(), artist: String::new(), seconds: 0, cover: String::new() };
+        h.placed("s", &at("A"));
+        h.placed("s", &at("B"));
+        h.hears("s", "D", "");
+        assert_eq!(h.before("s").map(|p| p.place.as_ref().map(|n| n.index)).collect::<Vec<_>>(), [Some(4), None]);
+        (0..100).for_each(|i| h.hears("s", &i.to_string(), ""));
+        assert_eq!(h.0.len(), Heard::MOST);
+        let titles = |h: &Heard| h.before("s").map(|p| p.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&h), ["98", "97"]);
+        h.hears("s", "98", "");
+        assert_eq!(titles(&h), ["97", "96"]);
+    }
     fn settle(l: &mut Lift) {
         assert!((0..200).any(|_| !l.step(0.016, false)));
     }

@@ -29,6 +29,7 @@ pub mod quickadd;
 pub mod rates;
 pub mod release;
 pub mod removal;
+pub mod roman;
 pub mod search;
 pub mod shutdown;
 pub mod song;
