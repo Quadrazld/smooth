@@ -363,7 +363,7 @@ impl App {
             }
             Act::Mixer => {
                 self.st.mixer ^= true;
-                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
+                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer || self.st.hushed || self.sees_music()));
                 self.dirty |= topic::SOUND;
             }
             Act::Mute => {
@@ -474,11 +474,12 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::MuteApp(exe, on) => {
-                for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
-                    s.muted = on;
+                self.act_mute(exe, on);
+            }
+            Act::Unhush => {
+                if let Some(app) = self.st.track.as_ref().map(|t| t.app.clone()) {
+                    self.hush(app, false);
                 }
-                let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
-                self.dirty |= topic::SOUND;
             }
             Act::Mode(m) => {
                 self.st.mode = Some(m);
@@ -678,6 +679,38 @@ impl App {
         self.put_down(w);
         true
     }
+    fn show_tab(&self, id: &str, title: String) {
+        let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
+        util::thread("tab", move || {
+            if let Some(w) = smooth_platform::tabs::show(&all, |tabs| smooth_core::tasks::playing_tab(tabs, &title)) {
+                // It may be in another window than the one used last.
+                wins::activate(w);
+            }
+        });
+    }
+    /// Bring the tab that plays to the front, or minimise the window it is in.
+    pub fn move_browser(&mut self, up: bool) {
+        self.windows();
+        let Some((id, title)) = self.st.browser_plays().zip(self.st.track.as_ref().map(|t| t.title.clone())) else { return };
+        if up {
+            self.show(&id);
+            return self.show_tab(&id, title);
+        }
+        let all: Vec<_> = self.st.wins.iter().filter(|w| !w.minimized && self.st.owner.get(&w.hwnd).is_some_and(|o| *o == id)).map(|w| (w.hwnd, w.title.as_str())).collect();
+        let titles: Vec<&str> = all.iter().map(|w| w.1).collect();
+        if let Some(i) = smooth_core::tasks::playing_window(&titles, &title) {
+            let w = all[i].0;
+            return self.put_down(w);
+        }
+        // Behind another tab. If it cannot be found it is the window in front.
+        let all: Vec<isize> = all.iter().map(|w| w.0).collect();
+        let post = self.link.post(crate::jobs::Msg::PutDown);
+        util::thread("tab", move || {
+            if let Some(w) = smooth_platform::tabs::find(&all, |tabs| smooth_core::tasks::playing_tab(tabs, &title)).or(all.first().copied()) {
+                post(w);
+            }
+        });
+    }
     /// Bring what is playing to the front, or put it away if it is there. `false`: nobody knows whose it is, or it does not run any more.
     fn show_player(&mut self) -> bool {
         let Some((source, title)) = self.st.track.as_ref().map(|t| (t.app.clone(), t.title.clone())) else { return false };
@@ -687,13 +720,7 @@ impl App {
             Some(Act::App(id)) => {
                 self.show(&id);
                 if smooth_core::song::browser(&source) {
-                    let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| *o == id)).map(|w| w.hwnd).collect();
-                    util::thread("tab", move || {
-                        if let Some(w) = smooth_platform::tabs::show(&all, |tabs| smooth_core::tasks::playing_tab(tabs, &title)) {
-                            // It may be in another window than the one used last.
-                            wins::activate(w);
-                        }
-                    });
+                    self.show_tab(&id, title);
                 }
                 true
             }

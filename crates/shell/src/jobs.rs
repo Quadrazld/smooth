@@ -71,6 +71,8 @@ pub enum Msg {
     Hue(u32, os::hue::Heard),
     Govee(u32, os::govee::Heard),
     /// From the door for the phone with that number.
+    /// This window has what plays, and is to be minimised.
+    PutDown(isize),
     Door(u32, os::door::Heard),
     Discord(u32, os::discord::Heard),
     /// A headset said something by itself.

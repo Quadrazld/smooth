@@ -593,7 +593,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
     match i {
-        Island::Pill => return pill(f, st),
+        Island::Pill => {
+            pill(f, st);
+            let Some(app) = st.browser_plays().filter(|_| st.pill() == Pill::Media) else { return };
+            // So that it is there when it is needed.
+            let picture = st.icon(&app).filter(|_| f.ui.is_some());
+            if let (Some(ui), Some(l)) = (&mut f.ui, st.logo.as_ref().filter(|_| st.logo_web)) {
+                // These have layers of their own, above everything.
+                (ui.out.verse, ui.out.marquee, ui.out.wave) = (None, None, None);
+                let (tint, night) = (music_color(st), smooth_core::color::rgb(0x14141c));
+                logo(ui, l, picture.as_deref(), [night, tint.mix(night, 0.55 - 0.3 * l.up())], g::GLOBE);
+            }
+            return;
+        }
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Battery => return batteries(f, st),
@@ -602,8 +614,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             // So that it is there when it is needed.
             let app = discord_app(st).filter(|_| f.ui.is_some());
             let picture = app.and_then(|a| st.icon(&a));
-            if let (Some(ui), Some(l)) = (&mut f.ui, &st.logo) {
-                logo(ui, l, picture.as_deref());
+            if let (Some(ui), Some(l)) = (&mut f.ui, st.logo.as_ref().filter(|_| !st.logo_web)) {
+                use smooth_core::color::rgb;
+                logo(ui, l, picture.as_deref(), [rgb(0x20233f), rgb(0x3f49b8).mix(rgb(0x6670ff), l.up())], g::HEADPHONES);
             }
             return;
         }
@@ -1079,9 +1092,27 @@ fn pill(f: &mut Flow, st: &State) {
                     }
                     return;
                 }
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
+                // While it is muted a sign takes the place of the cover: it comes from below and pushes the cover out, and goes the same way.
+                let off = smooth_core::song::eased(st.hush_seen) * r.h;
+                let out = |r: Rect| rect(r.x, r.y - off, r.w, r.h);
+                if off > 0.0 {
+                    ui.p.clip(r);
+                }
+                if off < r.h {
+                    match &st.cover {
+                        Some(k) => ui.p.image(&k.1, out(r), 9.0, 1.0),
+                        None => ui.picture(&IconRef::App(t.app.clone()), out(r)),
+                    }
+                }
+                if off > 0.0 {
+                    let sign = rect(r.x, r.y + r.h - off, r.w, r.h);
+                    ui.p.fill(sign, 9.0, c.bad.alpha(0.2));
+                    ui.p.icon(g::MUTE, sign, 15.0, c.bad);
+                    ui.p.unclip();
+                }
+                if st.hushed {
+                    ui.spot(r, "Susturuldu, sesi aç", 9.0, Act::Unhush).tip = Some("Susturuldu, sesi aç".into());
+                    return;
                 }
                 // Without an app to go to it is a part of the pill like any other.
                 if super::home::player_target(st, &t.app).is_some() {
@@ -1365,11 +1396,11 @@ pub fn code(ui: &mut Ui) {
 }
 
 /// The moon comes up from below and the sun leaves above, as they are pulled, and the other way round.
-fn logo(ui: &mut Ui, l: &smooth_core::discord::Logo, picture: Option<&smooth_compose::Bitmap>) {
-    use smooth_core::color::rgb;
+fn logo(ui: &mut Ui, l: &smooth_core::discord::Logo, picture: Option<&smooth_compose::Bitmap>, deep: [Color; 2], sign: char) {
     const BIG: f32 = 30.0;
+    ui.out.covered = true;
     let (a, up) = (ui.p.area(), l.up());
-    let deep = [rgb(0x20233f), rgb(0x3f49b8).mix(rgb(0x6670ff), up)].map(|c| c.alpha(l.seen));
+    let deep = deep.map(|c| c.alpha(l.seen));
     ui.p.clip(a);
     ui.p.fill_gradient(a, a.h / 2.0, &[(0.0, deep[0]), (1.0, deep[1])], false);
     // It breaks through the ground.
@@ -1379,7 +1410,7 @@ fn logo(ui: &mut Ui, l: &smooth_core::discord::Logo, picture: Option<&smooth_com
     let r = rect(a.cx() - BIG / 2.0, a.cy() - BIG / 2.0 + (1.0 - up) * (a.h + BIG) / 2.0, BIG, BIG);
     match picture {
         Some(b) => ui.p.image_fit(b, r, l.seen),
-        None => ui.p.icon(g::HEADPHONES, r, 22.0, Color::WHITE.alpha(l.seen)),
+        None => ui.p.icon(sign, r, 22.0, Color::WHITE.alpha(l.seen)),
     }
     ui.p.unclip();
 }

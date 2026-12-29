@@ -212,8 +212,7 @@ impl App {
                         self.feel(n, Slot::Bar(Island::Discord), place, None);
                         win::pointer(win::Pointer::Gone);
                         self.cancel(Tick::Sink);
-                        self.st.logo = Some(smooth_core::discord::Logo::new(up, self.st.logo));
-                        self.logo_goes();
+                        self.take_logo(up, false);
                         self.grab = Grab::Logo(sx, sy);
                     }
                     (Slot::Bar(Island::Pill), None)
@@ -224,6 +223,13 @@ impl App {
                         self.squeeze(n, Slot::Bar(Island::Pill), false);
                         self.feel(n, Slot::Bar(Island::Pill), place, None);
                         win::pointer(win::Pointer::Gone);
+                        // Nobody knows what a browser plays next, so it comes to the front or goes, as Discord does.
+                        if self.st.track.as_ref().is_some_and(|t| smooth_core::song::browser(&t.app)) {
+                            self.cancel(Tick::Sink);
+                            self.take_logo(up > 0.0, true);
+                            self.grab = Grab::Logo(sx, sy);
+                            return;
+                        }
                         self.cancel(Tick::Peek);
                         self.grab = Grab::Peek(sx, sy);
                         self.st.peek.get_or_insert_default().begin();
@@ -1088,7 +1094,7 @@ impl App {
     }
     fn pull_sky(&mut self, up: f32) {
         let Some(sky) = self.st.sky.as_mut().filter(|_| up != 0.0) else { return };
-        if sky.pull(up) && !smooth_platform::night::turn(sky.on) {
+        if sky.pull_either(up) && !smooth_platform::night::turn(sky.on) {
             self.st.sky = None;
         }
         self.sky_goes();
@@ -1129,12 +1135,23 @@ impl App {
         }
         self.dirty |= topic::LAMPS;
     }
+    fn take_logo(&mut self, up: bool, web: bool) {
+        // The other one may still be on its way out, on another island.
+        let old = self.st.logo.filter(|_| self.st.logo_web == web);
+        (self.st.logo, self.st.logo_web) = (Some(smooth_core::discord::Logo::new(up, old)), web);
+        self.dirty |= topic::VOICE | topic::PILL;
+        self.logo_goes();
+    }
     fn pull_logo(&mut self, up: f32) {
         let Some(logo) = self.st.logo.as_mut().filter(|_| up != 0.0) else { return };
         let to = logo.pull(up);
         self.logo_goes();
         if let Some(up) = to {
-            self.move_discord(up);
+            if self.st.logo_web {
+                self.move_browser(up);
+            } else {
+                self.move_discord(up);
+            }
         }
     }
     fn logo_ends(&mut self) {
@@ -1165,7 +1182,7 @@ impl App {
         } else if !held {
             self.later(Tick::Sink, 600);
         }
-        self.dirty |= topic::VOICE;
+        self.dirty |= if self.st.logo_web { topic::PILL } else { topic::VOICE };
     }
     fn swiped(&mut self) {
         self.cancel(Tick::Wind);

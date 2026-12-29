@@ -286,6 +286,8 @@ pub enum Act {
     Mixer,
     Mute,
     MuteApp(String, bool),
+    /// The player may be heard again.
+    Unhush,
     /// Like the song Aeri plays, or not any more.
     Like(bool),
     /// Go to where this line of the words is sung.
@@ -647,6 +649,8 @@ pub struct State {
     pub turned: Option<(smooth_core::song::Turn, Instant)>,
     /// The island of Discord is pulled up or down, or was a moment ago.
     pub logo: Option<smooth_core::discord::Logo>,
+    /// It is the browser that comes or goes, over the pill, and not Discord.
+    pub logo_web: bool,
     /// The pill shows the name of another song than the one that plays.
     pub peek: Option<smooth_core::queue::Peek>,
     pub heard: smooth_core::queue::Heard,
@@ -666,6 +670,10 @@ pub struct State {
     pub volume_until: Option<Instant>,
     /// Whose volume the pill shows; `None` for that of the computer.
     pub volume_of: Option<String>,
+    /// Is the player on show muted in the mixer?
+    pub hushed: bool,
+    /// How much of the sign for that is seen.
+    pub hush_seen: f32,
     pub lamps: Lamps,
     pub phone: Phone,
     pub voice: Voice,
@@ -768,6 +776,7 @@ impl State {
             wind: None,
             turned: None,
             logo: None,
+            logo_web: false,
             peek: None,
             heard: Default::default(),
             stats: Default::default(),
@@ -781,6 +790,8 @@ impl State {
             shot: None,
             volume_until: None,
             volume_of: None,
+            hushed: false,
+            hush_seen: 0.0,
             displays: vec![],
             payments: vec![],
             payments_said: "",
@@ -1024,6 +1035,14 @@ impl State {
         v.extend(self.payments.iter().filter(|p| p.is_on(day)).map(|p| (a, b, p.name.clone(), p.said(day, today), None)));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// The browser that plays what the pill shows, if it is one and has a window.
+    pub fn browser_plays(&self) -> Option<String> {
+        let source = &self.track.as_ref().filter(|t| smooth_core::song::browser(&t.app))?.app;
+        match crate::views::home::player_target(self, source) {
+            Some(Act::App(id)) => Some(id),
+            _ => None,
+        }
     }
     /// What the current player has in the volume mixer, if that is certain. Known only while somebody looks at the mixer.
     pub fn player_session(&self) -> Option<&os::audio::Session> {

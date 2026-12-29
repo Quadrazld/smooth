@@ -440,7 +440,11 @@ impl Page {
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
+        let covers = out.covered && !self.out.covered;
         self.out = out;
+        if covers {
+            self.hover(cx, None)?;
+        }
         self.parts(cx)?;
         self.sprites(cx)?;
         match self.out.body {
@@ -825,7 +829,7 @@ impl Page {
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
-        let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
+        let glow = p.filter(|_| !self.out.covered).and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| {

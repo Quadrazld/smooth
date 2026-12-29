@@ -127,12 +127,15 @@ impl Sky {
     pub fn after(self, old: Option<Sky>) -> Sky {
         old.map_or(self, |o| Sky { up: o.up, speed: o.speed, tell: o.tell, told: o.told, ..self })
     }
-    /// Pulled up by `dy`: whether it was switched by that. Whichever way it goes from where it rests leads to the other one, and back leads
-    /// back. Around the middle nothing changes, or the whole screen would flicker.
-    pub fn pull(&mut self, dy: f32) -> bool {
+    /// Pulled by `dy`, up or down: whichever way it goes from where it rests leads to the other one, and back leads back.
+    pub fn pull_either(&mut self, dy: f32) -> bool {
         if dy != 0.0 && self.on == self.was && self.hand == self.on as u8 as f32 {
             self.way = if (dy > 0.0) != self.on { 1.0 } else { -1.0 };
         }
+        self.pull(dy)
+    }
+    /// Pulled up by `dy`: whether it was switched by that. Around the middle nothing changes, or the whole screen would flicker.
+    pub fn pull(&mut self, dy: f32) -> bool {
         self.hand = (self.hand + dy * self.way / Self::LONG).clamp(0.0, 1.0);
         let on = if self.on { self.hand > 0.3 } else { self.hand >= 0.7 };
         std::mem::replace(&mut self.on, on) != on
@@ -238,11 +241,11 @@ mod tests {
         for on in [false, true] {
             for dy in [10.0, -10.0] {
                 let mut s = Sky::new(on, None);
-                let turns: Vec<_> = (0..12).filter(|_| s.pull(dy)).collect();
+                let turns: Vec<_> = (0..12).filter(|_| s.pull_either(dy)).collect();
                 assert!(turns.len() == 1 && s.on != on, "{on} {dy}");
-                assert!((0..12).filter(|_| s.pull(-dy)).count() >= 1, "back again without letting go");
+                assert!((0..12).filter(|_| s.pull_either(-dy)).count() >= 1, "back again without letting go");
                 let mut s = Sky::new(on, None);
-                assert!(!s.pull(dy) && !s.pull(-dy) && s.on == on, "hardly moved");
+                assert!(!s.pull_either(dy) && !s.pull_either(-dy) && s.on == on, "hardly moved");
             }
         }
     }

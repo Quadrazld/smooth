@@ -347,6 +347,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Music
             }
         }
+        "web-50" | "web-100" => {
+            st.code = None;
+            let win = st.wins.iter().find(|w| st.owner.contains_key(&w.hwnd)).map(|w| w.hwnd);
+            if let (Some(w), Some(t)) = (win.and_then(|h| st.wins.iter_mut().find(|w| w.hwnd == h)), &mut st.track) {
+                (w.aumid, t.app) = ("Brave".into(), "Brave".into());
+            }
+            let mut l = smooth_core::discord::Logo::new(true, None);
+            l.pull(50.0);
+            while l.seen < 1.0 || l.up() < if name == "web-50" { 0.5 } else { 1.0 } {
+                l.step(0.01);
+            }
+            (st.logo, st.logo_web) = (Some(l), true);
+            What::Island(Island::Pill)
+        }
+        "pill-hushed" | "pill-hushing" => {
+            st.code = None;
+            (st.hushed, st.hush_seen) = (true, if name == "pill-hushed" { 1.0 } else { 0.5 });
+            What::Island(Island::Pill)
+        }
         "aeri" | "aeri-liked" | "pill-aeri" => {
             aeri(st, name == "aeri-liked");
             if name == "pill-aeri" {

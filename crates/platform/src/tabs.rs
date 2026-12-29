@@ -12,11 +12,19 @@ const MOST: usize = 800;
 /// Goes to one of the tabs in these windows, whichever `pick` chooses by their names. Says in which window it is.
 /// Takes a while: not for the thread of the interface, and only for one from `util::thread`.
 pub fn show(windows: &[isize], pick: impl FnOnce(&[String]) -> Option<usize>) -> Option<isize> {
+    let (window, tab) = one(windows, pick)?;
+    unsafe { tab.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).and_then(|p| p.Select()) }.ok()?;
+    Some(window)
+}
+/// The same without going there.
+pub fn find(windows: &[isize], pick: impl FnOnce(&[String]) -> Option<usize>) -> Option<isize> {
+    Some(one(windows, pick)?.0)
+}
+fn one(windows: &[isize], pick: impl FnOnce(&[String]) -> Option<usize>) -> Option<(isize, IUIAutomationElement)> {
     let mut all = unsafe { list(windows) }.ok()?;
     let names: Vec<String> = all.iter().map(|t| t.1.clone()).collect();
     let (window, _, tab) = all.swap_remove(pick(&names)?);
-    unsafe { tab.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).and_then(|p| p.Select()) }.ok()?;
-    Some(window)
+    Some((window, tab))
 }
 
 unsafe fn list(windows: &[isize]) -> Result<Vec<(isize, String, IUIAutomationElement)>> {

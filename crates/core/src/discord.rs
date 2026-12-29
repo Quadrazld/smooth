@@ -1441,6 +1441,9 @@ mod tests {
         go(&mut l);
         assert_eq!(l.up(), 1.0);
         assert_eq!(Logo::new(false, None).pull(-40.0), Some(false));
+        // Back beyond where it began is not the same as further.
+        let mut l = Logo::new(true, None);
+        assert_eq!((l.pull(5.0), l.pull(-60.0)), (None, None));
     }
     #[test]
     fn one_window_of_discord_comes_or_goes() {

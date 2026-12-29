@@ -76,7 +76,7 @@ impl Do {
             Do::Louder => "Sesi artır",
             Do::Quieter => "Sesi azalt",
             Do::Volume(_) => "Ses düzeyi",
-            Do::Mute => "Sesi kapat ya da aç",
+            Do::Mute => "Şarkıyı sustur ya da aç",
             Do::Status => "Ne çalıyor",
             Do::Song(_) => "Bunu PC'de çal",
         }

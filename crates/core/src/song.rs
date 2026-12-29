@@ -377,6 +377,16 @@ pub const BROWSER: &str = "browser";
 pub fn part(now: f64, length: f64) -> Option<f32> {
     (length.is_finite() && length > 0.0 && now.is_finite()).then(|| (now / length).clamp(0.0, 1.0) as f32)
 }
+/// How far something is on its way there or back, `dt` seconds later; it takes a third of a second.
+pub fn on_its_way(now: f32, there: bool, dt: f32) -> f32 {
+    let by = dt.clamp(0.0, 0.1) / 0.34;
+    now + (there as u8 as f32 - now).clamp(-by, by)
+}
+/// That with a soft start and end.
+pub fn eased(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 /// Seconds until a picture of that in so many `steps` changes, at least one; nothing at the end.
 pub fn next_step(now: f64, length: f64, steps: u32) -> Option<f64> {
     part(now, length)?;
@@ -473,6 +483,18 @@ impl Wind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_sign_comes_and_goes() {
+        let mut t = 0.0;
+        for there in [true, false] {
+            for _ in 0..30 {
+                let next = on_its_way(t, there, 0.016);
+                assert!((0.0..=1.0).contains(&next) && (eased(next) >= eased(t)) == (there || next == t));
+                t = next;
+            }
+            assert_eq!(eased(t), there as u8 as f32);
+        }
+    }
 
     #[test]
     fn a_song_is_turned_only_by_a_clear_pull() {

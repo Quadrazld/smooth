@@ -229,6 +229,8 @@ pub fn bar_track(a: Rect) -> Rect {
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
+    /// Something lies over the whole page, so nothing under the pointer is lit.
+    pub covered: bool,
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,

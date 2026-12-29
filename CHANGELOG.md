@@ -3,7 +3,7 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## 1.4.2
+## 1.4.3
 
 ### Yeni
 
@@ -16,15 +16,18 @@ those who use Smooth: what they will notice, in plain words.
 - Yunan, Kiril ve Kore alfabesiyle yazılmış sözlerin Türkçe okunuşu yazılır: adada okunuşu, panelde orijinal sözün altında. “Она хорошо говорит” için “Ana haraşo gavarit”. Yaklaşık bir okunuştur ve bilgisayarda yapılır, hiçbir yere bir şey sorulmaz. Japonca, Çince ve Arapça gibi dillerde yalnızca Aeri biliyorsa yazılır. Ayarlardan kapatılır.
 - Apple Music de sözleri gösterilen oynatıcılar arasında; ayarlardan seçilir.
 - Telefondan kumanda: iPhone'un Kestirmeler uygulamasıyla ev ağından çal, duraklat, sonraki, önceki, ses ve “bunu PC'de çal”. Bilgisayarda çalan şarkı telefonda da açılabilir. Tarayıcıdaki videolara dokunmaz, tarayıcı da açmaz; adada tarayıcı varken telefondan komut gelince ada müzik uygulamasına geçer. Varsayılan olarak kapalıdır, Ayarlar > “Hava durumu, hesaplar” sayfasından açılır. Yalnızca anahtarı bilen telefon komut verebilir, bilgisayar kilitliyken hiçbiri çalışmaz ve telefondan ses en çok %60 olur (değiştirilebilir). Kestirmelerin nasıl yapılacağı [burada](https://github.com/Quadrazld/smooth/blob/main/docs/iphone-kestirmeler.md) yazar.
+- Telefondan “Sesi kapat” bilgisayarın bütün sesini değil, yalnızca müzik uygulamasını susturur. Müzik adasında kapağın yerine susturuldu işareti kayarak gelir, ses açılınca kapak geri döner. İşarete basınca da ses açılır. Uygulama ses karıştırıcısından susturulduğunda da aynı işaret çıkar.
 
 ### Farklı
 
+- Müzik adasında tarayıcı varken yukarı çekmek o sekmeyi öne getirir, aşağı çekmek penceresini küçültür; Discord adasındaki gibi, tarayıcının simgesi yükselir ya da batar. Müzik uygulamalarında yukarı ve aşağı çekmek eskisi gibi sıradaki ve önceki şarkı adlarını gösterir.
 - Masaüstünü göster düğmesi artık hangi yöne çekilirse çekilsin gece ışığını açar ya da kapatır.
 - Müzik dalgası artık 5 yerine 7 çubuk, kapladığı yer aynı. Kapağın iki rengini taşır: çoğu ana renkte, arada bir çubuk kapakta öne çıkan renkte. Müzik çaldıkça bunlar yana kayar. Koyu kapakta tonlar da daha koyudur, siyah beyaz kapakta gridir. Arkadaki dolgu ana renktedir. Başka bir şarkının adına bakarken dalga o şarkının kapak renklerine döner.
 - Müzik panelinde sözlerin başında ve sonunda kocaman boşluk kalmaz: sözler en üstten başlar, okunan satır ortaya gelince liste kaymaya başlar, son satırlar da alta doğru iner.
 
 ### Düzeltilen
 
+- Discord adası çekilirken altındaki düğmenin çerçevesi animasyonun üstünde kalmaz.
 - Sözler bazen şarkının daha uzun bir versiyonundan alınıyor ve çok geç geliyordu (örneğin Punkrocker). Şarkı bittikten sonra da süren sözler artık kullanılmaz, daha önce kaydedilmiş olanlar şarkı çalınca yeniden aranır.
 
 ## 1.4.1

@@ -75,6 +75,10 @@ pub enum Tick {
     Peek,
     /// Nobody turns the volume of the player any more.
     Mixer,
+    /// By now it is known whether the player is muted.
+    Hush,
+    /// The sign for that is on its way.
+    HushMoves,
     Windows,
     /// Is anything covering a screen?
     Look,
@@ -288,6 +292,9 @@ pub struct App {
     pub turned: i32,
     /// Steps for the volume of the player that wait for the mixer to be read.
     pub player_steps: i32,
+    /// The player that is to be muted, or not any more, once the mixer is read.
+    hushing: Option<(String, bool)>,
+    hush_at: Instant,
     /// Where a song of the queue is being dragged: the window, the surface, how high the pointer is there, and when it last moved.
     pub lift_at: Option<(isize, Slot, f32, Instant)>,
     /// The last program whose volume was turned: what Windows says of it is late for a moment.
@@ -505,6 +512,8 @@ impl App {
             key_used: false,
             turned: 0,
             player_steps: 0,
+            hushing: None,
+            hush_at: Instant::now(),
             lift_at: None,
             player_turned: None,
             hue: None,
@@ -806,10 +815,18 @@ impl App {
                 }
                 yes(&format!("Ses %{:.0}", self.st.sound.volume * 100.0))
             }
+            // The music alone, not everything one hears.
             Do::Mute => {
-                let muted = !self.st.sound.muted;
-                let _ = self.to.audio.send(audio::Cmd::ToggleMute);
-                yes(if muted { "Ses kapandı" } else { "Ses açıldı" })
+                let shown = self.st.track.as_ref().map(|t| t.app.clone());
+                let all: Vec<_> = self.st.players.iter().map(|p| (p.app.as_str(), p.playing)).collect();
+                let Some(p) = smooth_core::door::meant(shown.as_deref(), &all).map(|i| self.st.players[i].clone()) else { return Answer::said(false, NONE) };
+                let ours = shown.as_ref() == Some(&p.app);
+                if !ours {
+                    let _ = self.to.media.send(media::Cmd::Show(p.key));
+                }
+                let on = !(ours && self.st.hushed);
+                self.hush(p.app, on);
+                yes(if on { "Şarkı susturuldu" } else { "Şarkının sesi açıldı" })
             }
             Do::Song(Song::YouTube(id)) if self.st.cfg.home.aeri => {
                 self.sent = Some((id.clone(), Sent::Waiting));
@@ -1641,9 +1658,16 @@ impl App {
             }
             Tick::Mixer => {
                 self.player_steps = 0;
-                let _ = self.to.audio.send(audio::Cmd::Watch(self.sees_mixer()));
+                self.watch_mixer();
                 self.follow_aeri();
             }
+            Tick::Hush => {
+                self.watch_mixer();
+                if self.hushing.take().is_some() {
+                    self.say("Şarkı susturulamadı", "Ses karıştırıcısında bulunamadı");
+                }
+            }
+            Tick::HushMoves => self.hush_moves(),
             Tick::Pill => {
                 let now = Instant::now();
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
@@ -2103,12 +2127,20 @@ impl App {
                     st.heard.hears(&t.app, &t.title, &t.artist);
                 }
                 // What was looked at is counted from the song that played.
+                // Windows remembers it for a program, also from before Smooth was started.
+                let look = t.as_ref().is_some_and(|t| st.track.as_ref().is_none_or(|o| o.app != t.app || t.playing && !o.playing));
+                if t.as_ref().map(|t| &t.app) != st.track.as_ref().map(|t| &t.app) {
+                    (st.hushed, st.hush_seen) = (false, 0.0);
+                }
                 if t.as_ref().map(|t| (&t.app, &t.title)) != st.track.as_ref().map(|t| (&t.app, &t.title)) {
                     st.peek = None;
                 }
                 st.track = t;
                 st.place_song();
                 self.song_changed();
+                if look {
+                    self.look_hushed();
+                }
             }
             Msg::Lyrics(song, kept) => {
                 if st.words.song != song {
@@ -2146,6 +2178,7 @@ impl App {
                     self.govee_said(h);
                 }
             }
+            Msg::PutDown(w) => self.put_down(w),
             Msg::Door(n, h) => {
                 if self.door.is_some() && n == self.door_number {
                     self.door_said(h);
@@ -2189,6 +2222,7 @@ impl App {
                         self.instead_of_bubble();
                     }
                 }
+                self.hear_hushed();
                 self.one_volume();
                 if self.player_steps != 0 && !self.st.sound.sessions.is_empty() {
                     let steps = std::mem::take(&mut self.player_steps);
@@ -3104,6 +3138,57 @@ impl App {
         }
         self.dirty |= topic::VIEW;
     }
+    /// Whether the player is muted has to be known for its sign, and that somebody turned it on again elsewhere.
+    fn watch_mixer(&self) {
+        let on = self.sees_mixer() || self.st.hushed || self.waiting(Tick::Hush) || self.waiting(Tick::Mixer);
+        let _ = self.to.audio.send(audio::Cmd::Watch(on));
+    }
+    fn look_hushed(&mut self) {
+        self.later(Tick::Hush, 2500);
+        self.watch_mixer();
+    }
+    /// Mute the player alone, or not any more.
+    pub fn hush(&mut self, app: String, on: bool) {
+        self.hushing = Some((app, on));
+        self.look_hushed();
+        self.hear_hushed();
+    }
+    /// The mixer was read.
+    pub fn hear_hushed(&mut self) {
+        let Some(app) = self.st.track.as_ref().filter(|_| !self.st.sound.sessions.is_empty()).map(|t| t.app.clone()) else { return };
+        let found = self.st.player_session().map(|s| (s.exe.clone(), s.muted));
+        if let Some((exe, on)) = found.as_ref().and_then(|f| Some((f.0.clone(), self.hushing.take_if(|h| h.0 == app)?.1))) {
+            self.player_turned = Some((exe.clone(), Instant::now()));
+            return self.act_mute(exe, on);
+        }
+        let on = found.is_some_and(|f| f.1);
+        if self.st.hushed != on {
+            self.st.hushed = on;
+            self.watch_mixer();
+            self.dirty |= topic::PILL;
+            if !self.waiting(Tick::HushMoves) {
+                self.hush_at = Instant::now();
+                self.after(Tick::HushMoves, 0);
+            }
+        }
+    }
+    fn hush_moves(&mut self) {
+        let dt = std::mem::replace(&mut self.hush_at, Instant::now()).elapsed().as_secs_f32();
+        let (now, to) = (self.st.hush_seen, self.st.hushed);
+        self.st.hush_seen = if self.motion.reduced { to as u8 as f32 } else { smooth_core::song::on_its_way(now, to, dt) };
+        if self.st.hush_seen != to as u8 as f32 {
+            self.after(Tick::HushMoves, 10);
+        }
+        self.dirty |= topic::PILL;
+    }
+    pub fn act_mute(&mut self, exe: String, on: bool) {
+        for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
+            s.muted = on;
+        }
+        let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
+        self.dirty |= topic::SOUND;
+        self.hear_hushed();
+    }
     /// Does the panel show how loud programs are?
     fn sees_mixer(&self) -> bool {
         match self.panel() {
@@ -3141,18 +3226,18 @@ impl App {
             self.shown.pinned = Some(p);
         }
         self.st.pinned = self.shown.pinned.is_some();
-        let _ = self.to.audio.send(audio::Cmd::Watch(self.sees_mixer()));
+        self.watch_mixer();
         self.dirty |= topic::VIEW;
     }
     fn unpin(&mut self) {
         (self.shown.pinned, self.st.pinned) = (None, false);
-        let _ = self.to.audio.send(audio::Cmd::Watch(self.sees_mixer()));
+        self.watch_mixer();
         self.dirty |= topic::VIEW;
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound)) || *w == What::Music || self.sees_music();
+        let watch = matches!(w, What::Quick(Quick::Sound)) || *w == What::Music || self.sees_music() || self.st.hushed || self.waiting(Tick::Hush);
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {

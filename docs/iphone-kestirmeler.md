@@ -42,6 +42,8 @@ Her düğme iki kutudur: komutun yazdığı bir **Text** ve **Run Shortcut** (Pc
 | PC'de çal | `song [Shortcut Input]`, kestirmede **Show in Share Sheet** açık |
 | Telefonda aç | `status`, sonra **Get Dictionary Value** `url` ve **Open URLs** |
 
+`mute` yalnızca müzik uygulamasını susturur, ikinci kez basınca açar. `up`, `down` ve `volume` bilgisayarın genel sesini değiştirir.
+
 “PC'de çal” YouTube Music bağlantısını Aeri'ye, Spotify ve Apple Music bağlantısını kendi uygulamasına verir. Tarayıcı açılmaz.
 
 ## Bildirimler birikmesin

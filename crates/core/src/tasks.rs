@@ -164,6 +164,17 @@ pub fn playing_tab(tabs: &[String], title: &str) -> Option<usize> {
     found.next().is_none().then_some(first)
 }
 
+/// Which of the windows of a browser has the tab that plays in front, or is the only one there is. `windows` are those not minimised, by
+/// their titles. `None`: its tabs have to be looked through.
+pub fn playing_window(windows: &[&str], title: &str) -> Option<usize> {
+    let title = title.trim();
+    let mut found = (0..windows.len()).filter(|i| !title.is_empty() && windows[*i].contains(title));
+    match (found.next(), found.next()) {
+        (Some(one), None) => Some(one),
+        _ => (windows.len() == 1).then_some(0),
+    }
+}
+
 /// Programs that others run in: their sound may be anybody's.
 const HOSTS: &[&str] = &["msedgewebview2.exe", "java.exe", "javaw.exe", "electron.exe", "python.exe", "pythonw.exe", "applicationframehost.exe"];
 
@@ -378,6 +389,12 @@ mod tests {
         assert_eq!(media_owner("", [("task", "", "")].into_iter()), None);
     }
 
+    #[test]
+    fn the_window_of_the_tab_that_plays() {
+        let two = ["Haberler - Brave", "Bir Şarkı - YouTube - Brave"];
+        assert_eq!((playing_window(&two, "Bir Şarkı"), playing_window(&two, "Başka"), playing_window(&two, "")), (Some(1), None, None));
+        assert_eq!((playing_window(&two[..1], "Başka"), playing_window(&[], "Bir"), playing_window(&["Bir a", "Bir b"], "Bir")), (Some(0), None, None));
+    }
     #[test]
     fn the_player_in_the_mixer() {
         let (aeri, brave, spotify) = (r"C:\P\ytm-rs\ytm-rs.exe", r"C:\P\Brave\brave.exe", r"C:\R\Spotify\Spotify.exe");
