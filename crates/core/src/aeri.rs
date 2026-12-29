@@ -128,6 +128,29 @@ impl Snapshot {
         let same = |a: &str, b: &str| !a.trim().is_empty() && a.trim() == b.trim();
         same(&self.title, title) && same(&self.artist, artist)
     }
+    /// Have the song that is `from` rows down the list come `to` rows down. Aeri looks once more whether it is still where it was.
+    pub fn moved(&self, from: usize, to: usize) -> Option<String> {
+        let (song, place) = (self.next.get(from)?, self.next.get(to)?.index);
+        (from != to).then(|| json!({ "cmd": "move", "value": song.index, "to": place, "id": song.id }).to_string())
+    }
+    /// The same for the list that is on show, until Aeri says it itself.
+    pub fn reorder(&mut self, from: usize, to: usize) {
+        if from.max(to) >= self.next.len() {
+            return;
+        }
+        let places: Vec<usize> = self.next.iter().map(|n| n.index).collect();
+        let song = self.next.remove(from);
+        self.next.insert(to, song);
+        self.next.iter_mut().zip(places).for_each(|(n, p)| n.index = p);
+    }
+    /// How far down the list a song is, if it is still in that place.
+    pub fn row(&self, index: usize, id: &str) -> Option<usize> {
+        self.next.iter().position(|n| n.index == index && n.id == id)
+    }
+}
+/// Put a song into the queue: right after the one that plays, or at the end.
+pub fn enqueue(id: &str, next: bool) -> String {
+    json!({ "cmd": "enqueue", "value": id, "next": next }).to_string()
 }
 
 /// Letters, digits, `-` and `_`.
@@ -286,8 +309,19 @@ mod tests {
         assert_eq!(Snapshot::read(r#"{"repeat":"twice","shuffle":1}"#), Some(Snapshot::default()));
     }
     #[test]
+    fn songs_change_places() {
+        let mut s = Snapshot::read(r#"{"up_next":[{"index":3,"id":"a","title":"A"},{"index":4,"id":"b","title":"B"},{"index":5,"id":"c","title":"C"}]}"#).unwrap();
+        assert_eq!((s.row(5, "c"), s.row(5, "b"), s.row(9, "c")), (Some(2), None, None));
+        assert_eq!(s.moved(2, 0).as_deref(), Some(r#"{"cmd":"move","value":5,"to":3,"id":"c"}"#));
+        assert_eq!([s.moved(1, 1), s.moved(3, 0), s.moved(0, 3), Snapshot::default().moved(1, 0)], [None, None, None, None]);
+        s.reorder(2, 0);
+        s.reorder(0, 7);
+        assert_eq!(s.next.iter().map(|n| (n.index, n.id.as_str())).collect::<Vec<_>>(), [(3, "c"), (4, "a"), (5, "b")]);
+    }
+    #[test]
     fn asks_in_its_words() {
         assert_eq!(jump(7, "abc"), r#"{"cmd":"jump","value":7,"id":"abc"}"#);
+        assert_eq!(enqueue("abc", true), r#"{"cmd":"enqueue","value":"abc","next":true}"#);
         assert_eq!(shuffle(), r#"{"cmd":"shuffle"}"#);
         assert_eq!(repeat(Repeat::Off.turned()), r#"{"cmd":"repeat","value":"all"}"#);
         assert_eq!(Repeat::Off.turned().turned().turned(), Repeat::Off);

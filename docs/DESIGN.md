@@ -367,8 +367,9 @@ The wheel over the player and the pill turns the computer, with Ctrl the program
 ## Aeri
 
 Aeri can let a Stream Deck speak to it, over a web socket at port 26540 of this computer. If the setting is on, Smooth does the same (`core/aeri.rs`, `platform/aeri.rs`), and
-asks for a few things only: to like a song or not, its own volume, shuffle and repeat, and to play a song of its queue. It tells up to fifty songs that are to come, which the
+asks for a few things only: to like a song or not, its own volume, shuffle and repeat, and to play a song of its queue, at once or after this one, to move one, and to put the one that plays into it again (`move` and `enqueue`, which Aeri 0.5.1 knows; an older one may not). It tells up to fifty songs that are to come, which the
 panel shows in place of the words if asked to. A song is asked for by its place and its id, so that Aeri does nothing if the queue has changed meanwhile.
+A song is moved by the two lines at its end (`core/queue.rs`, `carry_song`): only the list is painted while it is dragged, and the list keeps the new order until Aeri tells it. If Aeri tells another one meanwhile, the song is let go.
 Its own volume then takes the place of the one in the mixer, which would come on top of it.
 Windows remembers the one in the mixer for ever. If it is low, both are made one (`aeri::alone`): Aeri as quiet as the two were together, and the mixer at its full once Aeri has
 said that it is. The mixer is only turned instead when nobody tries to reach Aeri any more.

@@ -44,7 +44,7 @@ impl App {
             self.close_menu();
         }
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::Slide(_) | Act::Carry(..) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -445,6 +445,16 @@ impl App {
             Act::Jump(index, id) => {
                 self.sides(media::Cmd::Next);
                 self.tell_aeri(smooth_core::aeri::jump(index, &id));
+            }
+            Act::Sooner(index, id) => {
+                if let Some(from) = self.st.aeri_says().and_then(|a| a.row(index, &id)) {
+                    self.move_song(from, 0);
+                }
+            }
+            Act::Again(next) => {
+                if let Some(id) = self.st.aeri_says().and_then(|a| a.id.clone()) {
+                    self.tell_aeri(smooth_core::aeri::enqueue(&id, next));
+                }
             }
             Act::Shuffle if self.st.aeri_says().is_some() => self.tell_aeri(smooth_core::aeri::shuffle()),
             Act::Repeat(r) if self.st.aeri_says().is_some() => self.tell_aeri(smooth_core::aeri::repeat(r)),

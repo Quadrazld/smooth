@@ -18,7 +18,7 @@ const NO_WORDS: f32 = 34.0;
 /// Words or songs, shuffle, repeat.
 const CHOICE: f32 = 36.0;
 /// A song that waits.
-const SONG: f32 = 44.0;
+pub const SONG: f32 = 44.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -300,6 +300,9 @@ fn media(ui: &mut Ui, r: Rect) {
     if let Some(act) = &open {
         let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
         s.detail = t.title.clone();
+        if st.aeri_says().is_some_and(|a| a.id.is_some()) {
+            s.alt = Act::Open(What::Menu(Menu::Playing));
+        }
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
@@ -321,6 +324,9 @@ fn media(ui: &mut Ui, r: Rect) {
         let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
         let s = ui.spot(hit, tr("Open"), 8.0, act);
         s.detail = t.title.clone();
+        if st.aeri_says().is_some_and(|a| a.id.is_some()) {
+            s.alt = Act::Open(What::Menu(Menu::Playing));
+        }
     }
     let mut keys = a.cut_bottom(32.0);
     let now = t.now();
@@ -493,36 +499,57 @@ pub fn next_line(st: &State) -> Option<f64> {
     let at = super::bar::sung_at(st);
     l.whole(at).map_or_else(|| l.first_in(at), |p| p.left)
 }
+/// A song of the queue: a click plays it, and the two lines at its end drag it to another place.
+fn song(ui: &mut Ui, r: Rect, n: &smooth_core::aeri::Next, carried: bool) {
+    let (st, c) = (ui.st, ui.c);
+    if carried {
+        // Nothing shines through it.
+        let whole = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
+        ui.p.fill(whole, 10.0, c.solid);
+        ui.p.fill(whole, 10.0, music_color(st).alpha(0.3));
+    }
+    let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
+    let s = ui.spot(hit, &format!("Çal: {}", n.title), 10.0, Act::Jump(n.index, n.id.clone()));
+    s.detail = n.artist.clone();
+    s.alt = Act::Open(What::Menu(Menu::Song(n.index, n.id.clone())));
+    let mut r = r.inset(6.0, 0.0);
+    let grip = r.cut_right(26.0);
+    for y in [-4.0, 2.0] {
+        ui.p.fill(rect(grip.cx() - 7.0, grip.cy() + y, 14.0, 2.0), 1.0, if carried { c.text } else { c.dim });
+    }
+    let s = ui.spot(rect(grip.x, r.y + 1.0, grip.w + 6.0, r.h - 2.0), &format!("Taşı: {}", n.title), 10.0, Act::Carry(n.index, n.id.clone()));
+    s.alt = Act::Open(What::Menu(Menu::Song(n.index, n.id.clone())));
+    let pic = r.cut_left(34.0).center(34.0, 34.0);
+    r.cut_left(10.0);
+    // Out of sight there is no need to load it either.
+    let there = !n.cover.is_empty() && ui.p.sees(pic);
+    let kept = there.then(|| st.icon(&format!("{}{}", crate::icons::SONG, n.cover))).flatten();
+    match kept {
+        Some(b) => ui.p.image(&b, pic, 7.0, 1.0),
+        None => {
+            ui.p.fill(pic, 7.0, music_color(st).alpha(0.16));
+            ui.p.icon(g::NOTE, pic, 14.0, c.dim);
+        }
+    }
+    if n.seconds > 0 {
+        ui.right(&countdown(n.seconds as i64), r.cut_right(48.0), 11.5, 400, c.faint);
+        r.cut_right(8.0);
+    }
+    let artist = if n.artist.is_empty() { tr("Unknown artist") } else { &n.artist };
+    ui.text(&n.title, rect(r.x, r.y + 4.0, r.w, 20.0), 13.5, 600, c.text);
+    ui.text(artist, rect(r.x, r.y + 23.0, r.w, 16.0), 11.5, 400, c.dim);
+}
 pub fn music_body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     a.w -= BAR;
     if queue(st) {
-        for n in st.aeri_says().into_iter().flat_map(|a| &a.next) {
-            let r = a.cut_top(SONG);
-            let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
-            let s = ui.spot(hit, &format!("Çal: {}", n.title), 10.0, Act::Jump(n.index, n.id.clone()));
-            s.detail = n.artist.clone();
-            let mut r = r.inset(6.0, 0.0);
-            let pic = r.cut_left(34.0).center(34.0, 34.0);
-            r.cut_left(10.0);
-            // Out of sight there is no need to load it either.
-            let there = !n.cover.is_empty() && ui.p.sees(pic);
-            let kept = there.then(|| st.icon(&format!("{}{}", crate::icons::SONG, n.cover))).flatten();
-            match kept {
-                Some(b) => ui.p.image(&b, pic, 7.0, 1.0),
-                None => {
-                    ui.p.fill(pic, 7.0, music_color(st).alpha(0.16));
-                    ui.p.icon(g::NOTE, pic, 14.0, c.dim);
-                }
-            }
-            if n.seconds > 0 {
-                ui.right(&countdown(n.seconds as i64), r.cut_right(48.0), 11.5, 400, c.faint);
-                r.cut_right(8.0);
-            }
-            let artist = if n.artist.is_empty() { tr("Unknown artist") } else { &n.artist };
-            ui.text(&n.title, rect(r.x, r.y + 4.0, r.w, 20.0), 13.5, 600, c.text);
-            ui.text(artist, rect(r.x, r.y + 23.0, r.w, 16.0), 11.5, 400, c.dim);
+        let next = st.aeri_says().map_or(&[][..], |a| &a.next);
+        let carried = st.lifted.as_ref().map(|l| l.from);
+        // The one that is being dragged lies above the others.
+        for (i, n) in next.iter().enumerate().filter(|x| carried != Some(x.0)).chain(next.iter().enumerate().filter(|x| carried == Some(x.0))) {
+            let top = st.lifted.as_ref().map_or(i as f32 * SONG, |l| l.top(i));
+            song(ui, rect(a.x, a.y + top, a.w, SONG), n, carried == Some(i));
         }
         return;
     }

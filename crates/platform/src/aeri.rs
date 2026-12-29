@@ -42,7 +42,8 @@ const GOOD: Duration = Duration::from_secs(10);
 const GUESS: Duration = Duration::from_secs(4);
 
 pub fn open(post: Post<Heard>) -> Line {
-    open_at(PORT, WAITS, post)
+    // Automatic checks bring their own.
+    open_at(if std::env::var_os("SMOOTH_TEST").is_some() { PORT + 1 } else { PORT }, WAITS, post)
 }
 fn open_at(port: u16, waits: [Duration; 4], post: Post<Heard>) -> Line {
     let (tx, rx) = channel();

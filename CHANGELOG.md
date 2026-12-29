@@ -8,6 +8,9 @@ those who use Smooth: what they will notice, in plain words.
 ### Yeni
 
 - Müzik panelinde iğne düğmesi: basınca panel müzik adasının üstünde açık kalır, başka yere tıklamak kapatmaz. İğneye ya da müzik adasına basınca kapanır. Tam ekran bir pencere varken çekilir, sonra geri gelir.
+- Aeri'nin sıradaki şarkılarından birine sağ tıklayınca “Sıradaki olarak çal” çıkar: şarkı çalanın hemen arkasına geçer, öbürleri sırada kalır.
+- Sıradaki şarkılar, sağlarındaki iki çizgiden tutulup yukarı aşağı taşınır. Listenin ucuna gelince liste de kayar.
+- Müzik panelinde Aeri'den çalan şarkıya sağ tıklayınca “Sıraya ekle” ve “Sıradaki olarak çal” çıkar.
 
 ## 1.4.1
 

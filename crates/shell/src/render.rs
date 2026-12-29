@@ -349,11 +349,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Music
             }
         }
-        "aeri-queue" | "aeri-lyrics" | "music-pinned" => {
+        "aeri-queue" | "aeri-carried" | "aeri-lyrics" | "music-pinned" => {
             sing(st, name);
             st.pinned = name == "music-pinned";
             aeri(st, true);
-            st.queue = name == "aeri-queue";
+            st.queue = name == "aeri-queue" || name == "aeri-carried";
+            if name == "aeri-carried" {
+                let mut l = smooth_core::queue::Lift::new(3, st.aeri_says()?.next.len(), crate::views::home::SONG, 140.0);
+                l.follow(70.0);
+                l.step(0.0, true);
+                st.lifted = Some(l);
+            }
             What::Music
         }
         "lyrics" | "lyrics-start" | "lyrics-plain" | "lyrics-none" | "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-pill-aeri" | "lyrics-settings" => {
@@ -439,6 +445,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             (st.rates, st.rates_failed) = (None, true);
             What::Widget(Island::Rates)
         }
+        "menu-song" => {
+            aeri(st, true);
+            let n = st.aeri_says()?.next.get(3)?.clone();
+            What::Menu(Menu::Song(n.index, n.id))
+        }
+        "menu-playing" => What::Menu(Menu::Playing),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),

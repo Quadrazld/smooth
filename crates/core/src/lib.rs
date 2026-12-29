@@ -24,6 +24,7 @@ pub mod looks;
 pub mod lyrics;
 pub mod night;
 pub mod payments;
+pub mod queue;
 pub mod quickadd;
 pub mod rates;
 pub mod release;

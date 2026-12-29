@@ -65,6 +65,8 @@ pub enum Tick {
     Song,
     /// The player is held aside: the song is wound a little further.
     Wind,
+    /// The songs make way for one that is dragged.
+    Carry,
     /// Nobody turns the volume of the player any more.
     Mixer,
     Windows,
@@ -277,6 +279,8 @@ pub struct App {
     pub turned: i32,
     /// Steps for the volume of the player that wait for the mixer to be read.
     pub player_steps: i32,
+    /// Where a song of the queue is being dragged: the window, the surface, how high the pointer is there, and when it last moved.
+    pub lift_at: Option<(isize, Slot, f32, Instant)>,
     /// The last program whose volume was turned: what Windows says of it is late for a moment.
     pub player_turned: Option<(String, Instant)>,
     /// The line to the bridge of the lights, and its number.
@@ -475,6 +479,7 @@ impl App {
             key_used: false,
             turned: 0,
             player_steps: 0,
+            lift_at: None,
             player_turned: None,
             hue: None,
             hue_number: 0,
@@ -1023,6 +1028,15 @@ impl App {
         self.aeri_before = Some((exe, own));
         self.slide_to(&Slide::Aeri, v);
     }
+    /// Have a song of its queue come so many rows down the list.
+    pub fn move_song(&mut self, from: usize, to: usize) {
+        let Some(ask) = self.st.aeri_says().and_then(|a| a.moved(from, to)) else { return };
+        self.tell_aeri(ask);
+        if let Some(a) = &mut self.st.aeri {
+            a.reorder(from, to);
+        }
+        self.dirty |= topic::MEDIA;
+    }
     pub fn tell_aeri(&self, what: String) {
         if let Some(a) = &self.aeri {
             a.say(what);
@@ -1054,6 +1068,10 @@ impl App {
                 None
             }
         };
+        if self.st.lifted.is_some() && new.as_ref().map(|a| &a.next) != self.st.aeri.as_ref().map(|a| &a.next) {
+            // The list is another one now, so nobody knows where it should go.
+            self.drop_lift();
+        }
         if new != self.st.aeri {
             self.st.aeri = new;
             self.dirty |= topic::MEDIA | topic::SOUND | if self.st.volume_of.is_some() { topic::PILL } else { 0 };
@@ -1358,6 +1376,7 @@ impl App {
             }
             Tick::Song => self.dirty |= topic::SONG,
             Tick::Wind => self.wind(),
+            Tick::Carry => self.carry_song(),
             Tick::Off => self.look_off(),
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {

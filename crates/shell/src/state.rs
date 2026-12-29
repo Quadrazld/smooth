@@ -91,6 +91,10 @@ pub enum Menu {
     /// Those there is no room for on the island.
     People,
     Power,
+    /// A song of the queue of Aeri: its place there, and which it is.
+    Song(usize, String),
+    /// The song that Aeri plays.
+    Playing,
     /// The languages to choose from.
     Language,
     Stash(u64),
@@ -292,6 +296,12 @@ pub enum Act {
     PinMusic,
     /// Play a song of the queue of Aeri: its place there, and which it is.
     Jump(usize, String),
+    /// Have it come right after the one that plays.
+    Sooner(usize, String),
+    /// It is dragged by this to another place.
+    Carry(usize, String),
+    /// Put what plays into the queue of Aeri once more: right after this time, or at the end.
+    Again(bool),
     Shuffle,
     Repeat(smooth_core::aeri::Repeat),
     /// Show the songs to come instead of the words.
@@ -561,6 +571,8 @@ pub struct State {
     pub stretching: bool,
     /// The panel of the music stays until the pin is taken out.
     pub pinned: bool,
+    /// A song of the queue that is being dragged to another place.
+    pub lifted: Option<smooth_core::queue::Lift>,
     pub desk: crate::diary::Desk,
     /// Screens where a window has the corner at the top left.
     pub corner_taken: Vec<isize>,
@@ -748,6 +760,7 @@ impl State {
             sheet_by: (0.0, 0.0),
             stretching: false,
             pinned: false,
+            lifted: None,
             desk: Default::default(),
             corner_taken: vec![],
             lamps: Lamps::default(),

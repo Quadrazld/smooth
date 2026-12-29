@@ -912,6 +912,19 @@ impl Page {
             None => Ok(false),
         }
     }
+    /// The box of the list, and how far down it is scrolled.
+    pub fn list(&self) -> Option<(Rect, f32)> {
+        self.body.as_ref().map(|b| (b.area, b.scroll))
+    }
+    /// Something in the list is being dragged: paint it anew, `by` further down.
+    pub fn repaint(&mut self, cx: &Cx, w: &What, by: f32) -> Result<()> {
+        let Some(b) = &mut self.body else { return Ok(()) };
+        if by != 0.0 {
+            b.by_hand = Some(Instant::now());
+            b.go(cx, w, b.scroll + by, None)?;
+        }
+        b.paint(cx, w, true)
+    }
     /// If a point is on the bar of the list: how far below the upper end of the handle it takes hold.
     pub fn grip(&self, x: f32, y: f32) -> Option<f32> {
         let b = self.body.as_ref().filter(|b| b.knob.is_some() && b.area.contains(x, y) && x > b.area.right() - BAR)?;

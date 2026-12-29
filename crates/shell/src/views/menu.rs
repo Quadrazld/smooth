@@ -260,6 +260,14 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::Song(index, id) => {
+            let mut v = vec![i(g::PLAY, "Şimdi çal", Act::Jump(*index, id.clone()))];
+            if st.aeri_says().is_some_and(|a| a.row(*index, id).is_some_and(|n| n > 0)) {
+                v.insert(0, i(g::NEXT, "Sıradaki olarak çal", Act::Sooner(*index, id.clone())));
+            }
+            v
+        }
+        Menu::Playing => vec![i(g::ADD, "Sıraya ekle", Act::Again(false)), i(g::NEXT, "Sıradaki olarak çal", Act::Again(true))],
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![

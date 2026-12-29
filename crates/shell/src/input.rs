@@ -49,6 +49,8 @@ pub enum Grab {
     Sticker(f32, f32, bool),
     /// The bar beside a list, and how far below the upper end of its handle.
     Bar(Slot, f32),
+    /// A song of the queue by its handle.
+    Song,
     /// The panel of the music by its end: where it was pressed, how high the list was, and whether it has moved.
     Stretch(f32, f32, bool),
     /// An app being moved along the bar.
@@ -269,6 +271,15 @@ impl App {
                 let (slot, grip) = (*slot, *grip);
                 self.pull(n, slot, grip, y);
             }
+            Grab::Song => {
+                if let Some(at) = &mut self.lift_at {
+                    at.2 = y;
+                }
+                // Many of these come at once; the next step takes the last.
+                if !self.waiting(Tick::Carry) {
+                    self.after(Tick::Carry, 1);
+                }
+            }
             Grab::Stretch(py, was, moved) => {
                 let (py, was) = (*py, *was);
                 if !*moved && (y - py).abs() <= APP_DRAG {
@@ -418,7 +429,7 @@ impl App {
         win::pointer(match &spot {
             Some(s) if s.role == Role::Field => win::Pointer::Text,
             Some(s) if matches!(s.act, Act::Player) => win::Pointer::Hand,
-            Some(s) if matches!(s.act, Act::Stretch) => win::Pointer::UpDown,
+            Some(s) if matches!(s.act, Act::Stretch | Act::Carry(..)) => win::Pointer::UpDown,
             _ => win::Pointer::Arrow,
         });
         // Pointing chooses in the switcher only after the cursor has moved.
@@ -531,6 +542,8 @@ impl App {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(own_menu(slot)), self.screens[n].m.id, x, y);
+            } else if button == Button::Right && self.on_player(n, slot, x, y) && self.st.aeri_says().is_some_and(|a| a.id.is_some()) {
+                self.open_menu(What::Menu(Menu::Playing), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
             }
@@ -582,6 +595,13 @@ impl App {
             (Act::Diary(d @ crate::diary::Dia::Sticker(..)), Button::Left) => {
                 self.diary(*d);
                 Grab::Sticker(x, y, false)
+            }
+            (Act::Carry(index, id), Button::Left) if self.st.lifted.is_none() => {
+                if self.lift_song(n, slot, *index, id, y) {
+                    Grab::Song
+                } else {
+                    Grab::None
+                }
             }
             (Act::Stretch, Button::Left) => Grab::Stretch(y, crate::views::home::box_height(&self.st, self.screens[n].ctx), false),
             _ => {
@@ -687,6 +707,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Song => self.land_song(true),
             Grab::Sheet { moved, .. } => self.drop_sheet(n, moved),
             Grab::Sticker(_, _, true) => self.drop_sticker(),
             Grab::Stretch(_, _, false) => self.act(Act::Stretch, At { monitor, slot: Slot::Bar(Island::Pill), from: rect(x, y, 0.0, 0.0), x, y }),
@@ -748,6 +769,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Sticker(_, _, true) => self.drop_sticker(),
+            Grab::Song => self.land_song(false),
             Grab::Stretch(..) => self.st.stretching = false,
             Grab::Swipe(..) => self.swiped(),
             Grab::Dial(..) => self.dial_ends(),
@@ -865,6 +887,74 @@ impl App {
             _ => false,
         };
         there && self.st.track.as_ref().is_some_and(|t| t.can_next || t.can_prev || t.can_seek)
+    }
+    /// Whether a point is on the player in the panel of the music.
+    fn on_player(&self, n: usize, slot: Slot, x: f32, y: f32) -> bool {
+        let Some(s) = self.screens[n].surface(slot).filter(|s| s.what == What::Music) else { return false };
+        crate::views::home::card(&self.st).is_some_and(|c| c.contains(x - s.rect.x, y - s.rect.y))
+    }
+    /// How far down the list a point is.
+    fn down_the_list(&self, n: usize, slot: Slot, y: f32) -> Option<f32> {
+        let s = self.screens[n].surface(slot)?;
+        let (area, scroll) = s.page.list()?;
+        Some(y - s.rect.y - area.y + scroll)
+    }
+    /// Take a song of the queue by its handle.
+    fn lift_song(&mut self, n: usize, slot: Slot, index: usize, id: &str, y: f32) -> bool {
+        let Some((from, rows)) = self.st.aeri_says().and_then(|a| Some((a.row(index, id)?, a.next.len()))) else { return false };
+        let Some(down) = self.down_the_list(n, slot, y) else { return false };
+        self.st.lifted = Some(smooth_core::queue::Lift::new(from, rows, crate::views::home::SONG, down));
+        self.lift_at = Some((self.screens[n].input, slot, y, Instant::now()));
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
+        self.after(Tick::Carry, 1);
+        true
+    }
+    /// It is on the pointer or on its way to its place, and the others make way.
+    pub fn carry_song(&mut self) {
+        let held = matches!(self.grab, Grab::Song);
+        let Some((win, slot, y, last)) = self.lift_at else { return };
+        let there = self.index(win).and_then(|n| {
+            let s = self.screens[n].surface(slot).filter(|s| s.what == What::Music)?;
+            let (area, scroll) = s.page.list()?;
+            Some((n, y - s.rect.y - area.y, area.h, scroll))
+        });
+        let Some((n, in_box, high, scroll)) = there.filter(|_| crate::views::home::queue(&self.st)) else { return self.drop_lift() };
+        let dt = last.elapsed().as_secs_f32().min(0.05);
+        let by = if held { smooth_core::queue::drift(in_box, high) * dt } else { 0.0 };
+        let Some(l) = &mut self.st.lifted else { return };
+        if held {
+            l.follow(in_box + scroll + by);
+        }
+        let moving = l.step(dt, self.motion.reduced);
+        let (from, to, landing) = (l.from, l.to(), l.landing());
+        if landing && !moving {
+            self.drop_lift();
+            return self.move_song(from, to);
+        }
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.repaint(cx, &What::Music, by));
+        // At its end the list stands still.
+        let scrolls = by != 0.0 && self.screens[n].surface(slot).and_then(|s| s.page.list()).is_some_and(|l| l.1 != scroll);
+        self.lift_at = Some((win, slot, y, Instant::now()));
+        if moving || scrolls {
+            self.after(Tick::Carry, 8);
+        }
+    }
+    /// It was let go.
+    fn land_song(&mut self, keep: bool) {
+        if let Some(l) = &mut self.st.lifted {
+            l.land(keep);
+            self.after(Tick::Carry, 1);
+        }
+    }
+    /// Show the list as it is again.
+    pub fn drop_lift(&mut self) {
+        (self.st.lifted, self.lift_at) = (None, None);
+        self.cancel(Tick::Carry);
+        if matches!(self.grab, Grab::Song) {
+            self.grab = Grab::None;
+            win::capture(None);
+        }
+        self.dirty |= topic::MEDIA;
     }
     /// The song it would turn to, if the player has one there.
     fn turn(&self, dx: f32) -> Option<smooth_platform::media::Cmd> {
