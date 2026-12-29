@@ -292,6 +292,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Island(Island::Discord),
             }
         }
+        "phone-settings" => {
+            st.cfg.door.on = true;
+            st.phone.at = Some(std::net::SocketAddrV4::new([192, 168, 1, 20].into(), smooth_core::door::PORT));
+            st.phone.key = Some(smooth_core::door::key(&std::array::from_fn(|i| i as u8 * 7)));
+            st.phone.last = vec![(st.now, "Sonraki", true), (st.now - 60, "Anahtar yanlış", false)];
+            What::Settings(Page::Feeds)
+        }
         "logo-20" | "logo-50" | "logo-100" => {
             talk(st, "discord-two");
             let mut l = smooth_core::discord::Logo::new(true, None);

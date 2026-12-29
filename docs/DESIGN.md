@@ -398,7 +398,7 @@ songs to come are there only with Aeri.
 
 ## Night light
 
-The button that shows the desktop can be pulled up for the night light of Windows and down to end it (`Grab::Sky`, `night::Sky`); a click is still the desktop. The moon comes up as the sun leaves, and it is switched
+The button that shows the desktop can be pulled, up or down, to switch the night light of Windows on or off (`Grab::Sky`, `night::Sky`); a click is still the desktop. The moon comes up as the sun leaves, and it is switched
 near either end only, so nothing flickers in the middle. However fast the hand is, the sky takes its time (`Sky::step`): sun and moon change their size, so here the button is painted again for every frame, about two seconds
 long and only then. Then the button keeps the sun or the moon, whichever is so. Windows switches it by itself too, so a thread sleeps until that value changes (`night::watch`). When it ends is up to the plan in the settings of Windows, and is only shown.
 
@@ -424,6 +424,13 @@ this user (DPAPI), and nowhere else: not in the settings, not in a log.
 
 A slider sends at most five levels a second for a light and two and a half for a group, since a group makes the bridge speak to every lamp in it. Those in between are dropped, the last never is. The bridge
 takes 0 for its darkest, so the slider ends at 1 %, and off is only what the switch says.
+
+A phone at home can turn the music and the volume from Apple's Shortcuts (`core/door.rs`, `platform/door.rs`), if that is switched on; otherwise nothing listens. The door is one address: the private one of the network that leads out, port 26550, and never
+all of them. One thread sleeps in `accept` and takes one caller at a time, who has two seconds. It answers nobody but neighbours in the same network, and gives no answer at all to what is not exactly `POST /v1` with that address as `Host` and JSON of at most
+1 KB; anything with an `Origin` is a web page and is dropped. The body is `{"t": time, "c": command, "v": value, "s": signature}`. The key never crosses the network: `inner = SHA256(key|t|c|v)`, `s = SHA256(key|inner)`, in small hex. The time is ISO 8601 with
+its offset and may be 60 seconds off, but not from before the door was opened; a signature counts once. Ten wrong ones in a minute, and that sender is not listened to for ten minutes. The key is 120 bits of chance, kept with DPAPI in `door.bin`.
+Commands are a fixed list (`Do::read`), and the value may stand after the command in `c` instead of in `v`; a link to a song is taken apart and made anew, so what arrives never reaches the shell. None works while Windows is locked. Browsers are left alone (`meant`): neither what plays there is touched or told, nor is one opened. The pill does not repeat what the phone shows of our answer (`echo`). The volume goes no higher than the settings say. The answer is neither signed nor
+encrypted: who controls the network could put another link in it. With `SMOOTH_TEST` the door is on 127.0.0.1:26551 only.
 
 The lights of Govee are spoken to directly, over the LAN API they describe (`core/govee.rs`, `platform/govee.rs`), and only if that is turned on and the panel is open. Smooth asks the group 239.255.255.250 who is there, and
 whoever answers is a card among the rooms. They answer to port 4002 and to no other, so only one program can do this at a time, and Windows may ask whether Smooth may listen. There is no key and no encryption: whoever is in

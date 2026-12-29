@@ -286,6 +286,12 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
+/// Is there a program for this kind of link, such as `spotify`?
+pub fn takes(kind: &str) -> bool {
+    use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_IS_PROTOCOL, ASSOCF_NOTRUNCATE, ASSOCSTR_FRIENDLYAPPNAME};
+    let mut n = 0;
+    unsafe { AssocQueryStringW(ASSOCF_IS_PROTOCOL | ASSOCF_NOTRUNCATE, ASSOCSTR_FRIENDLYAPPNAME, &HSTRING::from(kind), None, None, &mut n) }.is_ok() && n > 1
+}
 /// The same for something that has to start in a certain folder.
 pub fn run_in(target: &str, args: &str, dir: &str) -> bool {
     if !std::path::Path::new(dir).is_dir() {

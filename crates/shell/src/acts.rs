@@ -161,20 +161,7 @@ impl App {
                 self.after(Tick::Windows, 200);
             }
 
-            Act::Media(c) => {
-                if c == media::Cmd::Toggle {
-                    // Do not wait for the player to answer.
-                    if let Some(t) = &mut self.st.track {
-                        (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
-                        self.dirty |= topic::MEDIA;
-                    }
-                }
-                self.sides(c);
-                let _ = self.to.media.send(c);
-                if matches!(c, media::Cmd::Next | media::Cmd::Prev) {
-                    self.goes_on();
-                }
-            }
+            Act::Media(c) => self.media(c),
             Act::Lyrics(n) => {
                 let w = &mut self.st.words;
                 match (&w.search, w.song.first()) {
@@ -408,6 +395,9 @@ impl App {
                 self.pair_hue();
             }
             Act::HueForget => self.forget_hue(),
+            Act::DoorKey(show) => self.show_key(show),
+            Act::DoorCopy => self.copy_key(),
+            Act::DoorNew => self.new_key(),
             Act::DiscordAsk => {
                 self.commit_field();
                 self.ask_discord();
@@ -757,6 +747,21 @@ impl App {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
             tray::click(&t, c, x, y, RECT { left, top, right, bottom });
+        }
+    }
+    /// Have the player do something.
+    pub fn media(&mut self, c: media::Cmd) {
+        if c == media::Cmd::Toggle {
+            // Do not wait for the player to answer.
+            if let Some(t) = &mut self.st.track {
+                (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                self.dirty |= topic::MEDIA;
+            }
+        }
+        self.sides(c);
+        let _ = self.to.media.send(c);
+        if matches!(c, media::Cmd::Next | media::Cmd::Prev) {
+            self.goes_on();
         }
     }
     pub fn copy(&self, t: &str) -> bool {

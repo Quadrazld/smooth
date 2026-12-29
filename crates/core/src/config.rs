@@ -237,6 +237,7 @@ pub struct Config {
     pub rates: RatesCfg,
     pub hue: HueCfg,
     pub govee: GoveeCfg,
+    pub door: DoorCfg,
     pub lights: LightsCfg,
     pub discord: DiscordCfg,
     pub diary: DiaryCfg,
@@ -605,6 +606,20 @@ pub struct GoveeCfg {
     pub addresses: String,
 }
 
+/// What a phone at home may do here. The key is not in this file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DoorCfg {
+    pub on: bool,
+    /// As loud as it can get from there, in hundredths.
+    pub loudest: u8,
+}
+impl Default for DoorCfg {
+    fn default() -> DoorCfg {
+        DoorCfg { on: false, loudest: 60 }
+    }
+}
+
 /// The cards of the panel of lights in their order. They are learned from what the panel finds, and stay when a light is away for a while.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -851,6 +866,7 @@ impl Config {
             rates: section(&t, "rates"),
             hue: section(&t, "hue"),
             govee: section(&t, "govee"),
+            door: section(&t, "door"),
             discord: section(&t, "discord"),
             diary: section(&t, "diary"),
             ai: section(&t, "ai"),
@@ -892,6 +908,7 @@ impl Config {
         self.actions.retain(|a| !a.app.is_empty() && !a.label.is_empty() && !a.run.is_empty() && seen.insert((a.app.to_lowercase(), a.label.clone())));
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.discord.seconds = self.discord.seconds.clamp(2, 30);
+        self.door.loudest = self.door.loudest.clamp(5, 100);
         // Whatever else was put here, such as the secret next to it on Discord's page, is not kept.
         self.discord.client_id = crate::discord::id(&self.discord.client_id).unwrap_or("").to_owned();
         self.discord.rooms = crate::discord::Door::sound(&self.discord.rooms);

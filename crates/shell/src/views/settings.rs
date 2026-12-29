@@ -285,6 +285,35 @@ fn diary(l: &mut List) {
 }
 
 /// The voice channel at Discord: the island, what lets us in, and what is said there.
+fn phone(l: &mut List) {
+    let st = l.ui.st;
+    let (cfg, p) = (&st.cfg.door, &st.phone);
+    l.section("Telefondan kumanda (iPhone Kestirmeler)");
+    l.toggle("Telefondan kumanda", "Ev ağındaki telefonun müziği ve sesi yönetir", cfg.on, |c| c.door.on ^= true);
+    if !cfg.on {
+        l.note("Kapalıyken hiçbir şey dinlenmez. İlk açışta Windows güvenlik duvarı sorarsa izin ver, yoksa telefon ulaşamaz.");
+        return;
+    }
+    match p.at {
+        Some(at) => drop(l.row(&format!("http://{at}/v1"), "Kestirmeye yazılacak adres", 0.0)),
+        None => drop(l.row("Kapalı", p.said, 0.0)),
+    }
+    match &p.key {
+        Some(k) => l.button(k, "Telefona aynen, küçük harfle ve çizgileriyle yaz", "Gizle", Act::DoorKey(false)),
+        None => l.button("Anahtar", "Bu bilgisayarda şifreli durur, ağa gönderilmez", "Göster", Act::DoorKey(true)),
+    }
+    l.button("Anahtarı kopyala", "Kopyalama geçmişine yazılmaz", "Kopyala", Act::DoorCopy);
+    l.button("Yeni anahtar", "Eskisi hemen geçersiz olur, telefona yenisini yazman gerekir", "Değiştir", Act::DoorNew);
+    l.pick("Telefondan en yüksek ses", "", picks!(cfg.loudest, door.loudest; "%40" => 40, "%60" => 60, "%80" => 80, "%100" => 100));
+    if p.last.is_empty() {
+        l.row("Son istekler", "Henüz istek gelmedi", 0.0);
+    }
+    for (at, what, ok) in &p.last {
+        l.row(what, &format!("{} · {}", st.clock(minutes(smooth_platform::util::to_local(*at))), if *ok { "yapıldı" } else { "yapılmadı" }), 0.0);
+    }
+    l.note("Yalnızca aynı ağdan ve anahtarı bilen istekler kabul edilir; bilgisayar kilitliyken hiçbiri çalışmaz. Anahtarı kimseyle paylaşma. Bağlantı şifreli değildir: ağdaki biri şarkı adını görebilir ama komut veremez. Modemde port açma.");
+}
+
 fn discord(l: &mut List) {
     use smooth_core::discord::Status;
     let st = l.ui.st;
@@ -694,6 +723,7 @@ fn rows(l: &mut List, p: Page) {
             l.field("Işıkların IP adresleri", if odd { "Böyle olmalı: 192.168.1.23, 192.168.1.24" } else { "Boş kalabilir. Işık bulunamazsa yaz, virgülle ayır" }, Field::Govee, "192.168.1.23");
             l.note("Adres Govee Home'da ışığın ayarlarında, LAN Control ya da Wi-Fi bölümünde yazar; orada yoksa modemin bağlı cihazlar listesinde. Model numarası gerekmez, ışık kendisi söyler.");
             l.note("Işıklar paneli açıkken ev ağında aranır; hesap gerekmez, internete çıkmaz. Windows güvenlik duvarı ilk seferde sorarsa özel ağlar için izin ver, yoksa ışıkların yanıtı gelemez. Govee'nin yerel bağlantısı şifresizdir: ağdaki her cihaz bu ışıkları yönetebilir.");
+            phone(l);
             discord(l);
         }
         Page::Privacy => {

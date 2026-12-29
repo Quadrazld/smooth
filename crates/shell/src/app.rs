@@ -69,6 +69,8 @@ pub enum Tick {
     Carry,
     /// The pinned panel is back over its place, and closes.
     Unpin,
+    /// Aeri had time enough for the song from the phone.
+    Sent,
     /// The pill goes back to the song that plays.
     Peek,
     /// Nobody turns the volume of the player any more.
@@ -145,6 +147,9 @@ const GIVE_BACK: u32 = 3;
 /// Where the key to the lights is, encrypted by Windows.
 const HUE_KEY: &str = "hue.bin";
 const DISCORD_KEY: &str = "discord.bin";
+const DOOR_KEY: &str = "door.bin";
+/// So many of the last things a phone asked for are shown.
+const ASKED: usize = 5;
 /// Who speaks is painted at most this often.
 const VOICES: Duration = Duration::from_millis(200);
 /// For so long what was changed here counts more than what the bridge says.
@@ -292,6 +297,15 @@ pub struct App {
     hue_number: u32,
     govee: Option<os::govee::Line>,
     govee_number: u32,
+    /// The door for the phone, and its number.
+    door: Option<os::door::Line>,
+    door_number: u32,
+    /// It could not be opened, and nothing has changed since.
+    door_stuck: bool,
+    /// When somebody last knocked.
+    door_heard: Option<Instant>,
+    /// A song from the phone on its way to Aeri, and how far that is.
+    sent: Option<(String, Sent)>,
     /// What was changed here, and when: what the bridge says of that is late for a moment.
     hue_turned: Vec<(smooth_core::hue::Target, Instant)>,
     /// The line to Discord, and its number.
@@ -407,6 +421,14 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
 
+/// How far a song from the phone has come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Sent {
+    Waiting,
+    Queued,
+    Called,
+}
+
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
@@ -489,6 +511,11 @@ impl App {
             hue_number: 0,
             govee: None,
             govee_number: 0,
+            door: None,
+            door_number: 0,
+            door_stuck: false,
+            door_heard: None,
+            sent: None,
             hue_turned: vec![],
             discord: None,
             discord_number: 0,
@@ -639,6 +666,196 @@ impl App {
         self.hue_number = self.hue_number.wrapping_add(1);
         let (n, link) = (self.hue_number, std::sync::Mutex::new(self.link.clone()));
         self.hue = Some(os::hue::open(at, secret, std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Hue(n, h)))));
+    }
+    /// The door for the phone is open as long as the settings say so, and at the address this computer has now.
+    fn follow_door(&mut self) {
+        if self.st.phone.key.is_some() && !matches!(self.panel(), Some(What::Settings(_))) {
+            self.st.phone.key = None;
+        }
+        if !self.st.cfg.door.on {
+            if self.door.take().is_some() || self.door_stuck {
+                (self.st.phone, self.door_stuck, self.sent) = (Phone::default(), false, None);
+                self.dirty |= topic::VIEW;
+            }
+        } else if self.door.is_none() && !self.door_stuck {
+            let opened = self.open_door();
+            self.door_stuck = opened.is_err();
+            self.st.phone.said = opened.err().unwrap_or("");
+            self.st.phone.at = self.door.as_ref().map(|d| std::net::SocketAddrV4::new(d.at.own, d.at.port));
+            self.dirty |= topic::VIEW;
+        }
+    }
+    fn open_door(&mut self) -> std::result::Result<(), &'static str> {
+        let at = os::door::place().ok_or("Ev ağı bulunamadı")?;
+        let key = self.door_key().ok_or("Anahtar okunamadı ya da saklanamadı. Yeni anahtar yap")?;
+        self.door_number = self.door_number.wrapping_add(1);
+        let (n, link) = (self.door_number, std::sync::Mutex::new(self.link.clone()));
+        let post = std::sync::Arc::new(move |h| link.lock().unwrap().send(Msg::Door(n, h)));
+        self.door = Some(os::door::open(at, key, post).ok_or("Kapı açılamadı, başka bir program bu adresi kullanıyor olabilir")?);
+        Ok(())
+    }
+    /// The one that is kept, or a first one. One that cannot be read stays, so that nobody wonders why the phone is not let in any more.
+    fn door_key(&self) -> Option<String> {
+        match std::fs::read(file(DOOR_KEY)) {
+            Ok(b) => os::door::unlock(&b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let k = os::door::new_key()?;
+                store::write_atomic(&file(DOOR_KEY), &os::door::lock(&k)?).ok()?;
+                Some(k)
+            }
+            Err(_) => None,
+        }
+    }
+    pub fn show_key(&mut self, show: bool) {
+        self.st.phone.key = if show { self.door_key() } else { None };
+        self.dirty |= topic::VIEW;
+    }
+    pub fn copy_key(&mut self) {
+        let done = self.door_key().is_some_and(|k| self.run.hands_off || os::clipboard::write_quietly(self.link_host(), &k));
+        let (title, body) = if done { ("Anahtar kopyalandı", "Kopyalama geçmişine yazılmadı") } else { ("Anahtar kopyalanamadı", "Yeniden dene") };
+        self.say(title, body);
+    }
+    pub fn new_key(&mut self) {
+        // The old one ends first: it is not to be good for anything if the new one cannot be kept.
+        self.door = None;
+        let gone = std::fs::remove_file(file(DOOR_KEY));
+        if gone.is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+            (self.door_stuck, self.st.phone.at, self.st.phone.said) = (true, None, "Eski anahtar silinemedi, yeniden dene");
+            self.dirty |= topic::VIEW;
+            return;
+        }
+        self.door_stuck = false;
+        self.show_key(true);
+        self.follow_door();
+    }
+    /// The computer may be in another network now, or in one at last.
+    fn move_door(&mut self) {
+        if self.st.cfg.door.on && os::door::place().map(|p| (p.own, p.port)) != self.door.as_ref().map(|d| (d.at.own, d.at.port)) {
+            self.door = None;
+            self.door_stuck = false;
+        }
+    }
+    fn door_said(&mut self, h: os::door::Heard) {
+        use os::door::Heard;
+        let (what, ok) = match h {
+            Heard::Asked(d, back) => {
+                let a = self.phone_asks(&d);
+                let ok = a.ok;
+                let _ = back.send(a);
+                (d.name(), ok)
+            }
+            Heard::Refused(no) => (no.said(), false),
+            Heard::Closed => {
+                (self.door, self.door_stuck) = (None, true);
+                (self.st.phone.at, self.st.phone.said) = (None, "Kapı kapandı. Kapatıp yeniden aç");
+                self.dirty |= topic::VIEW;
+                return;
+            }
+        };
+        self.door_heard = Some(Instant::now());
+        self.st.phone.last.insert(0, (util::now(), what, ok));
+        self.st.phone.last.truncate(ASKED);
+        if matches!(self.panel(), Some(What::Settings(_))) {
+            self.dirty |= topic::VIEW;
+        }
+    }
+    fn phone_asks(&mut self, d: &smooth_core::door::Do) -> smooth_core::door::Answer {
+        use smooth_core::door::{elsewhere, loudness, Answer, Do, Song};
+        const NONE: &str = "Spotify, Aeri ya da Apple Music çalmıyor";
+        let yes = |s: &str| Answer::said(true, s);
+        match d {
+            Do::Status => {
+                let Some(t) = self.st.track.as_ref().filter(|t| !smooth_core::song::browser(&t.app)) else { return Answer::said(false, NONE) };
+                let id = self.st.aeri_says().filter(|a| a.is(&t.title, &t.artist)).and_then(|a| a.id.as_deref());
+                let say = [t.artist.as_str(), t.title.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" - ");
+                Answer { ok: true, say, title: t.title.clone(), artist: t.artist.clone(), url: elsewhere(&t.app, id, &t.title, &t.artist) }
+            }
+            Do::Toggle | Do::Play | Do::Pause | Do::Next | Do::Previous => {
+                let shown = self.st.track.as_ref().map(|t| t.app.clone());
+                let all: Vec<_> = self.st.players.iter().map(|p| (p.app.as_str(), p.playing)).collect();
+                let Some(p) = smooth_core::door::meant(shown.as_deref(), &all).map(|i| self.st.players[i].clone()) else { return Answer::said(false, NONE) };
+                let ours = shown.as_ref() == Some(&p.app);
+                // What is on show is known sooner than what Windows says of all of them.
+                let playing = self.st.track.as_ref().filter(|_| ours).map_or(p.playing, |t| t.playing);
+                use media::Button;
+                let (cmd, button, say) = match d {
+                    Do::Play if playing => return yes("Zaten çalıyor"),
+                    Do::Pause if !playing => return yes("Zaten duruyor"),
+                    Do::Next if !p.can_next => return Answer::said(false, "Sonraki şarkı yok"),
+                    Do::Previous if !p.can_prev => return Answer::said(false, "Önceki şarkı yok"),
+                    Do::Next => (media::Cmd::Next, Button::Next, "Sonraki şarkı"),
+                    Do::Previous => (media::Cmd::Prev, Button::Previous, "Önceki şarkı"),
+                    _ if playing => (media::Cmd::Toggle, Button::Pause, "Duraklatıldı"),
+                    _ => (media::Cmd::Toggle, Button::Play, "Çalıyor"),
+                };
+                if ours {
+                    self.media(cmd);
+                } else {
+                    // The pill goes on with what the phone has just turned.
+                    let _ = self.to.media.send(media::Cmd::Show(p.key));
+                    let _ = self.to.media.send(media::Cmd::Preview(p.key, button));
+                }
+                yes(say)
+            }
+            Do::Louder | Do::Quieter | Do::Volume(_) => {
+                let now = self.st.sound.volume;
+                match loudness(now, d, self.st.cfg.door.loudest) {
+                    Some(to) => self.volume(((to - now) * 100.0).round() as i32),
+                    None if *d == Do::Louder => return yes("Telefondan izin verilen en yüksek ses bu"),
+                    None => {}
+                }
+                yes(&format!("Ses %{:.0}", self.st.sound.volume * 100.0))
+            }
+            Do::Mute => {
+                let muted = !self.st.sound.muted;
+                let _ = self.to.audio.send(audio::Cmd::ToggleMute);
+                yes(if muted { "Ses kapandı" } else { "Ses açıldı" })
+            }
+            Do::Song(Song::YouTube(id)) if self.st.cfg.home.aeri => {
+                self.sent = Some((id.clone(), Sent::Waiting));
+                self.later(Tick::Sent, 8000);
+                // It had given up before; the song is a reason to try once more.
+                if self.aeri_gone {
+                    self.aeri = None;
+                }
+                self.send_song();
+                yes("Aeri'ye gönderildi")
+            }
+            Do::Song(s) => match s.address() {
+                Some((kind, to)) if util::takes(kind) => {
+                    util::thread("open", move || _ = util::open(&to));
+                    yes("Bilgisayarda açılıyor")
+                }
+                Some(("spotify", _)) => Answer::said(false, "Bilgisayarda Spotify yok"),
+                Some(_) => Answer::said(false, "Bilgisayarda Apple Music yok"),
+                None => Answer::said(false, "Aeri ayarlardan kapalı"),
+            },
+        }
+    }
+    /// A song goes into the queue of Aeri after the one that plays, and once it is there Aeri goes to it.
+    fn send_song(&mut self) {
+        let (Some((id, how)), Some(a)) = (&self.sent, &self.st.aeri) else { return };
+        if a.id.as_ref() == Some(id) {
+            self.sent = None;
+            self.cancel(Tick::Sent);
+            return;
+        }
+        let row = a.next.iter().find(|n| n.id == *id).map(|n| n.index);
+        let (say, now) = match (how, row) {
+            (Sent::Waiting, _) => (smooth_core::aeri::enqueue(id, true), Sent::Queued),
+            (Sent::Queued, Some(i)) => (smooth_core::aeri::jump(i, id), Sent::Called),
+            _ => return,
+        };
+        self.tell_aeri(say);
+        if let Some(s) = &mut self.sent {
+            s.1 = now;
+        }
+    }
+    /// Aeri is not there, or did not take it. One that is in its queue stays there; no browser opens in its place.
+    fn song_not_taken(&mut self) {
+        self.cancel(Tick::Sent);
+        let Some((_, how)) = self.sent.take() else { return };
+        self.say("Telefondan gelen şarkı açılamadı", if how == Sent::Waiting { "Aeri açık değil" } else { "Aeri şarkıyı çalmadı" });
     }
     /// The same for the lights of Govee, which are looked for each time.
     fn follow_govee(&mut self) {
@@ -980,7 +1197,7 @@ impl App {
         let there = |s: &Overlay| matches!(s.side, Side::Here | Side::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some();
         let pill = self.visible && self.st.pill() == Pill::Media && self.screens.iter().any(there);
         let card = self.visible && self.sees_music();
-        let wanted = self.st.aeri_plays() && (pill || card || self.waiting(Tick::Mixer));
+        let wanted = self.st.aeri_plays() && (pill || card || self.waiting(Tick::Mixer)) || self.sent.is_some();
         // Opening the card is a reason to try once more.
         if card && !std::mem::replace(&mut self.aeri_card, card) && self.aeri_gone {
             self.aeri = None;
@@ -1067,6 +1284,9 @@ impl App {
             // The line stays when it has given up, so that nobody tries again before the card is opened anew.
             Heard::Lost | Heard::GaveUp => {
                 self.aeri_gone = h == Heard::GaveUp;
+                if self.sent.is_some() {
+                    self.song_not_taken();
+                }
                 // Nobody knows whether it obeyed. Rather too quiet than too loud.
                 self.aeri_before = None;
                 None
@@ -1082,6 +1302,7 @@ impl App {
             self.dirty |= topic::MEDIA | topic::SOUND | if self.st.volume_of.is_some() { topic::PILL } else { 0 };
             self.words_of_aeri();
         }
+        self.send_song();
         self.one_volume();
         // The wheel was turned before anything was known.
         if self.player_steps != 0 && (self.aeri_gone || self.st.aeri_volume().is_some()) {
@@ -1340,6 +1561,7 @@ impl App {
         self.follow_aeri();
         self.follow_hue();
         self.follow_govee();
+        self.follow_door();
         self.follow_discord();
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -1383,6 +1605,7 @@ impl App {
             Tick::Wind => self.wind(),
             Tick::Carry => self.carry_song(),
             Tick::Unpin => self.unpin(),
+            Tick::Sent => self.song_not_taken(),
             Tick::Peek => {
                 self.st.peek = None;
                 self.dirty |= topic::PILL;
@@ -1923,6 +2146,11 @@ impl App {
                     self.govee_said(h);
                 }
             }
+            Msg::Door(n, h) => {
+                if self.door.is_some() && n == self.door_number {
+                    self.door_said(h);
+                }
+            }
             Msg::Discord(n, h) => {
                 if self.discord.is_some() && n == self.discord_number {
                     self.discord_said(h);
@@ -1972,6 +2200,7 @@ impl App {
                     st.net = n;
                     self.dirty |= topic::NET;
                 }
+                self.move_door();
             }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
@@ -2970,6 +3199,7 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                self.move_door();
                 self.st.asked_online = smooth_platform::web::log();
                 let c = &self.st.cfg;
                 for (f, t) in [
@@ -3144,7 +3374,7 @@ impl App {
         let text = format!("{}\n{}", n.title, n.body);
         let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
         self.said = (text, Instant::now());
-        if again || self.told_by_shot(&n.aumid) {
+        if again || self.told_by_shot(&n.aumid) || smooth_core::door::echo(&n.aumid, self.door_heard.map(|t| t.elapsed().as_secs_f32())) {
             return;
         }
         // The agents of T3 Code are told about by `agents`, which knows the thread.

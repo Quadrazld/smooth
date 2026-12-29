@@ -8,6 +8,7 @@ pub mod apps;
 pub mod audio;
 pub mod clipboard;
 pub mod discord;
+pub mod door;
 pub mod files;
 pub mod ghub;
 pub mod govee;

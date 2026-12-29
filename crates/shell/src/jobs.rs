@@ -70,6 +70,8 @@ pub enum Msg {
     /// From the line to the bridge with that number.
     Hue(u32, os::hue::Heard),
     Govee(u32, os::govee::Heard),
+    /// From the door for the phone with that number.
+    Door(u32, os::door::Heard),
     Discord(u32, os::discord::Heard),
     /// A headset said something by itself.
     Headset(String, smooth_core::battery::Event),

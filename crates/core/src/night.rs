@@ -96,7 +96,7 @@ pub fn ends(settings: &[u8]) -> Option<i64> {
     Some(if (set, rise) == (0, 0) { end } else { rise })
 }
 
-/// The sky behind a button that is pulled up for the night and down for the day. It takes its time, however fast it is pulled.
+/// The sky behind a button that is pulled, up or down, to change between day and night. It takes its time, however fast it is pulled.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sky {
     /// What is seen: 0 is day, 1 is night.
@@ -104,6 +104,8 @@ pub struct Sky {
     speed: f32,
     /// Where the hand is, on the same scale.
     hand: f32,
+    /// Which way leads on to the other: 1 is up.
+    way: f32,
     was: bool,
     pub on: bool,
     /// When it ends by itself.
@@ -119,21 +121,26 @@ impl Sky {
     const FAST: f32 = 0.55;
     pub fn new(on: bool, until: Option<i64>) -> Sky {
         let up = on as u8 as f32;
-        Sky { up, speed: 0.0, hand: up, was: on, on, until, tell: false, told: 0.0 }
+        Sky { up, speed: 0.0, hand: up, way: 1.0, was: on, on, until, tell: false, told: 0.0 }
     }
     /// Taken hold of again while `old` was still to be seen.
     pub fn after(self, old: Option<Sky>) -> Sky {
         old.map_or(self, |o| Sky { up: o.up, speed: o.speed, tell: o.tell, told: o.told, ..self })
     }
-    /// Pulled up by `dy`: whether it was switched by that. Around the middle nothing changes, or the whole screen would flicker.
+    /// Pulled up by `dy`: whether it was switched by that. Whichever way it goes from where it rests leads to the other one, and back leads
+    /// back. Around the middle nothing changes, or the whole screen would flicker.
     pub fn pull(&mut self, dy: f32) -> bool {
-        self.hand = (self.hand + dy / Self::LONG).clamp(0.0, 1.0);
+        if dy != 0.0 && self.on == self.was && self.hand == self.on as u8 as f32 {
+            self.way = if (dy > 0.0) != self.on { 1.0 } else { -1.0 };
+        }
+        self.hand = (self.hand + dy * self.way / Self::LONG).clamp(0.0, 1.0);
         let on = if self.on { self.hand > 0.3 } else { self.hand >= 0.7 };
         std::mem::replace(&mut self.on, on) != on
     }
     /// Let go: it goes where it is nearer to what is so.
     pub fn rest(&mut self) {
         self.hand = self.on as u8 as f32;
+        self.was = self.on;
     }
     /// Once it is switched it goes all the way.
     fn goal(&self) -> f32 {
@@ -225,6 +232,19 @@ mod tests {
         assert!(!s.pull(30.0) && s.pull(10.0) && !s.pull(-20.0) && !s.pull(500.0) && s.on);
         s.rest();
         assert!(s.pull(-40.0) && !s.on);
+    }
+    #[test]
+    fn either_way_leads_to_the_other() {
+        for on in [false, true] {
+            for dy in [10.0, -10.0] {
+                let mut s = Sky::new(on, None);
+                let turns: Vec<_> = (0..12).filter(|_| s.pull(dy)).collect();
+                assert!(turns.len() == 1 && s.on != on, "{on} {dy}");
+                assert!((0..12).filter(|_| s.pull(-dy)).count() >= 1, "back again without letting go");
+                let mut s = Sky::new(on, None);
+                assert!(!s.pull(dy) && !s.pull(-dy) && s.on == on, "hardly moved");
+            }
+        }
     }
     #[test]
     fn the_sky_takes_its_time() {

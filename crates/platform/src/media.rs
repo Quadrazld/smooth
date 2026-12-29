@@ -86,6 +86,8 @@ pub enum Cmd {
     /// Follow the next app that has something to play.
     Other,
     Players,
+    /// Follow this one, as `Player::key` calls it.
+    Show(u64),
     Preview(u64, Button),
 }
 
@@ -303,7 +305,12 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
                 picked = Some(name(&all[(at + 1) % all.len()]));
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
+            if let Cmd::Show(key) = cmd {
+                if let Some(p) = transports.iter().find(|p| p.key == key && only.is_none()) {
+                    picked = Some(p.app.clone());
+                }
+            }
+            if matches!(cmd, Cmd::Sessions | Cmd::Other | Cmd::Show(_)) || watch.is_none() {
                 let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok().filter(|_| only.is_none()));
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {

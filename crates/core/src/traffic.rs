@@ -120,6 +120,7 @@ pub fn home(c: &Config, shown: Shown) -> Vec<Row> {
     vec![
         row("Philips Hue", if hue.is_empty() { "köprün" } else { hue }, "ışıklar ayarlanırken", shown.lights && !hue.is_empty()),
         row("Govee", "ev ağındaki ışıklar", "ışıklar ayarlanırken", shown.lights && c.govee.on),
+        row("Telefondan kumanda", "ev ağındaki telefonun buraya bağlanır", "sen kullandıkça", c.door.on),
         row("Discord uygulaması", "bu bilgisayar", "ada açıkken", shown.discord && !c.discord.client_id.is_empty()),
         row("Aeri", "bu bilgisayar", "müzik çalarken", c.home.aeri),
         row("Logitech G HUB", "bu bilgisayar", "5 dakikada bir", shown.battery),

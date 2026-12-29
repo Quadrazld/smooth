@@ -179,6 +179,7 @@ address and when it last connected:
 | Song lyrics | artist, title and length of the song that is playing, to [Unison](https://unison.betterlyrics.org) and, if it does not have them, to [LRCLIB](https://lrclib.net); only for the players you choose. In a browser that is every video of up to 15 minutes With Aeri, the words it keeps on this computer are read first, and then nobody is asked |
 | Covers of the queue | which small pictures are wanted, to the servers of Google they are on (`yt3.googleusercontent.com`, `lh3.googleusercontent.com`, `i.ytimg.com`), with Aeri only, and only for songs in sight that Aeri has not shown yet. They are kept on this computer, 200 MB at most |
 | Philips Hue | what you do to your lights, to the bridge in your own network whose address you type, while the panel of the *Işıklar* island is open or its button is pulled; nothing beyond it |
+| Phone remote | nothing leaves by itself. If you switch it on, a phone in your own network that has the key can turn the music and the volume, and is told the song that is playing. That talk is signed but not encrypted. Nothing listens while it is off. [How to set it up](docs/iphone-kestirmeler.md) (Turkish) |
 | Discord | nothing about you; only the permission you gave is fetched and renewed once a week at discord.com, while the *Discord* island is on. The rest is talk with the Discord program on this computer |
 | New versions | the version you have, to GitHub, when you press the button or switch it on |
 | Calendars | the `.ics` addresses you add |

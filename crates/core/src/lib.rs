@@ -10,6 +10,7 @@ pub mod config;
 pub mod date;
 pub mod diary;
 pub mod discord;
+pub mod door;
 pub mod edit;
 pub mod feeds;
 pub mod ghub;

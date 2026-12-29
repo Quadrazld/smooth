@@ -317,6 +317,12 @@ pub enum Act {
     LightTint(smooth_core::hue::Target, smooth_core::tint::Tint),
     HuePair,
     HueForget,
+    /// Show the key for the phone, or hide it.
+    DoorKey(bool),
+    /// Copy it, so that no history of what was copied has it.
+    DoorCopy,
+    /// Another key: the one phones have is good for nothing any more.
+    DoorNew,
     DiscordAsk,
     DiscordForget,
     /// Go to Discord with this address, or put its window away if one is looking at it.
@@ -402,6 +408,19 @@ impl Lamps {
         }
         self.home.iter().chain(&self.govee).find_map(|h| h.state(t))
     }
+}
+
+/// The door for a phone at home.
+#[derive(Clone, Debug, Default)]
+pub struct Phone {
+    /// Where it is, while it is open.
+    pub at: Option<std::net::SocketAddrV4>,
+    /// Only while it is shown in the settings.
+    pub key: Option<String>,
+    /// Why it is not open, for the settings.
+    pub said: &'static str,
+    /// What was asked for last, the newest first: when, what, and whether it was done.
+    pub last: Vec<(i64, &'static str, bool)>,
 }
 
 /// The voice channel one is in at Discord.
@@ -648,6 +667,7 @@ pub struct State {
     /// Whose volume the pill shows; `None` for that of the computer.
     pub volume_of: Option<String>,
     pub lamps: Lamps,
+    pub phone: Phone,
     pub voice: Voice,
     /// What Aeri says, while we are connected to it.
     pub aeri: Option<smooth_core::aeri::Snapshot>,
@@ -776,6 +796,7 @@ impl State {
             desk: Default::default(),
             corner_taken: vec![],
             lamps: Lamps::default(),
+            phone: Phone::default(),
             voice: Voice::default(),
             aeri: None,
             tray: vec![],
