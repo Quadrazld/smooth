@@ -289,7 +289,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     .collect();
             }
             if let Cmd::Preview(key, button) = cmd {
-                if let Some(p) = transports.iter().find(|p| p.key == key) {
+                if let Some(p) = transports.iter().find(|p| p.key == key && only.as_ref().is_none_or(|o| *o == p.app)) {
                     let _ = p.press(button);
                 }
             }

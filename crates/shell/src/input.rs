@@ -431,10 +431,18 @@ impl App {
     }
 
     /// The pointer is at a point of screen `n`, or has left it.
+    /// The pill gets as wide as it likes again once the pointer has left it and the volume is not shown any more.
+    pub fn loosen_pill(&mut self, pointed: bool) {
+        if !pointed && !self.st.kept_wide.is_empty() && self.st.volume_until.is_none_or(|t| t <= Instant::now()) {
+            self.st.kept_wide.clear();
+            self.dirty |= topic::VIEW | topic::PILL;
+        }
+    }
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
+        self.loosen_pill(matches!(hit, Some((_, Slot::Bar(Island::Pill | Island::Status), _))));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
@@ -1218,6 +1226,9 @@ impl App {
         let Some((what, r)) = self.screens[n].surface(slot).map(|s| (s.what.clone(), s.rect)) else { return };
         let player = what == What::Music && crate::views::home::card(&self.st).is_some_and(|c| c.contains(x - r.x, y - r.y));
         if player || matches!(what, What::Island(Island::Pill | Island::Status)) {
+            if !player && self.st.kept_wide.is_empty() {
+                self.st.kept_wide = self.screens.iter().filter_map(|s| Some((s.m.id, s.island(Island::Pill)?.w))).collect();
+            }
             // Fine wheels send many small steps.
             self.turned += delta;
             let steps = self.turned / WHEEL_STEP;
@@ -1300,6 +1311,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Music if self.st.finding => Some(Field::Find),
             What::Settings(_) => Some(Field::Settings),
             What::Diary if self.st.desk.room == crate::diary::Room::Open && !self.st.desk.flying => Some(Field::Leaf(self.st.desk.leaf)),
             _ => None,
@@ -1444,6 +1456,12 @@ impl App {
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),
+            Field::Find if self.st.draft(f).trim().chars().count() < 2 => {
+                self.cancel(Tick::Songs);
+                (self.st.hits, self.st.seeking) = (None, None);
+                self.dirty |= topic::VIEW;
+            }
+            Field::Find => self.later(Tick::Songs, 250),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
             Field::Leaf(i) => self.leaf_edited(i),
@@ -1469,7 +1487,7 @@ impl App {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Settings) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::Find) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);

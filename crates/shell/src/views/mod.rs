@@ -88,25 +88,26 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | SONG | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Clock) => CLOCK | TIMER | MEDIA,
-        What::Island(I::Status) => TIMER | MEDIA | PAYMENTS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Clock) => CLOCK | TIMER | MEDIA | BATTERIES,
+        What::Island(I::Status) => BATTERIES | TIMER | MEDIA | PAYMENTS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::Diary) => 0,
         What::Island(I::ShowDesktop) => LAMPS,
         What::Island(I::Lights) => LAMPS,
         What::Widget(I::Lights) => LAMPS | VIEW,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
-        What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
-        What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
+        What::Island(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS,
+        What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::Battery) => BATTERIES,
+        What::Island(I::Timer) | What::Widget(I::Timer) => TIMER,
         What::Island(I::Discord) => VOICE | ICONS,
         What::Island(I::Rates) | What::Widget(I::Rates) => RATES,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Music => MEDIA | LYRICS | SOUND | ICONS | VIEW,
+        What::Music => MEDIA | LYRICS | SOUND | ICONS | VIEW | EDIT,
         What::Home => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -182,7 +183,9 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         // Another song begins at the top of its words again.
-        What::Music => ("music".into(), format!("{}{}", home::queue(st), st.track.as_ref().map_or("", |t| t.title.as_str()))),
+        What::Music => {
+            ("music".into(), format!("{}{}{:?}{}", home::queue(st), home::lists(st), home::finding(st).then(|| st.hits.as_ref().map(|f| &f.0)), st.track.as_ref().map_or("", |t| t.title.as_str())))
+        }
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),

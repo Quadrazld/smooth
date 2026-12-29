@@ -28,7 +28,8 @@ fn timer_file() -> PathBuf {
 pub fn keep(off: Option<&Plan>, timer: Option<KeptTimer>) -> bool {
     let saved = |r: std::io::Result<()>| r.is_ok();
     let off = off.is_some_and(|p| saved(store::save(&off_file(), &(p.at, util::now()))));
-    let runs = timer.as_ref().is_some_and(|t| !t.paused);
+    // A stopwatch goes by the clock, so nobody has to wait for it.
+    let runs = timer.as_ref().is_some_and(|t| !t.paused && t.total > 0);
     timer.is_some_and(|t| saved(store::save(&timer_file(), &t))) && runs || off
 }
 /// Take it back.
@@ -82,7 +83,7 @@ pub fn wait(pid: u32, trial: bool) {
     let (at, timer) = take();
     let mut off = at.map(|at| Plan::at(at, util::now()));
     // One that is paused stays where it is.
-    let (paused, mut timer) = timer.map_or((None, None), |t| if t.paused { (Some(t), None) } else { (None, Some(t)) });
+    let (paused, mut timer) = timer.map_or((None, None), |t| if t.paused || t.total == 0 { (Some(t), None) } else { (None, Some(t)) });
     keep(None, paused);
     let called_off = Arc::new(AtomicBool::new(false));
     // `Plan::at` leaves out a warning whose time has come. Nobody has said it here yet, though.

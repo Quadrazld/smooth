@@ -4,6 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use smooth_platform::drives::Drive;
 use smooth_platform::power::Mode;
 use std::rc::Rc;
 
@@ -56,7 +57,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + drives(st).len() as f32 * 54.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
@@ -89,6 +90,34 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
+    }
+}
+
+/// The drives that can be pulled out. With more of them there would be no room for the rest.
+fn drives(st: &State) -> &[Drive] {
+    &st.drives[..st.drives.len().min(4)]
+}
+/// A click opens it, the button lets go of it.
+fn drive(ui: &mut Ui, r: Rect, d: &Drive) {
+    let c = ui.c;
+    let (name, going) = (d.name(), ui.st.ejecting.contains(&d.number));
+    let free = || d.free().map(|n| format!("{} boş", bytes(n))).unwrap_or_default();
+    let sub = if going { "Çıkarılıyor…".to_string() } else { free() };
+    ui.card(r);
+    let mut q = r.inset(14.0, 0.0);
+    ui.p.icon(g::USB, q.cut_left(20.0), 16.0, c.text);
+    q.cut_left(12.0);
+    let label = "Çıkar";
+    let b = q.cut_right(ui.p.measure(label, 12.0, 600) + 24.0);
+    let b = b.center(b.w, 28.0);
+    q.cut_right(8.0);
+    ui.text(&name, if sub.is_empty() { q } else { rect(q.x, q.y + 5.0, q.w, 19.0) }, 13.0, 600, c.text);
+    ui.text(&sub, rect(q.x, q.y + 23.0, q.w, 16.0), 11.5, 400, c.dim);
+    if let Some(first) = d.disks.first().filter(|_| !going) {
+        ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", first.letter))).detail = sub;
+        ui.p.fill(b, 10.0, c.track);
+        ui.center(label, b, 12.0, 600, c.text);
+        ui.spot(b, &format!("Çıkar: {name}"), 10.0, Act::Eject(d.number));
     }
 }
 
@@ -212,6 +241,10 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.out.body = Some((tiles, session_height(st)));
     } else {
         shortcuts(ui, tiles);
+    }
+    for d in drives(st) {
+        drive(ui, a.cut_top(46.0), d);
+        a.cut_top(8.0);
     }
     let icons = tray(st);
     if !icons.is_empty() {

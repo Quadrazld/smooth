@@ -1,7 +1,43 @@
 SMOOTH - TELEFONDAN KUMANDA (iPhone)
 
-Telefonundaki düğmelerle bilgisayardaki müziği yönetirsin: oynat, duraklat,
-sonraki, önceki, ses. Yalnızca iPhone. Android için bir tarif yok.
+Bilgisayardaki müziği telefondan yönetirsin. İki yolu var, istediğini kur:
+  A) Kumanda sayfası: kapak, ses, sözler, sıradakiler. Yaklaşık 5 dakika.
+  B) Kestirmeler: Denetim Merkezi'nde tek düğmeler ve Paylaş menüsünde
+     "PC'de çal". Yaklaşık 15 dakika.
+Yalnızca iPhone. Android için bir tarif yok.
+
+
+A) KUMANDA SAYFASI
+
+  1. Bilgisayarda Ayarlar > Telefon > "Kumanda sayfası"nı aç, "Eşleştir"e
+     bas. Güvenlik duvarı sorarsa yalnızca özel ağlar için izin ver.
+  2. Telefonda Safari'yi aç, bilgisayarda yazan adresi başındaki http:// ile
+     yaz. Açılan sayfadaki adımları izle:
+       - Sertifikayı indir, İzin Ver (Allow) de.
+       - iPhone'un ayarlarını aç, üstte Profil Yüklendi (Profile Downloaded),
+         yükle.
+       - Aynı yerde Genel > Hakkında > Sertifika Güven Ayarları
+         (Certificate Trust Settings) > "Smooth kumanda"yı aç.
+  3. Safari'ye dön, "Kumandayı aç"a bas, bilgisayardaki 6 haneli kodu yaz.
+  4. Paylaş > Ana Ekrana Ekle (Add to Home Screen). Artık simgeden açılır.
+
+  Sayfada neler var:
+     - Kapağa basınca sözler açılır, bir söze basınca şarkı oraya gider.
+     - Büyüteç şarkı arar. Bulduğuna basınca çalar, + çalanın ardına,
+       liste işareti en sona ekler.
+     - Bir şarkıya basılı tutunca seçenekleri açılır.
+     - Listeler: Aeri'deki kendi listelerin. Bilgisayarda Aeri açık olmalı.
+     - Sağ üstteki ay: seçtiğin sürede bilgisayardaki müziği durdurur.
+     - Üç nokta: tarayıcı, kilit ekranı ve öbür seçenekler.
+
+  Bağlantı şifrelidir ve yalnızca ev ağında çalışır. Telefon yalnızca müziği
+  yönetir. Kaybolursa Ayarlar > Telefon > "Çıkar"a bas.
+  Sertifika 800 gün geçerlidir, sonra yeniden eşleştirirsin.
+  Kaldırırken iPhone'da Genel > VPN ve Cihaz Yönetimi'nden
+  "Smooth kumanda" profilini de sil.
+
+
+B) KESTİRMELER
 
 Gerekenler
   - Telefon ve bilgisayar aynı ev ağında (aynı modemde) olsun.
@@ -12,7 +48,7 @@ Gerekenler
 
 1) BİLGİSAYARDA
 
-  1. Ayarlar > Telefon > "Telefondan kumanda"yı aç.
+  1. Ayarlar > Telefon > "Kestirmelerle kumanda"yı aç.
   2. Windows güvenlik duvarı sorarsa yalnızca özel ağlar için izin ver.
   3. Aynı sayfadaki adrese bak, şuna benzer:
         http://192.168.1.20:26550/v1
@@ -68,13 +104,14 @@ Gerekenler
      AD               TEXT KUTUSU
      Oynat/Duraklat   toggle
      Önceki           prev
-     Sesi artır       up
-     Sesi azalt       down
-     Sesi kapat       mute       ikinci kez basınca açar
-     Ses 40           volume 40
 
-  Sesi kapat yalnızca müziği susturur. Ses düğmeleri bilgisayarın sesini
-  değiştirir ve ayardaki "en yüksek ses"te durur.
+  Ses için tek düğme yeter. Yeni kestirme aç, adı: Ses
+     1. List ekle. Satırlar: Sustur  %10  %25  %50  %75  %100
+     2. Choose from List ekle, içinde List yazmalı.
+     3. Run Shortcut ekle: Pc'yi seç, oka bas, Input = Chosen Item.
+
+  Yalnızca şarkının sesi değişir, oyun ve Discord aynı kalır.
+  Sustur'u ikinci kez seçince ses açılır.
 
 
 5) PC'DE ÇAL  (telefondaki şarkı bilgisayarda çalar)

@@ -57,11 +57,12 @@ impl Do {
             "prev" => Do::Previous,
             "up" => Do::Louder,
             "down" => Do::Quieter,
-            "mute" => Do::Mute,
+            // The lines of a list on the phone can be sent as they are read there: `Sustur`, `%25`.
+            "mute" | "sustur" => Do::Mute,
             "status" => Do::Status,
-            "volume" => return value.parse().ok().filter(|v| *v <= 100 && value.bytes().all(|b| b.is_ascii_digit())).map(Do::Volume),
+            "volume" => return percent(value).map(Do::Volume),
             "song" => return Song::read(value).map(Do::Song),
-            _ => return None,
+            n => return percent(n).filter(|_| value.is_empty()).map(Do::Volume),
         };
         value.is_empty().then_some(d)
     }
@@ -82,22 +83,26 @@ impl Do {
         }
     }
 }
-/// Whom the phone means: a program for music, never a browser, where it could be any video. The one on show comes first, then one that plays.
-pub fn meant(shown: Option<&str>, all: &[(&str, bool)]) -> Option<usize> {
-    let fine = |a: &str| !crate::song::browser(a);
-    let find = |f: &dyn Fn(&(&str, bool)) -> bool| all.iter().position(|p| fine(p.0) && f(p));
-    find(&|p| Some(p.0) == shown).or_else(|| find(&|p| p.1)).or_else(|| find(&|_| true))
+fn percent(s: &str) -> Option<u8> {
+    let s = s.strip_prefix('%').or(s.strip_suffix('%')).unwrap_or(s);
+    s.parse().ok().filter(|v| *v <= 100 && s.bytes().all(|b| b.is_ascii_digit()))
 }
-/// How loud it becomes, if anything changes. Never louder than `most` from here; what was louder already may only go down.
-pub fn loudness(now: f32, d: &Do, most: u8) -> Option<f32> {
-    let most = f32::from(most.min(100)) / 100.0;
+/// Whom the phone means: a program for music. A browser, where it could be any video, only if `browsers` says so. The one on show comes
+/// first, then one that plays, and music before browsers.
+pub fn meant(shown: Option<&str>, all: &[(&str, bool)], browsers: bool) -> Option<usize> {
+    let web = |a: &str| crate::song::browser(a);
+    let find = |f: &dyn Fn(&(&str, bool)) -> bool| all.iter().position(|p| (browsers || !web(p.0)) && f(p));
+    find(&|p| Some(p.0) == shown).or_else(|| find(&|p| p.1 && !web(p.0))).or_else(|| find(&|p| p.1)).or_else(|| find(&|p| !web(p.0))).or_else(|| find(&|_| true))
+}
+/// How loud the player becomes that is as loud as `now`.
+pub fn loudness(now: f32, d: &Do) -> f32 {
     let to = match d {
-        Do::Louder => (now + 0.05).min(most).max(now),
-        Do::Quieter => (now - 0.05).max(0.0),
-        Do::Volume(v) => (f32::from(*v) / 100.0).min(most),
-        _ => return None,
+        Do::Louder => now + 0.05,
+        Do::Quieter => now - 0.05,
+        Do::Volume(v) => f32::from(*v) / 100.0,
+        _ => now,
     };
-    ((to - now).abs() > 0.001).then_some(to)
+    to.clamp(0.0, 1.0)
 }
 
 /// A song by what its link says. The link itself is never opened, only one made anew from this.
@@ -522,8 +527,11 @@ mod tests {
     #[test]
     fn browsers_are_left_alone() {
         let all = [("Brave", true), ("Spotify.exe", false), ("ytm-rs.exe", true)];
-        assert_eq!((meant(Some("Brave"), &all), meant(Some("Spotify.exe"), &all), meant(None, &all[..2])), (Some(2), Some(1), Some(1)));
-        assert_eq!((meant(Some("Brave"), &all[..1]), meant(None, &[])), (None, None));
+        assert_eq!((meant(Some("Brave"), &all, false), meant(Some("Spotify.exe"), &all, false), meant(None, &all[..2], false)), (Some(2), Some(1), Some(1)));
+        assert_eq!((meant(Some("Brave"), &all[..1], false), meant(None, &[], false)), (None, None));
+        // Only the page may, and only if that is wished.
+        assert_eq!((meant(Some("Brave"), &all, true), meant(None, &all, true), meant(None, &all[..2], true)), (Some(0), Some(2), Some(0)));
+        assert_eq!(meant(None, &[("Brave", false), ("Spotify.exe", false)], true), Some(1));
         for s in [Song::YouTube("a".into()), Song::Spotify("a".into()), Song::Apple("tr".into(), "1".into())] {
             assert!(s.address().is_none_or(|a| a.1.starts_with(&format!("{}:", a.0)) && a.0 != "https"));
         }
@@ -534,10 +542,19 @@ mod tests {
         assert!(echo(own, Some(2.0)) && !echo(own, Some(60.0)) && !echo(own, None) && !echo(other, Some(2.0)));
     }
     #[test]
-    fn never_louder_than_allowed() {
-        let near = |a: Option<f32>, b: f32| a.is_some_and(|a| (a - b).abs() < 0.001);
-        assert!(near(loudness(0.58, &Do::Louder, 60), 0.6) && near(loudness(0.3, &Do::Volume(100), 60), 0.6) && near(loudness(0.9, &Do::Quieter, 60), 0.85));
-        assert_eq!((loudness(0.9, &Do::Louder, 60), loudness(0.6, &Do::Louder, 60), loudness(0.0, &Do::Quieter, 60), loudness(0.5, &Do::Next, 60)), (None, None, None, None));
+    fn as_loud_as_the_phone_says() {
+        let near = |a: f32, b: f32| (a - b).abs() < 0.001;
+        assert!(near(loudness(0.58, &Do::Louder), 0.63) && near(loudness(0.3, &Do::Volume(100)), 1.0) && near(loudness(0.9, &Do::Quieter), 0.85));
+        assert!(near(loudness(0.98, &Do::Louder), 1.0) && near(loudness(0.02, &Do::Quieter), 0.0) && near(loudness(0.5, &Do::Next), 0.5));
+    }
+    #[test]
+    fn lines_of_a_list_are_commands() {
+        for (line, d) in [("Sustur", Do::Mute), ("%25", Do::Volume(25)), ("25", Do::Volume(25)), ("100%", Do::Volume(100)), ("volume %0", Do::Volume(0))] {
+            assert_eq!(Do::read(line, ""), Some(d), "{line}");
+        }
+        for line in ["%", "%101", "-5", "2.5", "%%5", "25 30", "%25%"] {
+            assert_eq!(Do::read(line, ""), None, "{line}");
+        }
     }
     #[test]
     fn songs_from_links() {

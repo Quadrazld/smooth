@@ -37,6 +37,8 @@ const CTRL_HELD: usize = 8;
 /// What happened, in the order it happened. The first number is the window, points are desktop pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
+    /// A drive came or went.
+    Plugged,
     Move(isize, i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
@@ -284,6 +286,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
+            // Windows tells every window about a letter that comes or goes, and about much else.
+            WM_DEVICECHANGE if matches!(w.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) => push(Ev::Plugged),
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
                 PBT_POWERSETTINGCHANGE => {

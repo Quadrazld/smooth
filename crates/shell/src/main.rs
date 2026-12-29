@@ -13,6 +13,7 @@ mod later;
 mod layout;
 mod overlay;
 mod pick;
+mod remote;
 mod render;
 mod search;
 mod state;

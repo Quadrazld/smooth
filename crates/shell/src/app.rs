@@ -12,7 +12,7 @@ use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::battery::{Heard, Held, Kind, Reading, Warned};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Screen, Seat, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Screen, Seat, Theme};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -40,7 +40,13 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    /// A drive was plugged in or pulled out.
+    Drives,
     Minute,
+    /// Aeri has not put a song into its queue.
+    Lined,
+    /// Nobody types on: look for the songs.
+    Songs,
     /// Nobody pulls at the button of the lights any more.
     Dial,
     /// Keep how bright they are.
@@ -71,6 +77,10 @@ pub enum Tick {
     Unpin,
     /// Aeri had time enough for the song from the phone.
     Sent,
+    /// The music stops, as the phone has asked for.
+    Sleep,
+    /// The code for a phone is over.
+    Code,
     /// The pill goes back to the song that plays.
     Peek,
     /// Nobody turns the volume of the player any more.
@@ -90,6 +100,8 @@ pub enum Tick {
     Passing,
     /// Put what was chosen where the user was writing.
     Paste,
+    /// A program was told of a click and should have come to the front by now.
+    Answer,
     /// The picture of a screenshot reaches the pill.
     Land,
     /// What is being dragged hangs straight again.
@@ -210,9 +222,10 @@ pub struct Services {
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
+    pub badges: Option<Sender<notify::Cmd>>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
-    pub stats: Sender<StatsAsk>,
+    pub stats: Sender<Option<StatsAsk>>,
     pub clips: Sender<()>,
     pub loader: Loader,
 }
@@ -294,6 +307,8 @@ pub struct App {
     pub player_steps: i32,
     /// The player that is to be muted, or not any more, once the mixer is read.
     hushing: Option<(String, bool)>,
+    /// The player whose volume the phone changes, once it is known how loud it is.
+    level: Option<(String, smooth_core::door::Do)>,
     hush_at: Instant,
     /// Where a song of the queue is being dragged: the window, the surface, how high the pointer is there, and when it last moved.
     pub lift_at: Option<(isize, Slot, f32, Instant)>,
@@ -304,6 +319,8 @@ pub struct App {
     hue_number: u32,
     govee: Option<os::govee::Line>,
     govee_number: u32,
+    /// The page for the phone.
+    pub page: crate::remote::Page,
     /// The door for the phone, and its number.
     door: Option<os::door::Line>,
     door_number: u32,
@@ -313,6 +330,8 @@ pub struct App {
     door_heard: Option<Instant>,
     /// A song from the phone on its way to Aeri, and how far that is.
     sent: Option<(String, Sent)>,
+    /// Songs on their way into the queue, the first of them told to Aeri, with whether it was there before and who wants to know.
+    lining: std::collections::VecDeque<(String, bool, Option<std::sync::mpsc::Sender<smooth_core::remote::Said>>)>,
     /// What was changed here, and when: what the bridge says of that is late for a moment.
     hue_turned: Vec<(smooth_core::hue::Target, Instant)>,
     /// The line to Discord, and its number.
@@ -368,6 +387,8 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// The panel of the music was pinned, and is again once it closes: it only looks for songs meanwhile.
+    pub repin: Option<(Panel, Option<(isize, f32)>)>,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     /// The settings had the keyboard when something was opened over them.
@@ -402,6 +423,10 @@ pub struct App {
     bubble: (isize, smooth_core::bubble::Bubble),
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
+    /// Who was told of a click, and what was in front then.
+    pub unanswered: Option<(String, isize)>,
+    /// The thread that measures may hold something open.
+    measuring: bool,
     /// What is being dragged into another program.
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
@@ -450,7 +475,9 @@ impl App {
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
-        st.stash = store::load(&file("stash.json"));
+        // Before 1.4.6 anybody could read it.
+        let (sealed, open) = (file("stash.sealed"), file("stash.json"));
+        st.stash = if sealed.exists() { store::load_with(&sealed, os::vault::unseal) } else { store::load(&open) };
         st.screen = store::load(&file("screen.json"));
         st.folds = store::load(&file("folds.json"));
         st.rates = kept_rates(st.cfg.rates.source);
@@ -467,6 +494,7 @@ impl App {
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
+            badges: st.cfg.bar.badges.then(|| os::badges::start(link.post(Msg::Numbers))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
@@ -515,6 +543,7 @@ impl App {
             turned: 0,
             player_steps: 0,
             hushing: None,
+            level: None,
             hush_at: Instant::now(),
             lift_at: None,
             player_turned: None,
@@ -523,10 +552,12 @@ impl App {
             govee: None,
             govee_number: 0,
             door: None,
+            page: Default::default(),
             door_number: 0,
             door_stuck: false,
             door_heard: None,
             sent: None,
+            lining: Default::default(),
             hue_turned: vec![],
             discord: None,
             discord_number: 0,
@@ -560,6 +591,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            repin: None,
             typed: false,
             before: 0,
             passing: None,
@@ -582,6 +614,8 @@ impl App {
             shots: Default::default(),
             bubble: Default::default(),
             sketch: None,
+            unanswered: None,
+            measuring: false,
             taking: None,
             reveal: false,
             apps_at: None,
@@ -604,6 +638,10 @@ impl App {
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
+        if a.st.cfg.alerts.downloads {
+            os::downloads::watch(a.link.post(Msg::Downloaded));
+        }
+        jobs::drives(&a.link);
         os::night::watch(a.link.post(Msg::Night));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
@@ -750,7 +788,7 @@ impl App {
         use os::door::Heard;
         let (what, ok) = match h {
             Heard::Asked(d, back) => {
-                let a = self.phone_asks(&d);
+                let a = self.phone_asks(&d, false);
                 let ok = a.ok;
                 let _ = back.send(a);
                 (d.name(), ok)
@@ -770,8 +808,9 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
-    fn phone_asks(&mut self, d: &smooth_core::door::Do) -> smooth_core::door::Answer {
-        use smooth_core::door::{elsewhere, loudness, Answer, Do, Song};
+    /// `browsers`: whether one may be meant too.
+    pub fn phone_asks(&mut self, d: &smooth_core::door::Do, browsers: bool) -> smooth_core::door::Answer {
+        use smooth_core::door::{elsewhere, Answer, Do, Song};
         const NONE: &str = "Spotify, Aeri ya da Apple Music çalmıyor";
         let yes = |s: &str| Answer::said(true, s);
         match d {
@@ -784,7 +823,7 @@ impl App {
             Do::Toggle | Do::Play | Do::Pause | Do::Next | Do::Previous => {
                 let shown = self.st.track.as_ref().map(|t| t.app.clone());
                 let all: Vec<_> = self.st.players.iter().map(|p| (p.app.as_str(), p.playing)).collect();
-                let Some(p) = smooth_core::door::meant(shown.as_deref(), &all).map(|i| self.st.players[i].clone()) else { return Answer::said(false, NONE) };
+                let Some(p) = smooth_core::door::meant(shown.as_deref(), &all, browsers).map(|i| self.st.players[i].clone()) else { return Answer::said(false, NONE) };
                 let ours = shown.as_ref() == Some(&p.app);
                 // What is on show is known sooner than what Windows says of all of them.
                 let playing = self.st.track.as_ref().filter(|_| ours).map_or(p.playing, |t| t.playing);
@@ -808,20 +847,29 @@ impl App {
                 }
                 yes(say)
             }
-            Do::Louder | Do::Quieter | Do::Volume(_) => {
-                let now = self.st.sound.volume;
-                match loudness(now, d, self.st.cfg.door.loudest) {
-                    Some(to) => self.volume(((to - now) * 100.0).round() as i32),
-                    None if *d == Do::Louder => return yes("Telefondan izin verilen en yüksek ses bu"),
-                    None => {}
-                }
-                yes(&format!("Ses %{:.0}", self.st.sound.volume * 100.0))
-            }
             // The music alone, not everything one hears.
+            Do::Louder | Do::Quieter | Do::Volume(_) => {
+                let shown = self.st.track.as_ref().map(|t| t.app.clone());
+                let all: Vec<_> = self.st.players.iter().map(|p| (p.app.as_str(), p.playing)).collect();
+                let Some(p) = smooth_core::door::meant(shown.as_deref(), &all, browsers).map(|i| self.st.players[i].clone()) else { return Answer::said(false, NONE) };
+                if shown.as_ref() != Some(&p.app) {
+                    let _ = self.to.media.send(media::Cmd::Show(p.key));
+                }
+                self.level = Some((p.app, d.clone()));
+                // Nobody may have looked at the mixer until now, and Aeri may have to be called first.
+                self.later(Tick::Mixer, 2500);
+                self.watch_mixer();
+                self.follow_aeri();
+                self.set_level(false);
+                match d {
+                    Do::Volume(v) => yes(&format!("Şarkının sesi %{v}")),
+                    _ => yes(d.name()),
+                }
+            }
             Do::Mute => {
                 let shown = self.st.track.as_ref().map(|t| t.app.clone());
                 let all: Vec<_> = self.st.players.iter().map(|p| (p.app.as_str(), p.playing)).collect();
-                let Some(p) = smooth_core::door::meant(shown.as_deref(), &all).map(|i| self.st.players[i].clone()) else { return Answer::said(false, NONE) };
+                let Some(p) = smooth_core::door::meant(shown.as_deref(), &all, browsers).map(|i| self.st.players[i].clone()) else { return Answer::said(false, NONE) };
                 let ours = shown.as_ref() == Some(&p.app);
                 if !ours {
                     let _ = self.to.media.send(media::Cmd::Show(p.key));
@@ -870,11 +918,78 @@ impl App {
             s.1 = now;
         }
     }
+    /// Put a song into the queue, once: right after the one that plays, or at the end.
+    pub fn add_song(&mut self, id: String, end: bool, back: Option<std::sync::mpsc::Sender<smooth_core::remote::Said>>) {
+        if end {
+            // Aeri tells only of the first fifty, so whether it is there cannot be seen.
+            let new = !self.st.ended.contains(&id);
+            if new {
+                self.tell_aeri(smooth_core::aeri::enqueue(&id, false));
+                self.st.ended.push(id);
+                self.dirty |= topic::VIEW;
+            }
+            if let Some(b) = back {
+                let _ = b.send(smooth_core::remote::Said::new(true, if new { "" } else { "Zaten sırada" }));
+            }
+            return;
+        }
+        if self.st.added.contains(&id) {
+            if let Some(b) = back {
+                let _ = b.send(smooth_core::remote::Said::new(true, "Zaten sırada"));
+            }
+            return;
+        }
+        self.st.added.push(id.clone());
+        self.lining.push_back((id, false, back));
+        self.dirty |= topic::VIEW;
+        if self.lining.len() == 1 {
+            self.line_next();
+        }
+    }
+    fn line_next(&mut self) {
+        self.cancel(Tick::Lined);
+        let Some((id, had, _)) = self.lining.front_mut() else { return };
+        let next = self.st.aeri.as_ref().map(|a| a.next.as_slice()).unwrap_or_default();
+        *had = next.iter().any(|n| n.id == *id);
+        let (first, say) = (next.first().is_some_and(|n| n.id == *id), smooth_core::aeri::enqueue(id, true));
+        self.later(Tick::Lined, 6000);
+        if first {
+            return self.lined();
+        }
+        self.tell_aeri(say);
+    }
+    /// Aeri has said what its queue is: is the song there that was sent?
+    fn lined(&mut self) {
+        let Some(a) = &self.st.aeri else { return };
+        let on_way = |id: &String| self.lining.iter().any(|l| l.0 == *id);
+        self.st.ended.retain(|i| a.id.as_ref() != Some(i));
+        self.st.added.retain(|i| on_way(i) || a.next.iter().any(|n| n.id == *i));
+        let Some((id, had, _)) = self.lining.front() else { return };
+        let first = a.next.first().is_some_and(|n| n.id == *id);
+        if !first && (*had || a.next.iter().all(|n| n.id != *id)) {
+            return;
+        }
+        self.lined_up(true);
+    }
+    fn lined_up(&mut self, ok: bool) {
+        let Some((id, _, back)) = self.lining.pop_front() else { return };
+        let why = "Aeri şarkıyı sıraya almadı";
+        if !ok {
+            self.st.added.retain(|i| *i != id);
+        }
+        match back {
+            Some(b) => _ = b.send(smooth_core::remote::Said::new(ok, if ok { "" } else { why })),
+            None if !ok => self.say("Sıraya eklenemedi", why),
+            None => {}
+        }
+        self.dirty |= topic::VIEW | topic::MEDIA;
+        self.line_next();
+    }
     /// Aeri is not there, or did not take it. One that is in its queue stays there; no browser opens in its place.
     fn song_not_taken(&mut self) {
         self.cancel(Tick::Sent);
         let Some((_, how)) = self.sent.take() else { return };
-        self.say("Telefondan gelen şarkı açılamadı", if how == Sent::Waiting { "Aeri açık değil" } else { "Aeri şarkıyı çalmadı" });
+        self.say("Şarkı açılamadı", if how == Sent::Waiting { "Aeri açık değil" } else { "Aeri şarkıyı çalmadı" });
     }
     /// The same for the lights of Govee, which are looked for each time.
     fn follow_govee(&mut self) {
@@ -1216,7 +1331,7 @@ impl App {
         let there = |s: &Overlay| matches!(s.side, Side::Here | Side::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some();
         let pill = self.visible && self.st.pill() == Pill::Media && self.screens.iter().any(there);
         let card = self.visible && self.sees_music();
-        let wanted = self.st.aeri_plays() && (pill || card || self.waiting(Tick::Mixer)) || self.sent.is_some();
+        let wanted = self.st.aeri_plays() && (pill || card || self.page.watched || self.waiting(Tick::Mixer)) || self.sent.is_some();
         // Opening the card is a reason to try once more.
         if card && !std::mem::replace(&mut self.aeri_card, card) && self.aeri_gone {
             self.aeri = None;
@@ -1300,6 +1415,14 @@ impl App {
                 }
                 Some(*s)
             }
+            Heard::Reply(r) => {
+                match r {
+                    smooth_core::aeri::Reply::Lists(all) => self.lists_came(all),
+                    smooth_core::aeri::Reply::Added(how) => self.list_has(how),
+                    smooth_core::aeri::Reply::Other => {}
+                }
+                return;
+            }
             // The line stays when it has given up, so that nobody tries again before the card is opened anew.
             Heard::Lost | Heard::GaveUp => {
                 self.aeri_gone = h == Heard::GaveUp;
@@ -1321,8 +1444,10 @@ impl App {
             self.dirty |= topic::MEDIA | topic::SOUND | if self.st.volume_of.is_some() { topic::PILL } else { 0 };
             self.words_of_aeri();
         }
+        self.lined();
         self.send_song();
         self.one_volume();
+        self.set_level(false);
         // The wheel was turned before anything was known.
         if self.player_steps != 0 && (self.aeri_gone || self.st.aeri_volume().is_some()) {
             let steps = std::mem::take(&mut self.player_steps);
@@ -1360,7 +1485,7 @@ impl App {
             let there = |s: &Overlay| matches!(s.side, Side::Here | Side::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some();
             self.st.cfg.lyrics.pill && playing && self.visible && self.st.pill() == Pill::Media && self.screens.iter().any(there)
         };
-        let read = !self.st.words.song.is_empty() && (home || pill());
+        let read = !self.st.words.song.is_empty() && (home || self.page.watched || pill());
         if read && self.st.words.search == Search::Waiting {
             self.at(Tick::Lyrics, self.words_due);
         } else {
@@ -1496,6 +1621,7 @@ impl App {
                 });
             }
         }
+        self.show_page(dirty);
         self.load(wanted);
         self.check_focus();
         self.demand();
@@ -1509,7 +1635,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || bar && Island::ALL.iter().any(|i| measured(i) && self.st.shows(*i));
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
@@ -1525,6 +1651,9 @@ impl App {
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+            if std::mem::take(&mut self.measuring) {
+                let _ = self.to.stats.send(None);
+            }
         }
         // Prices are asked for only while their island is on a screen. Coming back early does not ask again.
         let here = |s: &Overlay| s.side == Side::Here && s.surface(Slot::Bar(Island::Rates)).is_some();
@@ -1536,7 +1665,8 @@ impl App {
         // So are devices for their battery. With nothing to show the island is not there, although it is wanted.
         let wanted = |s: &Overlay| {
             let mine = self.st.cfg.bar.order_for(self.st.screen_of(s.ctx.monitor)).contains(&Island::Battery);
-            s.side == Side::Here && mine && (self.st.gauges.is_empty() || s.surface(Slot::Bar(Island::Battery)).is_some())
+            let rings = self.st.cfg.bar.battery_rings && (s.surface(Slot::Bar(Island::Clock)).is_some() || s.surface(Slot::Bar(Island::Status)).is_some());
+            s.side == Side::Here && (rings || mine && (self.st.gauges.is_empty() || s.surface(Slot::Bar(Island::Battery)).is_some()))
         };
         let seen = self.visible && self.screens.iter().any(wanted);
         if seen && !self.game {
@@ -1565,7 +1695,8 @@ impl App {
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
-            let ms = left.subsec_millis() as u64 + 2;
+            let part = left.subsec_millis() as u64;
+            let ms = if self.st.timer.as_ref().is_some_and(Timer::counts_up) { 1002 - part } else { part + 2 };
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
         } else if home && playing {
             self.after(Tick::Second, 1000);
@@ -1581,6 +1712,7 @@ impl App {
         self.follow_hue();
         self.follow_govee();
         self.follow_door();
+        self.follow_remote();
         self.follow_discord();
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -1589,7 +1721,7 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        let dance = playing && (self.visible && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave()) || self.page_dances());
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
             self.listening = player.clone();
@@ -1598,6 +1730,7 @@ impl App {
             } else {
                 audio::stop_listening();
                 self.st.levels = [0.0; os::audio::BANDS];
+                self.show_bars();
                 let time = if self.motion.reduced { Duration::from_millis(1) } else { Duration::from_millis(250) };
                 for s in &self.screens {
                     s.levels(&[0.0; os::audio::BANDS], time, true);
@@ -1625,13 +1758,17 @@ impl App {
             Tick::Carry => self.carry_song(),
             Tick::Unpin => self.unpin(),
             Tick::Sent => self.song_not_taken(),
+            Tick::Lined => self.lined_up(false),
+            Tick::Sleep => self.good_night(),
+            Tick::Code => self.end_code(),
             Tick::Peek => {
                 self.st.peek = None;
                 self.dirty |= topic::PILL;
             }
             Tick::Off => self.look_off(),
+            Tick::Drives => jobs::drives(&self.link),
             Tick::Second => {
-                if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
+                if self.st.timer.as_ref().is_some_and(Timer::over) {
                     self.timer_done();
                 }
                 // Somebody may be scrolling through the queue in Aeri meanwhile.
@@ -1655,11 +1792,17 @@ impl App {
                         Some(Island::Cpu) => Some(false),
                         _ => None,
                     },
+                    gpu: (widget == Some(Island::Gpu) || bar && self.st.shows(Island::Gpu)).then(|| widget == Some(Island::Gpu) || self.st.cfg.bar.gpu == GpuShows::Temperature),
                 };
-                let _ = self.to.stats.send(ask);
+                self.measuring = true;
+                let _ = self.to.stats.send(Some(ask));
             }
             Tick::Mixer => {
                 self.player_steps = 0;
+                self.set_level(true);
+                if self.level.take().is_some() {
+                    self.say("Şarkının sesi değişmedi", "Önce şarkıyı başlat, sonra yeniden dene");
+                }
                 self.watch_mixer();
                 self.follow_aeri();
             }
@@ -1672,6 +1815,7 @@ impl App {
             Tick::HushMoves => self.hush_moves(),
             Tick::Pill => {
                 let now = Instant::now();
+                self.loosen_pill(matches!(self.hover, Some((_, Slot::Bar(Island::Pill | Island::Status), _))));
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
                 }
@@ -1685,6 +1829,11 @@ impl App {
                 self.dirty |= topic::PILL | topic::NOTES;
             }
             Tick::Paste => self.go_on_pasting(),
+            Tick::Answer => {
+                if let Some((id, _)) = self.unanswered.take().filter(|u| u.1 == wins::foreground()) {
+                    self.show(&id);
+                }
+            }
             Tick::Land => self.land(),
             Tick::Level => self.level(),
             Tick::Windows => {
@@ -1748,6 +1897,7 @@ impl App {
                     jobs::files(&self.link, q);
                 }
             }
+            Tick::Songs => self.submit(Field::Find),
             Tick::Towns => {
                 let q = self.st.draft(Field::Town).trim().to_string();
                 if q.chars().count() >= 2 {
@@ -1941,6 +2091,7 @@ impl App {
                 }
             }
             Ev::Display => self.after(Tick::Display, 400),
+            Ev::Plugged => self.after(Tick::Drives, 500),
             Ev::Resumed => {
                 self.look_off();
                 self.after(Tick::Display, 800);
@@ -1957,6 +2108,7 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                self.ring_remote();
                 if !on {
                     self.guard_diary();
                 }
@@ -2143,6 +2295,7 @@ impl App {
                 if look {
                     self.look_hushed();
                 }
+                self.set_level(false);
             }
             Msg::Lyrics(song, kept) => {
                 if st.words.song != song {
@@ -2186,6 +2339,17 @@ impl App {
                     self.door_said(h);
                 }
             }
+            Msg::Remote(n, h) => self.remote_said(n, h),
+            Msg::Clip(id, url) => self.clip_found(id, url),
+            Msg::Sidebar(all) => self.sidebar_came(all),
+            Msg::Again(all) => {
+                if self.st.again != all {
+                    self.st.again = all;
+                    self.dirty |= topic::MEDIA | topic::VIEW;
+                }
+            }
+            Msg::Songs(words, phone, found) => self.songs_found(words, phone, found),
+            Msg::List(id, l) => self.list_found(id, l),
             Msg::Discord(n, h) => {
                 if self.discord.is_some() && n == self.discord_number {
                     self.discord_said(h);
@@ -2207,6 +2371,7 @@ impl App {
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
                     s.levels(&v, Duration::from_millis(60), self.motion.reduced);
                 }
+                self.show_bars();
             }
             Msg::Sound(mut s) => {
                 if let Some((exe, _)) = self.player_turned.as_ref().filter(|t| t.1.elapsed() < Duration::from_millis(400)) {
@@ -2226,6 +2391,7 @@ impl App {
                 }
                 self.hear_hushed();
                 self.one_volume();
+                self.set_level(false);
                 if self.player_steps != 0 && !self.st.sound.sessions.is_empty() {
                     let steps = std::mem::take(&mut self.player_steps);
                     self.player_volume(steps);
@@ -2237,6 +2403,7 @@ impl App {
                     self.dirty |= topic::NET;
                 }
                 self.move_door();
+                self.move_remote();
             }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
@@ -2257,6 +2424,29 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
+            Msg::Numbers(all) => {
+                self.st.numbers = all;
+                self.dirty |= topic::APPS;
+            }
+            Msg::Downloaded(d) => self.downloaded(d),
+            Msg::Words(found) => self.words(found),
+            Msg::Drives(d) => {
+                if st.drives != d {
+                    st.drives = d;
+                    self.dirty |= topic::POWER;
+                }
+            }
+            Msg::Ejected(d, done) => {
+                st.ejecting.retain(|n| *n != d.number);
+                self.dirty |= topic::POWER;
+                if done {
+                    st.drives.retain(|x| x.number != d.number);
+                    self.say("Güvenle çıkarabilirsin", &d.name());
+                } else {
+                    self.say("Çıkarılamadı", &format!("{} üzerinde bir şey hâlâ açık olabilir", d.name()));
+                }
+                self.after(Tick::Drives, 500);
+            }
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
@@ -2280,6 +2470,7 @@ impl App {
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
+                st.gpu.next(s.gpus.iter().map(|g| (g.id, g.load)), 60);
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();
                 }
@@ -2295,6 +2486,10 @@ impl App {
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
+            Msg::Unheard(id) => {
+                self.unanswered = None;
+                self.show(&id);
+            }
             Msg::Icon(k, p) => {
                 if k.starts_with(crate::icons::SONG) {
                     if p.is_some() {
@@ -2746,6 +2941,8 @@ impl App {
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
+            self.st.badges.clear();
+            self.st.progress.clear();
         }
         self.reserve();
     }
@@ -3145,8 +3342,8 @@ impl App {
         self.dirty |= topic::VIEW;
     }
     /// Whether the player is muted has to be known for its sign, and that somebody turned it on again elsewhere.
-    fn watch_mixer(&self) {
-        let on = self.sees_mixer() || self.st.hushed || self.waiting(Tick::Hush) || self.waiting(Tick::Mixer);
+    pub fn watch_mixer(&self) {
+        let on = self.sees_mixer() || self.page.watched || self.st.hushed || self.waiting(Tick::Hush) || self.waiting(Tick::Mixer);
         let _ = self.to.audio.send(audio::Cmd::Watch(on));
     }
     fn look_hushed(&mut self) {
@@ -3158,6 +3355,38 @@ impl App {
         self.hushing = Some((app, on));
         self.look_hushed();
         self.hear_hushed();
+    }
+    /// The player gets as loud as the phone asks, once everything needed for it is known. Aeri has a volume of its own, and is
+    /// not in the mixer while it is paused; others can only be turned there. With `now` nothing more is waited for.
+    fn set_level(&mut self, now: bool) {
+        let Some((_, d)) = self.level.as_ref().filter(|l| self.st.track.as_ref().is_some_and(|t| t.app == l.0)).cloned() else { return };
+        let session = self.st.player_session().map(|s| (s.exe.clone(), s.volume, s.muted));
+        let aeri = self.st.aeri_plays() && self.aeri_answers();
+        if aeri && !now && (self.st.aeri_volume().is_none() || self.st.sound.sessions.is_empty()) {
+            return;
+        }
+        if aeri && self.st.aeri_volume().is_some() {
+            let muted = session.filter(|s| s.2);
+            let silent = muted.is_some();
+            if let Some((exe, ..)) = muted {
+                self.act_mute(exe, false);
+            }
+            self.one_volume();
+            let own = self.st.aeri_volume().filter(|_| !silent).unwrap_or(0.0);
+            self.slide_to(&Slide::Aeri, smooth_core::door::loudness(own, &d));
+            self.level_shown(smooth_core::song::AERI.into());
+        } else if let Some((exe, volume, muted)) = session {
+            self.slide_to(&Slide::App(exe.clone()), smooth_core::door::loudness(if muted { 0.0 } else { volume }, &d));
+            self.player_turned = Some((exe.clone(), Instant::now()));
+            self.level_shown(exe);
+        }
+    }
+    fn level_shown(&mut self, of: String) {
+        self.level = None;
+        if !self.sees_music() {
+            self.volume_shown();
+            self.st.volume_of = Some(of);
+        }
     }
     /// The mixer was read.
     pub fn hear_hushed(&mut self) {
@@ -3285,12 +3514,13 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
-            What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
+            What::Widget(Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network) => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
                 self.move_door();
+                self.move_remote();
                 self.st.asked_online = smooth_platform::web::log();
                 let c = &self.st.cfg;
                 for (f, t) in [
@@ -3339,6 +3569,12 @@ impl App {
         let Some(p) = self.shown.take() else { return };
         if p.what == What::Switcher {
             self.clear_switch();
+        }
+        if p.what == What::Music {
+            self.st.finding = false;
+            if let Some((p, away)) = self.repin.take() {
+                (self.shown.pinned, self.st.pinned, self.st.away) = (Some(p), true, away);
+            }
         }
         self.commit_field();
         self.set_field(None);
@@ -3456,7 +3692,13 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.seen_by_others()
+    }
+    /// Do others see the screen? Asked when there is something to tell, so nobody has to watch for it. Discord says it itself
+    /// if it lets us in, as it takes the picture in a way that Windows does not notice.
+    fn seen_by_others(&self) -> bool {
+        let streams = || self.st.voice.room.as_ref().is_some_and(|r| r.stream == smooth_core::discord::Stream::On);
+        self.st.cfg.alerts.quiet_shared && (streams() || os::privacy::shared())
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
@@ -3477,6 +3719,9 @@ impl App {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
                 self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
+                if self.seen_by_others() {
+                    return;
+                }
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
                 self.dirty |= topic::PILL;
                 return;
@@ -3575,7 +3820,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, click: None, source: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -3715,12 +3960,20 @@ impl App {
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
             }
+            tray::Event::Badges(all) => {
+                self.st.badges = all.into_iter().map(|(w, p)| (w, Bitmap::new(p.w, p.h, p.bgra.clone()))).collect();
+                self.dirty |= topic::APPS;
+            }
+            tray::Event::Progress(all) => {
+                self.st.progress = all;
+                self.dirty |= topic::APPS;
+            }
             tray::Event::Balloon { hwnd, title, body } => {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None });
                 }
             }
         }
@@ -3780,7 +4033,11 @@ impl App {
         let (off, timer) = crate::later::take();
         if let Some((t, ms)) = timer.and_then(|t| t.now(util::now()).map(|ms| (t, ms))) {
             let left = Duration::from_millis(ms as u64);
-            self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
+            let mut timer = Timer { total: t.total, ends: Instant::now(), paused: Some(left), focus: t.focus, laps: t.laps };
+            if !t.paused {
+                timer.go_on();
+            }
+            self.st.timer = Some(timer);
         }
         if let Some(at) = off {
             self.st.off = Some(shutdown::Plan::at(at, util::now()));
@@ -3850,7 +4107,7 @@ impl App {
     }
     /// A timer and the time to switch off go on in the next copy. `true`: there is one of them.
     fn keep_later(&self) -> bool {
-        let timer = |t: &Timer| KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
+        let timer = |t: &Timer| KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus, laps: t.laps.clone() };
         crate::later::keep(self.st.off.as_ref(), self.st.timer.as_ref().map(timer))
     }
 
@@ -3901,6 +4158,9 @@ impl App {
         let Some(t) = self.st.timer.take() else { return };
         unsafe {
             let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
+        }
+        if self.panel() == Some(&What::Widget(Island::Timer)) {
+            self.close(true);
         }
         let len = smooth_core::i18n::exact(t.total);
         self.say(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &len);
@@ -3984,6 +4244,20 @@ impl App {
             self.st.notes.clear();
             self.st.notes_denied = false;
         }
+        if was.bar.badges != now.bar.badges {
+            if let Some(old) = self.to.badges.take() {
+                let _ = old.send(notify::Cmd::Stop);
+            }
+            self.st.numbers.clear();
+            self.to.badges = now.bar.badges.then(|| os::badges::start(self.link.post(Msg::Numbers)));
+            self.dirty |= topic::APPS;
+        }
+        if was.alerts.downloads != now.alerts.downloads {
+            os::downloads::stop();
+            if now.alerts.downloads {
+                os::downloads::watch(self.link.post(Msg::Downloaded));
+            }
+        }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
         }
@@ -4027,7 +4301,11 @@ impl App {
             ok &= store::save(&file("events.json"), &st.own).is_ok();
         }
         if u.stash {
-            ok &= store::save(&file("stash.json"), &st.stash).is_ok();
+            let done = store::save_with(&file("stash.sealed"), &st.stash, os::vault::seal).is_ok();
+            if done {
+                let _ = std::fs::remove_file(file("stash.json"));
+            }
+            ok &= done;
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();

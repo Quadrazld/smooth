@@ -276,6 +276,16 @@ fn images(v: &[StashItem]) -> Vec<String> {
         .collect()
 }
 
+/// Lines read from a picture as one text. Between the signs of Chinese and Japanese the reader leaves spaces that nobody wrote.
+pub fn read_text(lines: &[String]) -> String {
+    let sign = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
+    let joined = |l: &String| {
+        let c: Vec<char> = l.trim().chars().collect();
+        (0..c.len()).filter(|&i| !(c[i] == ' ' && sign(c[i - 1]) && sign(c[i + 1]))).map(|i| c[i]).collect::<String>()
+    };
+    lines.iter().map(joined).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\r\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Premultiplied BGRA.
@@ -125,14 +126,46 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
         copy_out(&f, &d.GetFrame(0)?.cast()?, max)
     }
 }
+/// As a small file, for sending. What was see-through is black.
+pub fn jpeg(p: &Pixels) -> Result<Vec<u8>> {
+    unsafe {
+        let f = wic()?;
+        let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
+        let c = f.CreateFormatConverter()?;
+        c.Initialize(&bmp, &GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        let s = windows::Win32::UI::Shell::SHCreateMemStream(None).ok_or(Error::from(E_FAIL))?;
+        let e = f.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+        e.Initialize(&s, WICBitmapEncoderNoCache)?;
+        let mut fr = None;
+        e.CreateNewFrame(&mut fr, std::ptr::null_mut())?;
+        let fr = fr.ok_or(Error::from(E_FAIL))?;
+        fr.Initialize(None)?;
+        fr.SetSize(p.w, p.h)?;
+        let mut fmt = GUID_WICPixelFormat24bppBGR;
+        fr.SetPixelFormat(&mut fmt)?;
+        fr.WriteSource(&c, std::ptr::null())?;
+        fr.Commit()?;
+        e.Commit()?;
+        let mut long = 0;
+        s.Seek(0, STREAM_SEEK_END, Some(&mut long))?;
+        s.Seek(0, STREAM_SEEK_SET, None)?;
+        let (mut b, mut n) = (vec![0u8; long as usize], 0);
+        s.Read(b.as_mut_ptr() as _, b.len() as u32, Some(&mut n)).ok()?;
+        b.truncate(n as usize);
+        Ok(b)
+    }
+}
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
+    Ok(std::fs::write(path, png(p)?)?)
+}
+/// As a PNG file has it.
+pub fn png(p: &Pixels) -> Result<Vec<u8>> {
     unsafe {
         let f = wic()?;
         let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
         let c = f.CreateFormatConverter()?;
         c.Initialize(&bmp, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let s = f.CreateStream()?;
-        s.InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)?;
+        let s = SHCreateMemStream(None).ok_or(Error::from(E_OUTOFMEMORY))?;
         let e = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
         e.Initialize(&s, WICBitmapEncoderNoCache)?;
         let mut fr = None;
@@ -144,7 +177,13 @@ pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
         fr.SetPixelFormat(&mut fmt)?;
         fr.WriteSource(&c, std::ptr::null())?;
         fr.Commit()?;
-        e.Commit()
+        e.Commit()?;
+        let mut n = 0;
+        s.Seek(0, STREAM_SEEK_END, Some(&mut n))?;
+        s.Seek(0, STREAM_SEEK_SET, None)?;
+        let mut out = vec![0; n as usize];
+        s.Read(out.as_mut_ptr() as _, n as u32, None).ok()?;
+        Ok(out)
     }
 }
 

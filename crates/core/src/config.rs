@@ -49,6 +49,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// What the island of the graphics card tells.
+    GpuShows { Load, Memory, Temperature }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -211,7 +215,7 @@ macro_rules! islands {
         }
     };
 }
-islands!(Status, Clock, Pill, Apps, Memory, Cpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Diary, Tray, ShowDesktop);
+islands!(Status, Clock, Pill, Timer, Apps, Memory, Cpu, Gpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Diary, Tray, ShowDesktop);
 
 impl Island {
     /// The pill and the apps are the bar itself; without room for all the rest goes first. The clock is asked for by itself,
@@ -238,6 +242,7 @@ pub struct Config {
     pub hue: HueCfg,
     pub govee: GoveeCfg,
     pub door: DoorCfg,
+    pub remote: RemoteCfg,
     pub lights: LightsCfg,
     pub discord: DiscordCfg,
     pub diary: DiaryCfg,
@@ -320,10 +325,15 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    /// Numbers on the icons of apps, and how far they are with something.
+    pub badges: bool,
     /// Only apps with a window, without the pins that have none. The arrow beside the apps turns it.
     pub only_open: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    pub gpu: GpuShows,
+    /// A small ring beside the time for the battery of every device that is known.
+    pub battery_rings: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -520,6 +530,10 @@ pub struct Alerts {
     pub shots: bool,
     /// A device whose battery runs low, while its island is on the bar.
     pub battery: bool,
+    /// Nothing in the pill while others see the screen.
+    pub quiet_shared: bool,
+    /// Complete downloads wait in the pill for a moment.
+    pub downloads: bool,
     pub muted: Vec<String>,
 }
 
@@ -538,6 +552,8 @@ pub struct Feeds {
     /// A table of Excel with what has to be paid. See `payments`.
     pub payments: String,
     pub clipboard: bool,
+    /// Text that looks like an access key is not remembered.
+    pub skip_secrets: bool,
 }
 
 /// The voice channel. Whether it is wanted at all is whether its island is on a bar; what lets us in is in a file of its own, encrypted.
@@ -607,17 +623,22 @@ pub struct GoveeCfg {
 }
 
 /// What a phone at home may do here. The key is not in this file.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DoorCfg {
     pub on: bool,
-    /// As loud as it can get from there, in hundredths.
-    pub loudest: u8,
 }
-impl Default for DoorCfg {
-    fn default() -> DoorCfg {
-        DoorCfg { on: false, loudest: 60 }
-    }
+/// The page for the phone. What lets the phone in is not in this file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteCfg {
+    pub on: bool,
+    /// The songs played before may be seen there.
+    pub recent: bool,
+    /// What YouTube Music thinks one would like to hear again may be seen there.
+    pub again: bool,
+    /// What plays in a browser may be seen and turned there too. Shortcuts never do that.
+    pub browsers: bool,
 }
 
 /// The cards of the panel of lights in their order. They are learned from what the panel finds, and stay when a light is away for a while.
@@ -769,9 +790,12 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            badges: true,
             only_open: false,
             labels: true,
             disk: DiskShows::Free,
+            gpu: GpuShows::Load,
+            battery_rings: false,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -798,7 +822,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, battery: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, battery: true, quiet_shared: true, downloads: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -808,7 +832,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], payments: String::new(), clipboard: true }
+        Self { github: String::new(), calendars: vec![], payments: String::new(), clipboard: true, skip_secrets: true }
     }
 }
 
@@ -867,6 +891,7 @@ impl Config {
             hue: section(&t, "hue"),
             govee: section(&t, "govee"),
             door: section(&t, "door"),
+            remote: section(&t, "remote"),
             discord: section(&t, "discord"),
             diary: section(&t, "diary"),
             ai: section(&t, "ai"),
@@ -908,7 +933,6 @@ impl Config {
         self.actions.retain(|a| !a.app.is_empty() && !a.label.is_empty() && !a.run.is_empty() && seen.insert((a.app.to_lowercase(), a.label.clone())));
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.discord.seconds = self.discord.seconds.clamp(2, 30);
-        self.door.loudest = self.door.loudest.clamp(5, 100);
         // Whatever else was put here, such as the secret next to it on Discord's page, is not kept.
         self.discord.client_id = crate::discord::id(&self.discord.client_id).unwrap_or("").to_owned();
         self.discord.rooms = crate::discord::Door::sound(&self.discord.rooms);

@@ -5,13 +5,19 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
+/// Turns what is in a file into what was written.
+pub type Open = fn(Vec<u8>) -> std::io::Result<Vec<u8>>;
+
 /// The text of a file, or `None` if there is no such file. What the program cannot read it would
 /// replace with the next save, so a file that is busy is tried again, and one that is not proper
 /// text is copied to `.bad` first.
 pub fn read(path: &Path) -> Option<String> {
+    read_with(path, Ok)
+}
+fn read_with(path: &Path, open: Open) -> Option<String> {
     for wait in [0, 50, 150, 400, 900] {
         std::thread::sleep(std::time::Duration::from_millis(wait));
-        match std::fs::read(path) {
+        match std::fs::read(path).and_then(open) {
             Ok(b) => {
                 if let Some(b) = b.strip_prefix(&[0xff, 0xfe]) {
                     // What Notepad calls Unicode.
@@ -33,7 +39,11 @@ pub fn read(path: &Path) -> Option<String> {
 
 /// Reads a file, or gives the default. A file that makes no sense is kept as `.bad`.
 pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
-    let Some(text) = read(path) else { return T::default() };
+    load_with(path, Ok)
+}
+/// The same for one that is locked.
+pub fn load_with<T: DeserializeOwned + Default>(path: &Path, open: Open) -> T {
+    let Some(text) = read_with(path, open) else { return T::default() };
     serde_json::from_str(&text).unwrap_or_else(|_| {
         let _ = std::fs::rename(path, path.with_extension("bad"));
         T::default()
@@ -42,6 +52,11 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
 
 pub fn save<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     write_atomic(path, serde_json::to_string_pretty(value)?.as_bytes())
+}
+
+/// `seal`: how it is locked.
+pub fn save_with<T: Serialize>(path: &Path, value: &T, seal: fn(Vec<u8>) -> Vec<u8>) -> std::io::Result<()> {
+    write_atomic(path, &seal(serde_json::to_string_pretty(value)?.into_bytes()))
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -68,11 +83,16 @@ pub struct KeptTimer {
     pub at: i64,
     pub paused: bool,
     pub focus: bool,
+    /// What a stopwatch said at the end of each lap, in milliseconds.
+    pub laps: Vec<i64>,
 }
 impl KeptTimer {
-    /// Milliseconds left now, if it still runs.
+    /// Milliseconds left now, if it still runs, or passed for one that counts up.
     pub fn now(&self, utc: i64) -> Option<i64> {
         let gone = if self.paused { 0 } else { (utc - self.at).max(0) * 1000 };
+        if self.total == 0 && self.at > 0 {
+            return Some(self.left + gone);
+        }
         Some(self.left - gone).filter(|l| self.total > 0 && *l > 0)
     }
 }
@@ -129,10 +149,11 @@ mod tests {
     use super::*;
     #[test]
     fn a_timer_goes_on() {
-        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true };
+        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true, laps: vec![] };
         assert_eq!((t.now(1002), t.now(990), t.now(1090)), (Some(88_000), Some(90_000), None));
-        assert_eq!(KeptTimer { paused: true, ..t }.now(5000), Some(90_000));
+        assert_eq!(KeptTimer { paused: true, ..t.clone() }.now(5000), Some(90_000));
         assert_eq!(KeptTimer::default().now(0), None);
+        assert_eq!(KeptTimer { total: 0, ..t.clone() }.now(1002), Some(92_000), "a stopwatch");
     }
     #[test]
     fn forgets_only_what_is_not_the_users() {

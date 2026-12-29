@@ -13,6 +13,8 @@ use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
+/// So many laps of a stopwatch are listed.
+const LAPS: usize = 10;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -29,6 +31,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Timer => (
+                300.0,
+                PAD * 2.0 + 30.0 + 56.0 + 36.0 + st.timer.as_ref().map_or(0, |t| t.laps.len().min(LAPS)) as f32 * 28.0 + if st.timer.as_ref().is_some_and(|t| !t.laps.is_empty()) { 10.0 } else { 0.0 },
+            ),
+            Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 80.0 + st.stats.gpus.len().saturating_sub(1) as f32 * 26.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -91,6 +98,64 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
             top(ui, a, false);
+        }
+        Island::Timer => {
+            use smooth_core::laps::{exact, laps, Mark};
+            let Some(t) = &st.timer else { return };
+            title(ui, &mut a, t.name(), &if t.laps.is_empty() { String::new() } else { format!("{} tur", t.laps.len()) });
+            ui.center(&t.shown().0, a.cut_top(56.0), 34.0, 600, c.text);
+            let row = a.cut_top(36.0);
+            let ups = t.counts_up() && t.paused.is_none();
+            let cells = row.columns(if ups { 3 } else { 2 }, 8.0);
+            ui.button(cells[0], None, "Bitir", Kind::Normal, Act::TimerStop);
+            if ups {
+                ui.button(cells[1], None, "Tur", Kind::Normal, Act::Lap);
+            }
+            ui.button(cells[cells.len() - 1], None, if t.paused.is_some() { "Sürdür" } else { "Duraklat" }, Kind::Primary, Act::TimerPause);
+            a.cut_top(10.0);
+            // The newest first; those before the last few no longer fit.
+            for (n, (took, mark)) in laps(&t.laps).into_iter().enumerate().rev().take(LAPS) {
+                let mut r = a.cut_top(28.0).inset(4.0, 0.0);
+                let col = match mark {
+                    Mark::Usual => c.text,
+                    Mark::Fastest => c.good,
+                    Mark::Slowest => c.bad,
+                };
+                ui.right(&exact(t.laps[n]), r.cut_right(80.0), 12.0, 400, c.dim);
+                ui.right(&exact(took), r.cut_right(90.0), 13.0, 600, col);
+                ui.text(&format!("Tur {}", n + 1), r, 13.0, 400, c.text);
+            }
+        }
+        Island::Gpu => {
+            title(ui, &mut a, "Ekran kartı", "");
+            let Some((g, others)) = st.stats.gpus.split_first() else { return ui.empty(a, g::INFO, "Ekran kartı bulunamadı", "") };
+            let mut r = a.cut_top(80.0);
+            a.cut_top(12.0);
+            ui.card(r);
+            r = r.inset(14.0, 12.0);
+            ui.text(&percent(g.load), r.cut_left(86.0), 26.0, 600, c.text);
+            let past = st.gpu.of(g.id);
+            let h: Vec<f32> = std::iter::repeat_n(0.0, 60usize.saturating_sub(past.len())).chain(past.iter().copied()).collect();
+            ui.p.chart(r, &h, 2.0, load_color(&c, g.load), true);
+            let r = a.cut_top(80.0);
+            ui.card(r);
+            let mut q = r.inset(14.0, 10.0);
+            let mut t = q.cut_top(20.0);
+            if let Some(v) = g.celsius {
+                ui.right(&degrees(st, v), t.cut_right(60.0), 13.0, 600, c.text);
+            }
+            ui.text(&g.name, t, 13.0, 600, c.text);
+            t = q.cut_top(20.0);
+            ui.right(&format!("{} / {}", bytes(g.used), bytes(g.total)), t.cut_right(150.0), 12.0, 400, c.dim);
+            ui.text("Bellek", t, 12.0, 400, c.dim);
+            let (v, b) = (part(g.used, g.total), rect(q.x, q.y + 5.0, q.w, 7.0));
+            ui.p.fill(b, 3.5, c.track);
+            ui.p.fill(rect(b.x, b.y, (b.w * v.min(1.0)).max(b.h), b.h), 3.5, load_color(&c, v));
+            for g in others {
+                let mut r = a.cut_top(26.0);
+                ui.right(&percent(g.load), r.cut_right(62.0).inset(14.0, 0.0), 12.0, 600, c.dim);
+                ui.text(&g.name, r.inset(14.0, 0.0), 12.0, 400, c.dim);
+            }
         }
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });

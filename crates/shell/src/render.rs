@@ -270,6 +270,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "clock" => What::Island(Island::Clock),
+        "clock-rings" => {
+            st.cfg.bar.battery_rings = true;
+            What::Island(Island::Clock)
+        }
+        "gpu" => What::Island(Island::Gpu),
+        "timer" | "timer-laps" | "timer-widget" => {
+            let mut t = Timer::up(Duration::from_millis(73_400));
+            if name != "timer" {
+                t.laps = vec![13_400, 31_900, 47_000, 70_200];
+            }
+            st.timer = Some(t);
+            if name == "timer-widget" {
+                What::Widget(Island::Timer)
+            } else {
+                What::Island(Island::Timer)
+            }
+        }
+        "gpu-widget" => What::Widget(Island::Gpu),
+        "quick-drives" => {
+            let disk = |letter, label: &str| os::stats::Disk { letter, label: label.into(), free: 28 << 30, total: 64 << 30, busy: 0.0 };
+            st.drives = vec![os::drives::Drive { number: 2, disks: vec![disk('E', "Tatil")] }];
+            What::Quick(Quick::Main)
+        }
         "rates" => What::Island(Island::Rates),
         "battery" => What::Island(Island::Battery),
         "battery-muted" => {
@@ -291,6 +314,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => What::Settings(Page::Discord),
                 _ => What::Island(Island::Discord),
             }
+        }
+        "remote-settings" | "remote-paired" => {
+            (st.cfg.remote.on, st.cfg.remote.recent) = (true, true);
+            st.remote.address = Some("https://bilgisayar.local:26560".into());
+            st.remote.print = smooth_core::remote::fingerprint(&std::array::from_fn(|i| i as u8 * 7));
+            st.remote.paired = name == "remote-paired";
+            st.remote.code = (!st.remote.paired).then(|| ("482 061".into(), "http://192.168.1.20:26561".into()));
+            st.folds.insert(crate::views::settings::part(Page::Phone, "Kumanda sayfası"), true);
+            What::Settings(Page::Phone)
         }
         "phone-settings" => {
             st.cfg.door.on = true;
@@ -375,10 +407,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Music
             }
         }
-        "aeri-queue" | "aeri-carried" | "aeri-lyrics" | "music-pinned" => {
+        "aeri-queue" | "aeri-carried" | "aeri-lists" | "aeri-find" | "aeri-again" | "aeri-lyrics" | "music-pinned" => {
             sing(st, name);
             st.pinned = name == "music-pinned";
             aeri(st, true);
+            st.on_lists = name == "aeri-lists";
+            if name == "aeri-again" {
+                st.finding = true;
+                let songs = st.aeri_says().map(|a| a.next[..3].to_vec()).unwrap_or_default();
+                st.again = [false, true].map(|forgotten| smooth_core::again::Shelf { forgotten, songs: songs.clone() }).into();
+            }
+            if name == "aeri-find" {
+                st.finding = true;
+                st.drafts.insert(Field::Find, TextBox::new("gece"));
+                let all = st.aeri_says().map(|a| a.next.clone()).unwrap_or_default();
+                st.added = all.get(1).map(|n| n.id.clone()).into_iter().collect();
+                st.hits = Some(("gece".into(), Hits::Songs(all)));
+            }
+            let l = |id: &str, title: &str, song: &str| smooth_core::playlist::List { id: id.into(), title: title.into(), song: song.into(), ..Default::default() };
+            st.lists = Some(vec![l("LM", "Liked Music", ""), l("PLabcdefgh", "Yol şarkıları", "abcdefghijk"), l("PLabcdefgi", "Gece", "abcdefghijk"), l("PLabcdefgj", "Gizli liste", "")]);
             st.queue = name == "aeri-queue" || name == "aeri-carried";
             if name == "aeri-carried" {
                 let mut l = smooth_core::queue::Lift::new(3, st.aeri_says()?.next.len(), crate::views::home::SONG, 140.0);
@@ -517,7 +564,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
-                    "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
+                    "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true, laps: vec![] }),
                     _ => {}
                 }
                 st.cfg.alerts.agents = Agents::All;
@@ -791,7 +838,9 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
         let number = value.parse::<f32>().ok();
         match (name, number) {
             ("pill-volume", Some(v)) => st.sound.volume = v,
-            ("pill-timer", Some(v)) => st.timer = Some(Timer { total: 600, ends: Instant::now(), paused: None, focus: false }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t }),
+            ("pill-timer", Some(v)) => {
+                st.timer = Some(Timer { total: 600, ends: Instant::now(), paused: None, focus: false, laps: vec![] }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t })
+            }
             ("switcher", Some(v)) => {
                 st.selected = v as usize;
                 st.switch.truncate(6);
@@ -1200,7 +1249,15 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    st.stats = os::stats::Stats {
+        cpu: 0.41,
+        mem_used: 27 * GB,
+        mem_total: 32 * GB,
+        disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
+        down: 1.4e6,
+        up: 9.2e4,
+        gpus: vec![os::gpu::Gpu { id: 1, name: "NVIDIA GeForce RTX 4070".into(), load: 0.37, used: 5 * GB, total: 12 * GB, celsius: Some(54.0) }],
+    };
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
@@ -1216,7 +1273,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         body: body.into(),
         at: utc - ago,
         face: None,
-        link: None,
+        click: None,
+        source: None,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

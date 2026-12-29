@@ -46,6 +46,17 @@ pub enum Msg {
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
+    /// Nobody listens to clicks on the notifications of this app.
+    Unheard(String),
+    /// The numbers on apps from the Store.
+    Numbers(os::badges::Numbers),
+    Downloaded(os::downloads::Download),
+    /// The words in a picture.
+    Words(Result<String, String>),
+    /// The drives that can be pulled out.
+    Drives(Vec<os::drives::Drive>),
+    /// Whether Windows let go of one.
+    Ejected(os::drives::Drive, bool),
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
     Icon(String, Option<Pixels>),
@@ -74,6 +85,17 @@ pub enum Msg {
     /// This window has what plays, and is to be minimised.
     PutDown(isize),
     Door(u32, os::door::Heard),
+    /// From the page for the phone with that number.
+    Remote(u32, os::remote::Heard),
+    /// The moving picture of the song with that number.
+    Clip(String, Option<String>),
+    /// The playlists of Aeri's sidebar.
+    Sidebar(Vec<smooth_core::playlist::List>),
+    Again(Vec<smooth_core::again::Shelf>),
+    /// What is known of a playlist.
+    /// Songs by these words, for the phone or for the panel.
+    Songs(String, bool, Option<Vec<smooth_core::aeri::Next>>),
+    List(String, Option<smooth_core::playlist::List>),
     Discord(u32, os::discord::Heard),
     /// A headset said something by itself.
     Headset(String, smooth_core::battery::Event),
@@ -160,14 +182,15 @@ impl Loader {
 pub fn covers_dir() -> PathBuf {
     data_dir().join("covers")
 }
-/// Gets the small pictures of songs, one after the other. What cannot be had is not mentioned.
+/// Gets the small pictures of songs, a few at a time. What cannot be had is not mentioned.
 pub fn covers(link: &Link) -> Sender<String> {
     let (tx, rx) = channel::<String>();
-    let link = link.clone();
-    thread("covers", move || {
-        // To look through all of them takes a while once there are many.
-        let mut got = 0u32;
-        while let Ok(key) = rx.recv() {
+    // To look through all of them takes a while once there are many.
+    let (rx, got) = (Arc::new(Mutex::new(rx)), Arc::new(std::sync::atomic::AtomicU32::new(0)));
+    for _ in 0..4 {
+        let (rx, got, link) = (rx.clone(), got.clone(), link.clone());
+        thread("covers", move || loop {
+            let Ok(key) = rx.lock().unwrap().recv() else { return };
             let Some((url, name)) = key.strip_prefix(crate::icons::SONG).and_then(smooth_core::aeri::small_cover) else { continue };
             let Ok(bytes) = os::web::fetch(Why::Covers, &url, smooth_core::aeri::COVER, |_| {}) else { continue };
             if bytes.len() > smooth_core::aeri::COVER {
@@ -176,13 +199,12 @@ pub fn covers(link: &Link) -> Sender<String> {
             let Ok(p) = os::image::decode(&bytes, 96) else { continue };
             let dir = covers_dir();
             let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(name), &bytes));
-            if got % 100 == 0 {
+            link.send(Msg::Icon(key, Some(p)));
+            if got.fetch_add(1, SeqCst) % 100 == 0 {
                 thin_covers(&dir);
             }
-            got += 1;
-            link.send(Msg::Icon(key, Some(p)));
-        }
-    });
+        });
+    }
     tx
 }
 fn thin_covers(dir: &std::path::Path) {
@@ -252,10 +274,8 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
             std::fs::create_dir_all(&own).ok()?;
             let what = if shot { tr("Screenshot") } else { tr("Picture") };
             let path = own.join(format!("{what} {}.png", date::stamp(os::util::local_now())));
-            match png {
-                Some(b) => smooth_core::store::write_atomic(&path, b).ok()?,
-                None => os::image::save_png(&path, p).ok()?,
-            }
+            let b = png.map_or_else(|| os::image::png(p), |b| Ok(b.to_vec())).ok()?;
+            smooth_core::store::write_atomic(&path, &os::vault::seal(b)).ok()?;
             path
         }
     };
@@ -272,11 +292,14 @@ pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
     pub top: Option<bool>,
+    /// The graphics card, `Some(true)` with its temperature.
+    pub gpu: Option<bool>,
 }
 
 /// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
-pub fn stats(link: &Link) -> Sender<StatsAsk> {
-    let (tx, rx) = channel::<StatsAsk>();
+/// `None`: nobody looks any more.
+pub fn stats(link: &Link) -> Sender<Option<StatsAsk>> {
+    let (tx, rx) = channel::<Option<StatsAsk>>();
     let link = link.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
@@ -284,7 +307,11 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
+            let Some(ask) = ask else {
+                s.rest();
+                continue;
+            };
+            let now = s.sample(ask.disks, ask.disk_activity, ask.gpu);
             let list = match ask.top {
                 Some(m) => Some(s.top(6, m)),
                 None => {
@@ -296,6 +323,22 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
         }
     });
     tx
+}
+
+pub fn read_picture(link: &Link, path: String) {
+    let link = link.clone();
+    thread("words", move || link.send(Msg::Words(os::ocr::read(&path).map(|l| smooth_core::stash::read_text(&l)).map_err(|e| e.message()))));
+}
+pub fn drives(link: &Link) {
+    let link = link.clone();
+    thread("drives", move || link.send(Msg::Drives(os::drives::list())));
+}
+pub fn eject(link: &Link, d: os::drives::Drive) {
+    let link = link.clone();
+    thread("eject", move || {
+        let done = os::drives::eject(&d);
+        link.send(Msg::Ejected(d, done));
+    });
 }
 
 static APPS: AtomicU64 = AtomicU64::new(0);
@@ -511,6 +554,64 @@ pub fn lyrics(link: &Link, guesses: Vec<Song>, sounds: bool) {
             smooth_core::roman::read(l);
         }
         link.send(Msg::Lyrics(guesses, kept));
+    });
+}
+/// The moving picture Aeri has found for a song. The file is only read; Aeri may still be looking.
+pub fn clip(link: &Link, id: String) {
+    const WAITS: [u64; 3] = [0, 4, 12];
+    let Some(dir) = std::env::var_os("APPDATA").map(PathBuf::from) else { return };
+    let link = link.clone();
+    thread("clip", move || {
+        let f = dir.join("ytm-rs").join("data").join("animated_covers2.json");
+        for wait in WAITS {
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            let fine = std::fs::metadata(&f).is_ok_and(|m| m.len() < 8 << 20);
+            if let Some(url) = fine.then(|| std::fs::read(&f).ok()).flatten().and_then(|b| smooth_core::remote::clip(&b, &id)) {
+                return link.send(Msg::Clip(id, Some(url)));
+            }
+        }
+    });
+}
+/// The playlists Aeri has in its sidebar, out of its settings. The file is only read, and nothing else in it is kept.
+pub fn sidebar(link: &Link) {
+    let Some(dir) = std::env::var_os("APPDATA").map(PathBuf::from) else { return };
+    let link = link.clone();
+    thread("sidebar", move || {
+        let f = dir.join("ytm-rs").join("data").join("app.ron");
+        let fine = std::fs::metadata(&f).is_ok_and(|m| m.len() < 8 << 20);
+        if let Some(all) = fine.then(|| std::fs::read_to_string(&f).ok()).flatten().and_then(|s| smooth_core::playlist::kept(&s)) {
+            link.send(Msg::Sidebar(all));
+        }
+    });
+}
+/// What to hear again, out of what Aeri keeps of its first page. The file is only read.
+pub fn again(link: &Link) {
+    let Some(dir) = std::env::var_os("APPDATA").map(PathBuf::from) else { return };
+    let link = link.clone();
+    thread("again", move || {
+        use smooth_core::again::{read, LONGEST};
+        let f = dir.join("ytm-rs").join("data").join("home.json");
+        let fine = std::fs::metadata(&f).is_ok_and(|m| m.len() < LONGEST);
+        link.send(Msg::Again(fine.then(|| std::fs::read(&f).ok()).flatten().map(|b| read(&b)).unwrap_or_default()));
+    });
+}
+/// Songs by these words.
+pub fn songs(link: &Link, words: String, phone: bool) {
+    let link = link.clone();
+    thread("songs", move || {
+        let found = os::web::songs(&words);
+        link.send(Msg::Songs(words, phone, found));
+    });
+}
+/// What YouTube tells everybody about these playlists, one after the other.
+pub fn playlists(link: &Link, ids: Vec<String>) {
+    use smooth_core::playlist::{about, read, LONGEST};
+    let link = link.clone();
+    thread("playlists", move || {
+        for id in ids {
+            let found = about(&id).and_then(|u| os::web::fetch(Why::Lists, &u, LONGEST, |_| {}).ok()).and_then(|b| read(&id, &b));
+            link.send(Msg::List(id, found));
+        }
     });
 }
 /// The words Aeri has already found for the song it plays, with the times of the words. The file is only read, and nobody is asked.

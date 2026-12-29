@@ -1,4 +1,5 @@
 //! Everything the interface can show, and everything it can ask for.
+use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::cache::Cache;
@@ -179,12 +180,19 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Settings,
+    /// The search for songs.
+    Find,
     DiaryTitle,
     DiaryAnswer,
     /// A page of the open diary.
     Leaf(usize),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hits {
+    Songs(Vec<smooth_core::aeri::Next>),
+    Failed,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
     Volume,
@@ -267,6 +275,14 @@ pub enum Act {
     OffNever,
     TimerPause,
     TimerStop,
+    Stopwatch,
+    Lap,
+    /// Let go of the drive with that number.
+    Eject(u32),
+    /// Copy the words in this picture.
+    Words(String),
+    /// Show or hide the code for a phone's camera.
+    Qr(u64),
     Tab(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
@@ -332,6 +348,13 @@ pub enum Act {
     Repeat(smooth_core::aeri::Repeat),
     /// Show the songs to come instead of the words.
     Queue(bool),
+    /// Show the playlists there, and have Aeri play one.
+    Lists,
+    PlayList(String),
+    /// Look for songs there, or not any more; play one that was found, or put it into the queue: after the one that plays, or at the end.
+    Find(bool),
+    PlaySong(String),
+    Enqueue(String, bool),
     /// Switch a light or a group.
     Light(smooth_core::hue::Target, bool),
     /// Show the lights of a group, or not any more.
@@ -349,6 +372,10 @@ pub enum Act {
     DoorCopy,
     /// Another key: the one phones have is good for nothing any more.
     DoorNew,
+    /// Let a phone in to the page, stop waiting for it, or send it away.
+    PhonePair,
+    PhoneCancel,
+    PhoneForget,
     DiscordAsk,
     DiscordForget,
     /// Go to Discord with this address, or put its window away if one is looking at it.
@@ -454,6 +481,21 @@ pub struct Phone {
     pub last: Vec<(i64, &'static str, bool)>,
 }
 
+/// The page for the phone, as the settings show it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Remote {
+    /// Where it is, while it is served.
+    pub address: Option<String>,
+    /// A phone was let in.
+    pub paired: bool,
+    /// How somebody makes sure that the phone was given our certificate.
+    pub print: String,
+    /// The code that lets one in, and the page that says how.
+    pub code: Option<(String, String)>,
+    /// What went wrong.
+    pub said: &'static str,
+}
+
 /// The voice channel one is in at Discord.
 #[derive(Clone, Debug, Default)]
 pub struct Voice {
@@ -508,14 +550,60 @@ impl Words {
 
 #[derive(Clone, Debug)]
 pub struct Timer {
+    /// In seconds; 0 for a stopwatch.
     pub total: i64,
+    /// When it ends, or for a stopwatch when it began.
     pub ends: Instant,
     pub paused: Option<Duration>,
     pub focus: bool,
+    /// What a stopwatch said at the end of each lap, in milliseconds.
+    pub laps: Vec<i64>,
 }
 impl Timer {
+    pub fn new(secs: i64, focus: bool) -> Timer {
+        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus, laps: vec![] }
+    }
+    /// A stopwatch that has been going for so long.
+    pub fn up(gone: Duration) -> Timer {
+        let now = Instant::now();
+        Timer { total: 0, ends: now.checked_sub(gone).unwrap_or(now), paused: None, focus: false, laps: vec![] }
+    }
+    pub fn name(&self) -> &'static str {
+        match self {
+            t if t.focus => "Odak",
+            t if t.counts_up() => "Kronometre",
+            _ => "Zamanlayıcı",
+        }
+    }
+    pub fn counts_up(&self) -> bool {
+        self.total == 0
+    }
+    /// What is left, or what has passed on a stopwatch.
     pub fn left(&self) -> Duration {
-        self.paused.unwrap_or_else(|| self.ends.saturating_duration_since(Instant::now()))
+        self.paused.unwrap_or_else(|| if self.counts_up() { self.ends.elapsed() } else { self.ends.saturating_duration_since(Instant::now()) })
+    }
+    pub fn over(&self) -> bool {
+        !self.counts_up() && self.paused.is_none() && self.left().is_zero()
+    }
+    /// The time to show, and how much of the ring is full.
+    pub fn shown(&self) -> (String, f32) {
+        let left = self.left().as_secs_f32();
+        if self.counts_up() {
+            (smooth_core::date::countdown(left as i64), left % 60.0 / 60.0)
+        } else {
+            (smooth_core::date::countdown(left.ceil() as i64), left / self.total.max(1) as f32)
+        }
+    }
+    /// A lap ends here. A stopwatch that rests has none.
+    pub fn lap(&mut self) {
+        if self.counts_up() && self.paused.is_none() && self.laps.len() < 999 {
+            self.laps.push(self.left().as_millis() as i64);
+        }
+    }
+    pub fn go_on(&mut self) {
+        if let Some(t) = self.paused.take() {
+            self.ends = if self.counts_up() { Timer::up(t).ends } else { Instant::now() + t };
+        }
     }
 }
 
@@ -535,6 +623,8 @@ pub enum To {
     Home,
     /// There as well, at the day of the first one.
     Payments,
+    /// A file that was downloaded.
+    File(String),
     /// A thread of T3 Code.
     Thread(String),
     Update,
@@ -595,7 +685,6 @@ pub enum Pill {
     Toast,
     Shot,
     Code,
-    Timer,
     Media,
     /// When it starts, and its title.
     Next(i64, String),
@@ -653,6 +742,11 @@ pub struct State {
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     /// `None` while one is on its way, or if there is none.
+    /// What programs put on their taskbar buttons, by window.
+    pub badges: HashMap<isize, Rc<Bitmap>>,
+    pub progress: HashMap<isize, os::tray::Progress>,
+    /// The numbers of apps from the Store, by their ids in small letters.
+    pub numbers: os::badges::Numbers,
     pub icons: RefCell<Cache<Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -686,6 +780,12 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub gpu: smooth_core::gpu::Past,
+    /// The drives that can be pulled out, and the numbers of those that somebody wants to.
+    pub drives: Vec<os::drives::Drive>,
+    pub ejecting: Vec<u32>,
+    /// The link in the list that stands there as a code.
+    pub qr: Option<u64>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -697,6 +797,9 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// How wide the pill of each screen stays while the wheel is turned over it: were it to shrink, the pointer would be over
+    /// what lies behind, and the wheel would go there.
+    pub kept_wide: Vec<(isize, f32)>,
     /// Whose volume the pill shows; `None` for that of the computer.
     pub volume_of: Option<String>,
     /// Is the player on show muted in the mixer?
@@ -705,6 +808,7 @@ pub struct State {
     pub hush_seen: f32,
     pub lamps: Lamps,
     pub phone: Phone,
+    pub remote: Remote,
     pub voice: Voice,
     /// What Aeri says, while we are connected to it.
     pub aeri: Option<smooth_core::aeri::Snapshot>,
@@ -740,6 +844,20 @@ pub struct State {
     pub tab: Tab,
     /// The panel of the music shows the songs to come, not the words.
     pub queue: bool,
+    /// Or the playlists, which are read when they are first looked at.
+    pub on_lists: bool,
+    /// Or songs that are looked for, and what was found for which words.
+    pub finding: bool,
+    pub hits: Option<(String, Hits)>,
+    /// The words that are being asked about. What was found before stays in sight meanwhile.
+    pub seeking: Option<String>,
+    /// Songs that were put into the queue from there.
+    pub added: Vec<String>,
+    /// And those that were put at its end.
+    pub ended: Vec<String>,
+    pub lists: Option<Vec<smooth_core::playlist::List>>,
+    /// Songs to hear again, read anew whenever somebody looks where they are shown.
+    pub again: Vec<smooth_core::again::Shelf>,
     pub day: Date,
     pub month: bool,
     /// The twelve months are there to choose from, in place of the days.
@@ -812,6 +930,10 @@ impl State {
             heard: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
+            drives: vec![],
+            ejecting: vec![],
+            qr: None,
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
@@ -820,6 +942,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            kept_wide: vec![],
             volume_of: None,
             hushed: false,
             hush_seen: 0.0,
@@ -839,6 +962,7 @@ impl State {
             corner_taken: vec![],
             lamps: Lamps::default(),
             phone: Phone::default(),
+            remote: Remote::default(),
             voice: Voice::default(),
             aeri: None,
             tray: vec![],
@@ -848,6 +972,9 @@ impl State {
             own: vec![],
             todos: vec![],
             stash: Default::default(),
+            badges: Default::default(),
+            progress: Default::default(),
+            numbers: Default::default(),
             screen: Default::default(),
             accounts: vec![],
             found: Default::default(),
@@ -866,6 +993,14 @@ impl State {
             timer: None,
             tab: Tab::Stash,
             queue: false,
+            on_lists: false,
+            finding: false,
+            hits: None,
+            seeking: None,
+            added: vec![],
+            ended: vec![],
+            lists: None,
+            again: vec![],
             day: Date::of(now),
             month: false,
             months: false,
@@ -991,11 +1126,6 @@ impl State {
         }
         all
     }
-    /// What is left of a timer, when the pill is busy with something else. The clock shows it then.
-    pub fn timer_at_clock(&self) -> Option<String> {
-        let t = self.timer.as_ref().filter(|_| self.pill() != Pill::Timer)?;
-        Some(smooth_core::date::countdown(t.left().as_secs_f32().ceil() as i64))
-    }
     /// The side the next song comes from. By itself a song is followed by the next one.
     pub fn way(&self) -> smooth_core::song::Turn {
         // A player that asks its server takes a while.
@@ -1016,8 +1146,6 @@ impl State {
             Pill::Code
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if self.timer.is_some() {
-            Pill::Timer
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
@@ -1041,6 +1169,20 @@ impl State {
         } else {
             waiting
         }
+    }
+    /// What an app wears on its icon: the picture of its first window that has one, or else its number.
+    pub fn badge(&self, t: &Task) -> Option<Badge> {
+        if !self.cfg.bar.badges {
+            return None;
+        }
+        let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
+        let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
+        let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
+        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+    }
+    /// How far an app is with something; of several windows the one that will take longest.
+    pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
+        t.windows.iter().filter_map(|w| self.progress.get(w)).filter(|_| self.cfg.bar.badges).min_by_key(|p| p.percent).copied()
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
@@ -1103,6 +1245,10 @@ impl State {
         self.aeri.as_ref().filter(|a| a.is(&t.title, &t.artist))?.liked
     }
     /// What it says of itself, while it is the player.
+    /// How wide the pill has to stay on this screen.
+    pub fn wide_on(&self, monitor: isize) -> Option<f32> {
+        self.kept_wide.iter().find(|k| k.0 == monitor).map(|k| k.1)
+    }
     pub fn aeri_says(&self) -> Option<&smooth_core::aeri::Snapshot> {
         self.aeri.as_ref().filter(|_| self.aeri_plays())
     }
@@ -1165,6 +1311,18 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_stopwatch_counts_up_and_never_ends() {
+        let mut t = Timer::up(Duration::from_secs(75));
+        assert_eq!((t.shown().0.as_str(), t.over()), ("1:15", false));
+        t.lap();
+        t.paused = Some(Duration::from_secs(90));
+        t.lap();
+        assert_eq!(t.laps.len(), 1, "none while it rests");
+        t.go_on();
+        assert_eq!((t.shown().0.as_str(), t.paused), ("1:30", None));
+        assert!(Timer { ends: Instant::now(), ..Timer::new(60, false) }.over());
+    }
     #[test]
     fn a_heart_needs_the_same_song_and_the_right_player() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

@@ -133,6 +133,9 @@ pub fn uninstall() -> Done {
         }
     }
     set_autostart(false)?;
+    // Nothing that a phone still trusts stays behind.
+    smooth_platform::remote::forget();
+    let _ = std::fs::remove_file(util::data_dir().join("remote.bin"));
     let _ = std::fs::remove_file(shortcut());
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);

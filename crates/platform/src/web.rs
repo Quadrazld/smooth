@@ -27,6 +27,27 @@ impl Drop for Handle {
 
 const LIMIT: usize = 8 << 20;
 
+// SAFETY: WinHTTP lets any thread use the handle of a session.
+unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
+/// Many small things from the same few hosts go over one connection: to open a new one for each takes longer than the thing itself.
+fn shared() -> Result<*mut c_void> {
+    static ONE: std::sync::OnceLock<Handle> = std::sync::OnceLock::new();
+    if let Some(h) = ONE.get() {
+        return Ok(h.0);
+    }
+    let new = session()?;
+    Ok(ONE.get_or_init(|| new).0)
+}
+fn session() -> Result<Handle> {
+    unsafe {
+        let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
+        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
+        Ok(s)
+    }
+}
+
 /// All that was asked for since the start. It is only for the settings and never written down.
 static LOG: Mutex<Log> = Mutex::new(BTreeMap::new());
 pub fn log() -> Log {
@@ -80,13 +101,12 @@ pub fn fetch(why: Why, url: &str, limit: usize, mut so_far: impl FnMut(usize)) -
         // SAFETY: the host pointer lies inside wide, which outlives this block.
         let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
         let path = HSTRING::from_wide(&request_path(&wide[after..]));
-        let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
-        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
-        WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
+        let own = if matches!(why, Why::Covers | Why::Songs) { None } else { Some(session()?) };
+        let s = own.as_ref().map_or_else(shared, |h| Ok(h.0))?;
         // No compression: with it, reading fails on some machines, and the documents are small.
-        let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
+        let c = Handle::new(WinHttpConnect(s, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        if why == Why::Covers {
+        if matches!(why, Why::Covers | Why::Lists) {
             // Their hosts are fixed, so nobody sends us on to another, and nobody recognises us by a cookie.
             let off = (WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES).to_ne_bytes();
             WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&off))?;
@@ -115,24 +135,34 @@ pub fn fetch(why: Why, url: &str, limit: usize, mut so_far: impl FnMut(usize)) -
     }
 }
 
-/// The one thing that is sent rather than fetched: Discord's answer to "may I", to be turned into what lets us in. The address is
-/// written here and cannot be chosen, nor changed by the server. Gives the status and what was said, which is secret: it never goes into an error.
+/// Discord's answer to "may I", to be turned into what lets us in. Gives the status and what was said, which is secret: it never
+/// goes into an error.
 pub fn discord_tokens(form: &str) -> Result<(u32, String)> {
-    const LIMIT: usize = 64 << 10;
+    post(Why::Discord, "discord.com", "/api/oauth2/token", "application/x-www-form-urlencoded", form, 64 << 10).map(|(code, b)| (code, String::from_utf8_lossy(&b).into_owned()))
+}
+/// Songs for these words. See `core/find.rs`.
+pub fn songs(words: &str) -> Option<Vec<smooth_core::aeri::Next>> {
+    use smooth_core::find;
+    let (code, said) = post(Why::Songs, find::HOST, find::PATH, "application/json\r\nAccept-Encoding: gzip", &find::body(words), find::LONGEST).ok()?;
+    let plain = smooth_core::gzip::read(&said, find::LONGEST).unwrap_or(said);
+    find::read(&plain).filter(|_| code == 200)
+}
+/// The few things that are sent rather than fetched. Each address is written in the program and cannot be chosen, nor changed by the
+/// server, and nobody recognises us by a cookie.
+fn post(why: Why, host: &'static str, path: &'static str, kind: &str, body: &str, limit: usize) -> Result<(u32, Vec<u8>)> {
     unsafe {
-        let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
-        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
-        WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
-        let c = Handle::new(WinHttpConnect(s.0, w!("discord.com"), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
-        let r = Handle::new(WinHttpOpenRequest(c.0, w!("POST"), w!("/api/oauth2/token"), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        let own = if matches!(why, Why::Covers | Why::Songs) { None } else { Some(session()?) };
+        let s = own.as_ref().map_or_else(shared, |h| Ok(h.0))?;
+        let c = Handle::new(WinHttpConnect(s, &HSTRING::from(host), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
+        let r = Handle::new(WinHttpOpenRequest(c.0, w!("POST"), &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
         let never = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
         WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&never.to_ne_bytes()))?;
-        let head: Vec<u16> = "Content-Type: application/x-www-form-urlencoded\r\n".encode_utf16().collect();
-        let n = form.len() as u32;
-        sent(Why::Discord, "discord.com");
-        WinHttpSendRequest(r.0, Some(&head), Some(form.as_ptr() as _), n, n, 0)?;
+        let head: Vec<u16> = format!("Content-Type: {kind}\r\n").encode_utf16().collect();
+        let n = body.len() as u32;
+        sent(why, host);
+        WinHttpSendRequest(r.0, Some(&head), Some(body.as_ptr() as _), n, n, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
-        heard(Why::Discord, "discord.com");
+        heard(why, host);
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
         let mut out = vec![];
@@ -141,10 +171,10 @@ pub fn discord_tokens(form: &str) -> Result<(u32, String)> {
             let mut n = 0;
             WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)?;
             if n == 0 {
-                return Ok((code, String::from_utf8_lossy(&out).into_owned()));
+                return Ok((code, out));
             }
             out.extend_from_slice(&b[..n as usize]);
-            if out.len() > LIMIT {
+            if out.len() > limit {
                 return Err(E_INVALIDARG.into());
             }
         }

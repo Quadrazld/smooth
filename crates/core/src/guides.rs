@@ -39,7 +39,7 @@ impl Guide {
     pub fn about(self) -> &'static str {
         match self {
             Guide::Start => "Ne nerede, adalar nasıl eklenir, nasıl kaldırılır",
-            Guide::Phone => "iPhone'a düğmeler, 15 dakika",
+            Guide::Phone => "Kumanda sayfası 5, düğmeler 15 dakika",
             Guide::Discord => "Discord'da bir kerelik izin, 10 dakika",
             Guide::Lights => "Philips Hue ve Govee",
             Guide::Music => "Sözler, Türkçe okunuş, Aeri",

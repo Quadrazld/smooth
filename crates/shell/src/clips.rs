@@ -17,7 +17,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, clipboard, keys, util, wins};
+use smooth_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -69,7 +69,8 @@ impl App {
                 return;
             }
         }
-        if !self.st.cfg.feeds.clipboard {
+        let f = &self.st.cfg.feeds;
+        if !f.clipboard || f.skip_secrets && matches!(&c.kind, StashKind::Text(t) if smooth_core::secrets::looks_secret(t)) {
             return;
         }
         let shot = c.picture.is_some_and(|p| p.shot);
@@ -90,8 +91,39 @@ impl App {
             self.offer(id, p);
         }
     }
+    /// A download is complete: offer it, to be opened or dragged away.
+    pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
+        if !self.st.cfg.alerts.downloads || self.quiet() || !self.st.cfg.alerts.in_pill {
+            return;
+        }
+        // Only what is in the list can be dragged out of it.
+        if self.st.cfg.feeds.clipboard {
+            self.keep(StashKind::Files(vec![d.path.clone()]));
+        }
+        let name = std::path::Path::new(&d.path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.say(&name, &format!("{} · {}", "İndirildi", crate::ui::bytes(d.bytes)));
+        if let Some(t) = &mut self.st.toast {
+            t.to = To::File(d.path);
+        }
+    }
     pub fn keep(&mut self, k: StashKind) {
         self.keep_as(k, None);
+    }
+    /// What was read in a picture goes to the clipboard.
+    pub fn words(&mut self, found: Result<String, String>) {
+        match found {
+            Ok(t) if t.is_empty() => self.say("Bu resimde yazı yok", ""),
+            Ok(t) => {
+                if self.copy(&t) {
+                    self.say("Yazı kopyalandı", &t.split_whitespace().take(30).collect::<Vec<_>>().join(" "));
+                    let f = &self.st.cfg.feeds;
+                    if f.clipboard && !(f.skip_secrets && smooth_core::secrets::looks_secret(&t)) {
+                        self.keep(StashKind::Text(t));
+                    }
+                }
+            }
+            Err(e) => self.say("Windows bu resmi okuyamadı", &e),
+        }
     }
     fn keep_as(&mut self, k: StashKind, p: Option<Picture>) {
         let gone = self.st.stash.push(k, util::now(), p);
@@ -233,8 +265,10 @@ impl App {
         }
         let clip = match k {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Some(clipboard::Clip::Text(t.clone())),
-            StashKind::Files(f) => Some(f.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files),
-            StashKind::Image(p) => std::fs::read(p).ok().map(clipboard::Clip::Png),
+            StashKind::Files(f) => {
+                Some(f.iter().inspect(|f| vault::lend(f)).filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files)
+            }
+            StashKind::Image(p) => vault::read(p).ok().map(clipboard::Clip::Png),
         };
         match clip {
             Some(c) => clipboard::write(self.link_host(), &c),
@@ -377,6 +411,7 @@ impl App {
         self.close(false);
         self.drop_shot();
         util::thread("edit", move || {
+            vault::lend(&path);
             apps::draw_on(&path);
         });
     }

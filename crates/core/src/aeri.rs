@@ -169,6 +169,57 @@ pub fn like(on: bool) -> String {
 pub fn jump(index: usize, id: &str) -> String {
     json!({ "cmd": "jump", "value": index, "id": id }).to_string()
 }
+/// Take a song out of the queue, if it is still in that place.
+pub fn remove(index: usize, id: &str) -> String {
+    json!({ "cmd": "remove", "value": index, "id": id }).to_string()
+}
+pub fn dislike() -> String {
+    json!({ "cmd": "dislike", "value": true }).to_string()
+}
+/// It answers with the playlists that songs can go into.
+pub fn lists() -> String {
+    json!({ "cmd": "get_playlists" }).to_string()
+}
+/// It answers whether that was done.
+pub fn add_to(list: &str, id: &str) -> String {
+    json!({ "cmd": "add_to_playlist", "playlist_id": list, "video_id": id }).to_string()
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Added {
+    Yes,
+    Already,
+    No,
+}
+/// What it says only to who has asked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    /// Numbers and names; `None` if it could not get them.
+    Lists(Option<Vec<(String, String)>>),
+    Added(Added),
+    /// Something newer than we are.
+    Other,
+}
+impl Reply {
+    /// `None`: this is no answer, but what it says of itself.
+    pub fn read(text: &str) -> Option<Reply> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        let one = |p: &Value| {
+            let id = p.get("id")?.as_str().filter(|i| crate::remote::is_list(i))?;
+            let title: String = p.get("title")?.as_str()?.chars().take(100).collect();
+            Some((id.to_string(), title)).filter(|p| !p.1.trim().is_empty())
+        };
+        Some(match v.get("event")?.as_str().unwrap_or_default() {
+            "playlists" if v.get("error").is_some_and(|e| !e.is_null()) => Reply::Lists(None),
+            "playlists" => Reply::Lists(v.get("playlists").and_then(Value::as_array).map(|a| a.iter().filter_map(one).take(200).collect())),
+            "playlist_result" => Reply::Added(match v.get("status").and_then(Value::as_str) {
+                Some("success") => Added::Yes,
+                Some("already_exists") => Added::Already,
+                _ => Added::No,
+            }),
+            _ => Reply::Other,
+        })
+    }
+}
 /// The other one: it cannot be told which.
 pub fn shuffle() -> String {
     json!({ "cmd": "shuffle" }).to_string()
@@ -323,7 +374,21 @@ mod tests {
         assert_eq!(s.next.iter().map(|n| (n.index, n.id.as_str())).collect::<Vec<_>>(), [(3, "c"), (4, "a"), (5, "b")]);
     }
     #[test]
+    fn answers_are_not_songs() {
+        let read = |s: &str| Reply::read(s);
+        assert_eq!(
+            read(r#"{"event":"playlists","playlists":[{"id":"PL-a_1","title":"Yol"},{"id":"../x","title":"y"},{"id":"b","title":" "}]}"#),
+            Some(Reply::Lists(Some(vec![("PL-a_1".into(), "Yol".into())])))
+        );
+        assert_eq!(read(r#"{"event":"playlists","playlists":[],"error":"x"}"#), Some(Reply::Lists(None)));
+        assert_eq!(read(r#"{"event":"playlist_result","status":"already_exists","playlist_id":"a","video_id":"b"}"#), Some(Reply::Added(Added::Already)));
+        assert_eq!((read(r#"{"event":"playlist_result"}"#), read(r#"{"event":"news"}"#)), (Some(Reply::Added(Added::No)), Some(Reply::Other)));
+        assert_eq!([read(SONG), read(""), read("{}")], [None, None, None]);
+    }
+    #[test]
     fn asks_in_its_words() {
+        assert_eq!(remove(7, "abc"), r#"{"cmd":"remove","value":7,"id":"abc"}"#);
+        assert_eq!(add_to("PL", "abc"), r#"{"cmd":"add_to_playlist","playlist_id":"PL","video_id":"abc"}"#);
         assert_eq!(jump(7, "abc"), r#"{"cmd":"jump","value":7,"id":"abc"}"#);
         assert_eq!(enqueue("abc", true), r#"{"cmd":"enqueue","value":"abc","next":true}"#);
         assert_eq!(shuffle(), r#"{"cmd":"shuffle"}"#);

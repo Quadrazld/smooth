@@ -351,6 +351,34 @@ impl Lyrics {
     pub fn shown(&self, seconds: f64, parts: impl Fn(&str) -> Vec<usize>) -> Option<Part> {
         self.part(seconds, Line::sung, parts)
     }
+    /// How many letters a line counts as, and in how many seconds it is sung, when nobody says so.
+    fn takes(&self, i: usize, all: usize) -> (f64, f64) {
+        let l = &self.lines[i];
+        // Before a break the line is over long before the next one begins.
+        // As it is written and as it sounds it takes the same time.
+        let count = l.said.as_ref().map_or(all, |s| letters(&s.text).max(letters(&l.text))).max(1) as f64;
+        let sung = count * SLOWEST;
+        (count, self.lines.get(i + 1).map_or(sung, |n| (n.at as f64 / 1000.0 - l.at as f64 / 1000.0).min(sung)))
+    }
+    /// The words of a line for somebody who draws them elsewhere: when each begins, in milliseconds of the line, how long it takes and
+    /// how many letters it has. As it is written, or as it sounds.
+    pub fn beats(&self, i: usize, sounds: bool) -> Vec<[i64; 3]> {
+        let Some(l) = self.lines.get(i).filter(|_| self.timed) else { return vec![] };
+        let (text, beats) = if sounds { l.sung() } else { (l.text.as_str(), l.beats.as_slice()) };
+        let all = letters(text);
+        if all > 0 && beats.iter().map(|b| b.letters).sum::<usize>() == all {
+            return beats.iter().map(|b| [b.at as i64 - l.at as i64, b.time as i64, b.letters as i64]).collect();
+        }
+        let (count, whole) = self.takes(i, all);
+        let ms = pace(count, whole, all) as f64 * 1000.0;
+        let mut before = 0;
+        let word = |w: &str| {
+            let n = letters(w);
+            before += n;
+            [((before - n) as f64 * ms).round() as i64, (n as f64 * ms).round() as i64, n as i64]
+        };
+        text.split_whitespace().map(word).collect()
+    }
     fn part(&self, seconds: f64, of: impl Fn(&Line) -> (&str, &[Beat]), parts: impl Fn(&str) -> Vec<usize>) -> Option<Part> {
         if !self.timed {
             return None;
@@ -365,11 +393,7 @@ impl Lyrics {
         let (mut k, mut first, mut began, mut until) = (0, 0, at, next);
         let known: Vec<Letter> = beats.iter().flat_map(|b| wave((b.at as f32 - l.at as f32) / 1000.0, b.time as f32 / 1000.0, b.letters)).collect();
         let known = Some(known).filter(|v| v.len() == all && all > 0);
-        // Before a break the line is over long before the next one begins.
-        // As it is written and as it sounds it takes the same time.
-        let count = l.said.as_ref().map_or(all, |s| letters(&s.text).max(letters(&l.text))).max(1) as f64;
-        let sung = count * SLOWEST;
-        let whole = self.lines.get(i + 1).map_or(sung, |n| (n.at as f64 / 1000.0 - at).min(sung));
+        let (count, whole) = self.takes(i, all);
         while k + 1 < parts.len() {
             let second = first + parts[k];
             // Nobody may say when that is: then each gets time by its length.
@@ -391,12 +415,16 @@ impl Lyrics {
             Some(v) => v[first..first + n].to_vec(),
             None => vec![],
         };
-        Some(Part { line: i, part: k, began, letters, pace: (PACE.min(whole * 0.92 / count) * count / all.max(1) as f64) as f32, left: until.map(|u| (u - seconds).max(0.0)) })
+        Some(Part { line: i, part: k, began, letters, pace: pace(count, whole, all), left: until.map(|u| (u - seconds).max(0.0)) })
     }
 }
 
 /// Seconds for a letter, where there is time enough.
 const SLOWEST: f64 = 0.18;
+
+fn pace(count: f64, whole: f64, all: usize) -> f32 {
+    (PACE.min(whole * 0.92 / count) * count / all.max(1) as f64) as f32
+}
 
 /// The letters of these rows when nobody knows the times of the words: each word gets time by its length.
 pub fn guessed(rows: &[String], pace: f32) -> Vec<Letter> {
@@ -783,6 +811,10 @@ mod tests {
         let l = Lyrics::synced(lrc("[00:10.00]a\n[00:12.00]b\n[01:00.00]c"), "x").unwrap();
         assert!((l.shown(10.5, |_| vec![40]).unwrap().pace - 0.046).abs() < 1e-3 && l.shown(13.0, |_| vec![40]).unwrap().pace == PACE as f32);
         assert_eq!(wave(0.0, 1.0, 0).count(), 0);
+        // For the phone: the same times, whether they are known or not.
+        let l = Lyrics::synced(lrc("[00:10.00]ab c\n[00:20.00]"), "x").unwrap();
+        assert_eq!((l.beats(0, false), l.beats(1, false).len(), l.beats(9, true).len()), (vec![[0, 260, 2], [260, 130, 1]], 0, 0));
+        assert_eq!(read_aeri(KEPT.as_bytes()).unwrap().beats(1, false), [[0, 500, 4], [500, 1500, 3]]);
     }
 
     // The shape of a file of Aeri's; made up otherwise.

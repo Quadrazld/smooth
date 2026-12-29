@@ -12,8 +12,9 @@ use smooth_core::lyrics;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::toast::Click;
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -174,15 +175,23 @@ impl App {
                 }
                 self.dirty |= topic::LYRICS | topic::PILL;
             }
-            Act::Timer(s) => self.timer(s, false),
+            Act::Timer(s) => self.timer(Timer::new(s, false)),
+            Act::Lap => {
+                if let Some(t) = &mut self.st.timer {
+                    t.lap();
+                }
+                self.dirty |= topic::TIMER;
+            }
+            Act::Stopwatch => self.timer(Timer::up(Duration::ZERO)),
             Act::OffIn(secs) => self.plan_off(Some(secs)),
             Act::OffNever => self.plan_off(None),
-            Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
+            Act::Focus => self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true)),
             Act::TimerPause => {
                 if let Some(t) = &mut self.st.timer {
-                    match t.paused.take() {
-                        Some(left) => t.ends = Instant::now() + left,
-                        None => t.paused = Some(t.left()),
+                    if t.paused.is_some() {
+                        t.go_on();
+                    } else {
+                        t.paused = Some(t.left());
                     }
                 }
                 self.cancel(Tick::Second);
@@ -190,6 +199,9 @@ impl App {
             }
             Act::TimerStop => {
                 self.st.timer = None;
+                if self.panel() == Some(&What::Widget(smooth_core::config::Island::Timer)) {
+                    self.close(true);
+                }
                 self.cancel(Tick::Second);
                 self.dirty |= topic::TIMER;
             }
@@ -217,6 +229,22 @@ impl App {
                     i.pinned ^= true;
                 }
                 self.forget_pictures(vec![]);
+            }
+            Act::Qr(id) => {
+                self.st.qr = (self.st.qr != Some(id)).then_some(id);
+                self.dirty |= topic::LISTS;
+            }
+            Act::Words(path) => {
+                self.close(true);
+                self.say("Resim okunuyor…", "");
+                jobs::read_picture(&self.link, path);
+            }
+            Act::Eject(n) => {
+                if let Some(d) = self.st.drives.iter().find(|d| d.number == n && !self.st.ejecting.contains(&n)).cloned() {
+                    self.st.ejecting.push(n);
+                    jobs::eject(&self.link, d);
+                    self.dirty |= topic::POWER;
+                }
             }
             Act::StashDelete(id) => {
                 let gone = self.st.stash.remove(id);
@@ -251,7 +279,8 @@ impl App {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 match note {
-                    Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
+                    Some(notify::Note { click: Some(Click::Open(l)), .. }) => self.act(Act::Url(l), at),
+                    Some(n) if n.click.is_some() && !n.aumid.is_empty() => self.hand_over(&n),
                     Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
                     _ => {}
                 }
@@ -398,6 +427,9 @@ impl App {
             Act::DoorKey(show) => self.show_key(show),
             Act::DoorCopy => self.copy_key(),
             Act::DoorNew => self.new_key(),
+            Act::PhonePair => self.pair_phone(),
+            Act::PhoneCancel => self.end_code(),
+            Act::PhoneForget => self.forget_phone(),
             Act::DiscordAsk => {
                 self.commit_field();
                 self.ask_discord();
@@ -442,6 +474,9 @@ impl App {
                 }
             }
             Act::Sooner(index, id) => {
+                if let Some(n) = self.screens.iter().position(|s| s.m.id == at.monitor) {
+                    let _ = self.screens[n].with(&self.st, self.motion, at.slot, |cx, s| s.page.queued(cx, &id));
+                }
                 if let Some(from) = self.st.aeri_says().and_then(|a| a.row(index, &id)) {
                     self.move_song(from, 0);
                 }
@@ -469,10 +504,31 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Queue(on) => {
-                self.st.queue = on;
+                (self.st.queue, self.st.on_lists, self.st.finding) = (on, false, false);
                 self.covers_again();
                 self.dirty |= topic::VIEW;
             }
+            Act::Lists => {
+                (self.st.on_lists, self.st.finding) = (true, false);
+                self.look_lists();
+                self.covers_again();
+                self.dirty |= topic::VIEW;
+            }
+            Act::Find(on) => self.find_songs(on),
+            Act::PlaySong(id) => {
+                let a = self.phone_asks(&smooth_core::door::Do::Song(smooth_core::door::Song::YouTube(id)), true);
+                if !a.ok {
+                    self.say("Şarkı açılamadı", &a.say);
+                }
+            }
+            Act::Enqueue(id, end) => {
+                if let Some(n) = self.screens.iter().position(|s| s.m.id == at.monitor) {
+                    let _ = self.screens[n].with(&self.st, self.motion, at.slot, |cx, s| s.page.queued(cx, &id));
+                }
+                self.add_song(id, end, None);
+            }
+            // Aeri comes to the front with it, or stays away; there is nothing more to say here.
+            Act::PlayList(id) => _ = self.start_list(&id),
             Act::MuteApp(exe, on) => {
                 self.act_mute(exe, on);
             }
@@ -523,6 +579,7 @@ impl App {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
+                    vault::lend(&u);
                     util::open(&u);
                 });
             }
@@ -540,7 +597,10 @@ impl App {
             Act::Reveal(p) => {
                 self.expect();
                 self.make_way();
-                util::thread("open", move || util::reveal(&p));
+                util::thread("open", move || {
+                    vault::lend(&p);
+                    util::reveal(&p);
+                });
             }
             Act::Copy(t) => {
                 if self.copy(&t) {
@@ -629,7 +689,25 @@ impl App {
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
-    fn show(&mut self, id: &str) {
+    /// A click on a notification whose program finds the right place by itself, and comes to the front there.
+    fn hand_over(&mut self, n: &notify::Note) {
+        let Some(click) = n.click.clone() else { return };
+        let id = self.st.sender(n);
+        self.expect();
+        self.make_way();
+        // A window that stays where it is has to be brought. A program that is only starting would open two.
+        if self.st.owner.values().any(|o| *o == id) {
+            self.unanswered = Some((id.clone(), wins::foreground()));
+            self.later(crate::app::Tick::Answer, 1000);
+        }
+        let (link, aumid) = (self.link.clone(), n.aumid.clone());
+        util::thread("click", move || {
+            if !notify::clicked(&aumid, &click) {
+                link.send(crate::jobs::Msg::Unheard(id));
+            }
+        });
+    }
+    pub fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
@@ -756,8 +834,8 @@ impl App {
             apps::launch(&id, admin);
         });
     }
-    fn timer(&mut self, secs: i64, focus: bool) {
-        self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
+    fn timer(&mut self, t: Timer) {
+        self.st.timer = Some(t);
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
         if self.panel() == Some(&What::Start) {
@@ -834,6 +912,18 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::Find => {
+                self.cancel(Tick::Songs);
+                let Some(words) = smooth_core::find::words(&text) else { return };
+                let there = matches!(&self.st.hits, Some((w, Hits::Songs(_))) if *w == words);
+                if there {
+                    self.st.seeking = None;
+                } else if self.st.seeking.as_ref() != Some(&words) {
+                    self.st.seeking = Some(words.clone());
+                    self.look_for(words, false);
+                }
+                self.dirty |= topic::VIEW;
+            }
             Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::Leaf(_) => {}
             Field::DiaryTitle | Field::DiaryAnswer => self.diary(crate::diary::Dia::Save),
             Field::Todo | Field::Agenda => {
@@ -861,7 +951,7 @@ impl App {
                 if let Some(s) = quickadd::duration(&text) {
                     clear(self);
                     self.set_field(None);
-                    self.timer(s, false);
+                    self.timer(Timer::new(s, false));
                 }
             }
             Field::Off => {

@@ -48,7 +48,7 @@ pub fn unlock(b: &[u8]) -> Option<String> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
     pub own: Ipv4Addr,
-    mask: Ipv4Addr,
+    pub(crate) mask: Ipv4Addr,
     pub port: u16,
 }
 /// Our address in the network that leads out of the house, if that is a private one. Asking sends nothing: a line for UDP is only thought of.
@@ -61,6 +61,14 @@ pub fn place() -> Option<Place> {
     let IpAddr::V4(own) = s.local_addr().ok()?.ip() else { return None };
     let mask = masks().into_iter().find(|m| m.0 == own)?.1;
     own.is_private().then_some(Place { own, mask, port: rules::PORT })
+}
+/// Whether somebody is in the same network as we are.
+pub(crate) fn near(from: Ipv4Addr, at: Place) -> bool {
+    rules::near(from, at.own, at.mask) || (at.own.is_loopback() && from.is_loopback())
+}
+#[cfg(test)]
+pub(crate) fn loopback() -> Place {
+    Place { own: Ipv4Addr::LOCALHOST, mask: Ipv4Addr::new(255, 0, 0, 0), port: 0 }
 }
 fn masks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
     let mut n = 0;
@@ -78,7 +86,7 @@ fn masks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
     }
 }
 /// Whether somebody is at the computer who could see what happens. When there is no telling, nobody is.
-fn unlocked() -> bool {
+pub(crate) fn unlocked() -> bool {
     unsafe {
         let mut p = windows::core::PWSTR::null();
         let mut n = 0;
@@ -134,7 +142,7 @@ fn start(mut at: Place, key: String, post: Post<Heard>, free: fn() -> bool) -> O
                 };
                 let from = *from.ip();
                 let ms = || began.elapsed().as_millis() as u64;
-                let welcome = rules::near(from, at.own, at.mask) || (at.own.is_loopback() && from.is_loopback());
+                let welcome = near(from, at);
                 if welcome && !g.silent(from, ms()) {
                     answer(s, at, |r| {
                         if !free() {

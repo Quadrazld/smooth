@@ -3,6 +3,47 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.4.6
+
+### Yeni
+
+- Telefonda kumanda sayfası: iPhone'un ana ekranından açılır. Kapak, şarkıyı sarma, parmakla kaydırırken değişen ses, harf harf yanan sözler, sıradakiler (taşıma ve çıkarma), beğenme ve çalan şarkıyı bir listeye ekleme. Sol üstte müzikle dalgalanan ada durur; ona ya da kapağa basınca kapak oraya uçar ve sözler açılır; bir söze basınca şarkı oraya gider. Hareketli kapağı olan şarkılarda kapak telefonda da hareket eder. Ayarlar > Telefon > Kumanda sayfası'ndan açılır, başlangıçta kapalıdır.
+- Kumanda sayfası yalnızca ev ağında ve şifreli çalışır. Telefon bir kez, bilgisayarda çıkan 6 haneli kodla eşleştirilir ve ayarlardan tek tıkla çıkarılır. Yalnızca müziği yönetir; bilgisayar kilitliyken hiçbir şey yapmaz.
+- Kumandada Listeler: Aeri'deki kendi listelerin adı ve kapağıyla kendiliğinden gelir, dokununca çalar. Beğenilenler ve gizli listeler bilgisayarda açılır, çalmayı oradan başlatırsın.
+- Kumandada bir tarayıcıya geçince resmi kendiliğinden sol üste gider, söz aranmaz; müzik programına dönünce ekran eski hâline gelir.
+- Tekerlekle ses açıp kısarken ada küçülmüyor; fare adada kaldığı için arkadaki simgelerin ya da sayfanın boyu değişmiyor.
+- Yazdıkça şarkı arama: kumandada Şarkılar'daki, bilgisayarda müzik panelindeki büyüteçten. Bulduğun şarkı Aeri'de çalar; + çalan şarkının hemen ardına, yanındaki liste işareti en sona ekler.
+- Tekrar dinle: YouTube Music'in önerdiği şarkılar telefonda Listeler'in başında, PC'de arama açılınca görünür. Telefonda ayarlardan açılır.
+- Kumandada bir şarkıya basılı tutunca çalma, sıraya ekleme ve sıradan çıkarma seçenekleri parmağının altında açılır. Yazdığın, hesabın olmadan YouTube Music'e sorulur.
+- Kumandada uyku zamanlayıcısı: seçtiğin sürede bilgisayardaki müzik durur, telefon kapalı olsa bile. Sağ üstteki aydan açılır. Müzik çalarken telefon ekranı da kendiliğinden kilitlenmez. Düğmelere dokununca, ses ya da şarkı çubuğunu kaydırınca, sıradaki bir şarkıyı taşıyınca telefon hafifçe titreşir.
+- Kumandada Kilit ekranında göster (deneme): şarkı, kapak ve durdur/geç düğmeleri iPhone'un kilit ekranına ve Denetim Merkezi'ne gelir. Başlangıçta kapalıdır; açıkken telefonda çalan başka sesi durdurur.
+- Müzik panelinde Listeler: Aeri'deki kendi listelerin Sözler ve Sıradakiler'in yanında durur, tıklayınca Aeri'de çalar.
+- İstersen kumanda tarayıcıdaki medyayı da yönetir. Kumandanın üç nokta menüsünden ya da ayarlardan açılır, başlangıçta kapalıdır.
+- İstersen Smooth açıldığından beri Aeri'de çalan şarkılar da kumandada görünür. Başlangıçta kapalıdır.
+- Bir bildirime basınca uygulamanın kendisi değil, bildirimin geldiği sohbet ya da sayfa açılır (uygulama destekliyorsa).
+- Uygulama simgelerinde okunmamış sayısı ve kopyalama ya da indirme ilerlemesi görünür. Ayarlardan kapatılır.
+- Biten indirme müzik adasında bekler: tıklayınca açılır, adadan çekip başka bir pencereye bırakabilirsin.
+- Ekran kartı adası: yük, bellek ya da sıcaklık. Ayarlar > Adalar'dan eklenir.
+- Saatin yanında pil halkaları: kulaklık, fare ve telefon için küçük halkalar; %30'da turuncu, %15'te kırmızı olur. Ayarlar > Adalar'dan açılır.
+- Pano listesindeki bir resmin içindeki yazı, resmi seçince çıkan Yazıyı kopyala düğmesiyle kopyalanabilir; resim bilgisayardan çıkmaz. Kopyalanan bir link kare kod olarak gösterilip telefonla okutulabilir.
+- Takılı USB bellek ve diskler hızlı ayarlarda görünür, oradan güvenle çıkarılır.
+- Kronometre: ana paneldeki Kronometre düğmesiyle başlar. Kronometre ve zamanlayıcı artık müzik adasında değil, onun yanında çıkan kendi küçük adasında durur; duraklatma, tur alma ve bitirme düğmeleri oradadır. Adaya basınca turların listesi açılır, en hızlısı yeşil, en yavaşı kırmızıdır.
+
+### Farklı
+
+- Telefondan ses değiştirince yalnızca şarkının sesi değişir, oyun ve Discord aynı kalır. "Telefondan en yüksek ses" ayarı bu yüzden kalktı.
+- Telefonda tek bir Ses düğmesi yeter: listeden Sustur, %25, %50 gibi bir satır seçilir. Tarifi Ayarlar > Telefon > Talimatları aç'ta.
+- Pano listesi ve içindeki yeni resimler diske şifreli yazılır, yalnızca senin Windows hesabın açabilir. Şifre ve erişim anahtarına benzeyen yazılar listeye alınmaz. Daha önce kopyalanmış resimler olduğu gibi kalır. Eski bir sürüme dönersen pano listesi orada boş görünür.
+- Ekran paylaşılırken ya da kaydedilirken bildirimler adada çıkmaz. Ayarlardan kapatılır.
+
+## 1.4.5
+
+Bu sürüm yalnızca acil bir düzeltme içindir, güncellemen iyi olur.
+
+### Düzeltilen
+
+- Bildirimler varken Windows'un diske durmadan yazması durdu. Dakikada gigabaytları bulabiliyordu.
+
 ## 1.4.4
 
 ### Yeni

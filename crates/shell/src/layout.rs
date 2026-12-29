@@ -26,11 +26,16 @@ pub fn cornered(st: &State) -> bool {
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let screen = st.screen_of(ctx.monitor);
-    let order = st.cfg.bar.order_for(screen);
+    let mut order = st.cfg.bar.order_for(screen).to_vec();
+    // It is there only while it runs, so nobody has to choose it before. Its place is beside the pill.
+    let guest = !order.contains(&Island::Timer);
+    if let Some(n) = order.iter().position(|i| *i == Island::Pill).filter(|_| guest) {
+        order.insert(n + 1, Island::Timer);
+    }
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Battery | Island::Discord) || i.w > 0.0);
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Battery | Island::Discord | Island::Timer) || i.w > 0.0);
     // Alone in its corner it takes nothing from the bar.
     let mut alone = None;
     if cornered(st) {
@@ -59,7 +64,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
     // Islands at the edges are not part of the row.
-    let pin = |i: Island| st.cfg.bar.pin_for(screen, i);
+    let pin = |i: Island| st.cfg.bar.pin_for(screen, if guest && i == Island::Timer { Island::Pill } else { i });
     let last = items.iter().rposition(|i| i.kind == Island::ShowDesktop || pin(i.kind).is_none());
     let corner = last.filter(|n| items[*n].kind == Island::ShowDesktop && pin(Island::ShowDesktop) != Some(Pin::Left)).map(|n| items.remove(n));
     let corner = corner.map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
@@ -273,6 +278,17 @@ mod tests {
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
     }
     #[test]
+    fn a_timer_comes_beside_the_pill_by_itself() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let there = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).iter().map(|i| i.0).collect::<Vec<_>>();
+        assert!(!there(&st, &mut ctx).contains(&Island::Timer));
+        st.timer = Some(crate::state::Timer::up(std::time::Duration::ZERO));
+        let v = there(&st, &mut ctx);
+        let at = |i| v.iter().position(|x| *x == i).unwrap();
+        assert_eq!(at(Island::Timer), at(Island::Pill) + 1);
+    }
+    #[test]
     fn every_island_can_sit_anywhere_on_every_screen() {
         use smooth_core::config::{Screen, Seated};
         let sh = shared();
@@ -293,7 +309,7 @@ mod tests {
                 st.cfg.bar.put(s, i, Seated::Left);
                 // Those with nothing to show are not there at all.
                 let Some(r) = there(&st, &mut ctx) else {
-                    assert!(matches!(i, Island::Tray | Island::Battery | Island::Discord), "{i:?}");
+                    assert!(matches!(i, Island::Tray | Island::Battery | Island::Discord | Island::Timer), "{i:?}");
                     continue;
                 };
                 assert_eq!(r.x, MARGIN, "{i:?}");

@@ -9,6 +9,8 @@ pub enum Why {
     Rates,
     Lyrics,
     Covers,
+    Lists,
+    Songs,
     Calendars,
     Github,
     Limits,
@@ -16,7 +18,7 @@ pub enum Why {
     Update,
 }
 impl Why {
-    pub const ALL: [Why; 9] = [Why::Weather, Why::Rates, Why::Lyrics, Why::Covers, Why::Calendars, Why::Github, Why::Limits, Why::Discord, Why::Update];
+    pub const ALL: [Why; 11] = [Why::Weather, Why::Rates, Why::Lyrics, Why::Covers, Why::Lists, Why::Songs, Why::Calendars, Why::Github, Why::Limits, Why::Discord, Why::Update];
 }
 
 /// The requests for one thing since the start of the program. Only the hosts, since an address can have a key in it.
@@ -92,6 +94,8 @@ fn one(w: Why, c: &Config, shown: Shown, last: Option<Seen>) -> Row {
         }
         Why::Lyrics => ("Şarkı sözleri", fixed(&["lrclib.net", "unison.betterlyrics.org"]), "yeni şarkıda", c.lyrics.on && !c.lyrics.apps.is_empty()),
         Why::Covers => ("Sıradakilerin kapakları", fixed(&["yt3.googleusercontent.com"]), "listede ilk görünüşte", c.home.aeri && c.home.covers),
+        Why::Lists => ("Çalma listelerinin adı ve kapağı", fixed(&["www.youtube.com"]), "telefonda Listeler açılınca", c.remote.on && c.home.aeri),
+        Why::Songs => ("Şarkı arama", fixed(&[crate::find::HOST]), "sen arayınca", c.home.aeri),
         Why::Calendars => ("Takvimler", of(&c.feeds.calendars), "yarım saatte bir", !c.feeds.calendars.is_empty()),
         Why::Github => ("GitHub katkıları", fixed(&["github.com"]), "saatte bir", !c.feeds.github.is_empty()),
         Why::Limits => {
@@ -120,7 +124,7 @@ pub fn home(c: &Config, shown: Shown) -> Vec<Row> {
     vec![
         row("Philips Hue", if hue.is_empty() { "köprün" } else { hue }, "ışıklar ayarlanırken", shown.lights && !hue.is_empty()),
         row("Govee", "ev ağındaki ışıklar", "ışıklar ayarlanırken", shown.lights && c.govee.on),
-        row("Telefondan kumanda", "ev ağındaki telefonun buraya bağlanır", "sen kullandıkça", c.door.on),
+        row("Telefondan kumanda", "ev ağındaki telefonun buraya bağlanır", "sen kullandıkça", c.door.on || c.remote.on),
         row("Discord uygulaması", "bu bilgisayar", "ada açıkken", shown.discord && !c.discord.client_id.is_empty()),
         row("Aeri", "bu bilgisayar", "müzik çalarken", c.home.aeri),
         row("Logitech G HUB", "bu bilgisayar", "5 dakikada bir", shown.battery),

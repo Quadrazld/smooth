@@ -336,6 +336,31 @@ struct Live {
     sprite: Sprite,
     pic: Option<(ContainerVisual, Layer)>,
     dot: Option<Frame>,
+    /// On the picture, and a part of it, so it grows and hops along. Painted apart, for it reaches over the edge.
+    badge: Option<Layer>,
+}
+impl Live {
+    fn wear(&mut self, cx: &Cx, s: &Sprite) -> Result<()> {
+        let Some((_, l)) = &self.pic else { return Ok(()) };
+        let Some(b) = &s.badge else {
+            return self.badge.take().map_or(Ok(()), |old| l.visual.Children()?.Remove(&old.visual));
+        };
+        let new = self.badge.is_none();
+        if new {
+            let v = cx.gfx.layer()?;
+            l.visual.Children()?.InsertAtTop(&v.visual)?;
+            self.badge = Some(v);
+        }
+        let Some(v) = &self.badge else { return Ok(()) };
+        if new || self.sprite.badge != s.badge || self.sprite.r.w != s.r.w || v.stale() {
+            let (k, at) = (cx.scale, b.place(s.r));
+            v.paint(at.w, at.h, k * 2.0, |p| b.draw(p, p.area()))?;
+            v.stretch()?;
+            v.visual.SetSize(Vector2 { X: at.w * k, Y: at.h * k })?;
+            v.visual.SetOffset(Vector3 { X: ((at.x - s.r.x) * k).round(), Y: ((at.y - s.r.y) * k).round(), Z: 0.0 })?;
+        }
+        Ok(())
+    }
 }
 
 /// What can happen to a picture.
@@ -470,6 +495,13 @@ impl Page {
                 }
                 let b = self.body.as_mut().unwrap();
                 b.paint(cx, w, true)?;
+                if swap && *w == What::Music && cx.st.finding {
+                    // What was found comes up from below.
+                    for (i, l) in &b.strips {
+                        let top = (strip(*i, b.total, k).0 * k).round();
+                        go(&l.visual, h!("Offset.Y"), cx.motion.follow().map(|_| top + 26.0 * k), top, cx.motion.follow(), Duration::ZERO)?;
+                    }
+                }
                 b.keep_up(cx, w)?;
                 self.gone.append(&mut b.gone);
             }
@@ -614,7 +646,7 @@ impl Page {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, badge: None });
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -669,6 +701,7 @@ impl Page {
                     }
                 }
             }
+            live.wear(cx, s)?;
             live.sprite = s.clone();
             self.sprites.insert(s.key.clone(), live);
         }
@@ -703,6 +736,27 @@ impl Page {
         } else {
             0.0
         }
+    }
+    /// The picture of a song that was found flies to where the songs to come are.
+    pub fn queued(&mut self, cx: &Cx, id: &str) -> Result<()> {
+        let time = cx.motion.hop();
+        let Some(b) = self.body.as_ref().filter(|_| !time.is_zero()) else { return Ok(()) };
+        let row = b.out.spots.iter().find(|s| matches!(&s.act, crate::state::Act::PlaySong(i) | crate::state::Act::Jump(_, i) if i == id));
+        let to = self.out.spots.iter().find(|s| matches!(s.act, crate::state::Act::Queue(true)));
+        let song = match &cx.st.hits {
+            Some((_, crate::state::Hits::Songs(all))) => all.iter().find(|n| n.id == id),
+            _ => None,
+        };
+        let song = song.or_else(|| cx.st.aeri_says()?.next.iter().find(|n| n.id == id));
+        let song = song.or_else(|| cx.st.again.iter().flat_map(|s| &s.songs).find(|n| n.id == id));
+        let pic = song.and_then(|n| cx.st.icon(&format!("{}{}", crate::icons::SONG, n.cover)));
+        let (Some(row), Some(to), Some(pic)) = (row, to, pic) else { return Ok(()) };
+        let r = row.r.offset(b.area.x, b.area.y - b.scroll);
+        let from = rect(r.x + 6.0, r.cy() - 17.0, 34.0, 34.0);
+        let v = play::fly(cx.gfx, &pic, cx.scale, px(from, cx.scale), px(to.r.center(12.0, 12.0), cx.scale), 7.0 * cx.scale, true, time)?;
+        self.above.Children()?.InsertAtTop(&v)?;
+        self.gone.push((self.above.clone(), v.cast()?, Instant::now() + time));
+        Ok(())
     }
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {

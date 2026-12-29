@@ -148,6 +148,16 @@ impl Heard {
             p.place = Some(at.clone());
         }
     }
+    /// The songs that can be played again by their number, the last one first and each of them once; without the one that plays.
+    pub fn again(&self, now: Option<&str>) -> Vec<&Next> {
+        let mut all: Vec<&Next> = vec![];
+        for n in self.0.iter().rev().filter_map(|p| p.place.as_ref()) {
+            if Some(n.id.as_str()) != now && !all.iter().any(|a| a.id == n.id) {
+                all.push(n);
+            }
+        }
+        all
+    }
     /// What it played before this, the last one first.
     pub fn before<'a>(&'a self, app: &'a str) -> impl Iterator<Item = &'a Played> {
         self.0.iter().rev().filter(move |p| p.app == app).skip(1).take(Self::SHOWN)
@@ -188,6 +198,7 @@ mod tests {
         h.placed("s", &at("B"));
         h.hears("s", "D", "");
         assert_eq!(h.before("s").map(|p| p.place.as_ref().map(|n| n.index)).collect::<Vec<_>>(), [Some(4), None]);
+        assert_eq!((h.again(None).len(), h.again(Some("x")).len()), (1, 0));
         (0..100).for_each(|i| h.hears("s", &i.to_string(), ""));
         assert_eq!(h.0.len(), Heard::MOST);
         let titles = |h: &Heard| h.before("s").map(|p| p.title.clone()).collect::<Vec<_>>();

@@ -126,6 +126,14 @@ pub fn reg_values(root: HKEY, path: &str) -> Vec<String> {
     }
     out
 }
+/// The text of a file of a sensible size.
+pub fn read_text(path: impl AsRef<std::path::Path>) -> Option<String> {
+    use std::io::Read;
+    const MOST: u64 = 8 << 20;
+    let mut b = vec![];
+    std::fs::File::open(path).ok()?.take(MOST + 1).read_to_end(&mut b).ok()?;
+    (b.len() as u64 <= MOST).then(|| String::from_utf8_lossy(&b).into_owned())
+}
 pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
     let b = reg_bytes(root, path, name)?;
     Some(text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()))
@@ -446,6 +454,11 @@ pub fn give_back() {
     unsafe {
         let _ = HeapSetInformation(None, HeapOptimizeResources, Some(&how as *const _ as _), size_of_val(&how));
     }
+}
+
+/// Text the way Windows keeps it, up to the first zero.
+pub fn utf16(b: &[u8]) -> String {
+    text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())
 }
 
 #[cfg(test)]

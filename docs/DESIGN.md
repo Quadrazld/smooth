@@ -163,6 +163,9 @@ Pasting is a short wait rather than an action. The thing goes on the clipboard, 
 pressed once that window has had it for a moment and *every key is up*. An Enter still held down would repeat in the other window, and in a chat that
 sends the message. If the window does not come, or runs as administrator, it stays with copying, and the pill says so.
 
+The list and its pictures are sealed on the disk (`platform/vault.rs`, DPAPI, for this account of Windows). Another program can only read a picture that was
+handed to it, so `lend` opens that one first, and it stays open. What looks like a key or a password (`core/secrets.rs`) is not kept.
+
 A picture counts as a screenshot if it comes from a program that takes them, or right after the keys for one. It then flies from
 the pointer to its place in the pill. While the editor of the Snipping Tool is in front, each stroke copies the picture again;
 only the last version is worth keeping, so it replaces the one before.
@@ -435,8 +438,16 @@ A phone at home can turn the music and the volume from Apple's Shortcuts (`core/
 all of them. One thread sleeps in `accept` and takes one caller at a time, who has two seconds. It answers nobody but neighbours in the same network, and gives no answer at all to what is not exactly `POST /v1` with that address as `Host` and JSON of at most
 1 KB; anything with an `Origin` is a web page and is dropped. The body is `{"t": time, "c": command, "v": value, "s": signature}`. The key never crosses the network: `inner = SHA256(key|t|c|v)`, `s = SHA256(key|inner)`, in small hex. The time is ISO 8601 with
 its offset and may be 60 seconds off, but not from before the door was opened; a signature counts once. Ten wrong ones in a minute, and that sender is not listened to for ten minutes. The key is 120 bits of chance, kept with DPAPI in `door.bin`.
-Commands are a fixed list (`Do::read`), and the value may stand after the command in `c` instead of in `v`; a link to a song is taken apart and made anew, so what arrives never reaches the shell. None works while Windows is locked. Browsers are left alone (`meant`): neither what plays there is touched or told, nor is one opened. The pill does not repeat what the phone shows of our answer (`echo`). `mute` is for the music alone (`App::hush`): the mixer of Windows mutes that program, and a sign takes the place of the cover in the pill until it is heard again. While it is muted the mixer is read about once a second, as it may be turned on again elsewhere; otherwise only for a moment when a player starts to play. The volume goes no higher than the settings say. The answer is neither signed nor
+Commands are a fixed list (`Do::read`), and the value may stand after the command in `c` instead of in `v`; a link to a song is taken apart and made anew, so what arrives never reaches the shell. None works while Windows is locked. Browsers are left alone (`meant`): neither what plays there is touched or told, nor is one opened. The pill does not repeat what the phone shows of our answer (`echo`). `mute` is for the music alone (`App::hush`): the mixer of Windows mutes that program, and a sign takes the place of the cover in the pill until it is heard again. While it is muted the mixer is read about once a second, as it may be turned on again elsewhere; otherwise only for a moment when a player starts to play. `up`, `down` and `volume` are for the music alone too (`App::set_level`): they wait until the mixer, or Aeri, has said how loud it is. The answer is neither signed nor
 encrypted: who controls the network could put another link in it. With `SMOOTH_TEST` the door is on 127.0.0.1:26551 only.
+
+The page for the phone (`core/remote.rs`, `core/cert.rs`, `platform/remote.rs`, `platform/tls.rs`, `shell/remote.rs`) is a remote that Smooth serves itself, off by default. While it is on and a phone was let in, it listens at the private address of this computer, port 26560,
+over TLS 1.2 by Schannel. Letting a phone in makes two certificates (P-256, 800 days): one that signs, whose key exists only in memory and is destroyed right after its two signatures, and the one that is shown, whose key Windows keeps for this user and never gives away.
+The first is bound by critical name constraints to `<computer>.local` and this one address, so a phone that trusts it trusts it for nothing else. It reaches the phone from port 26561, over an open line, which is why the settings show its SHA-256; that port is open only while a code is.
+A code has six digits, is good for ten minutes, one phone and five tries. The phone then holds 256 bits of chance in a cookie (`__Host-`, `Secure`, `HttpOnly`, `SameSite=Strict`), of which only the SHA-256 is kept, with DPAPI in `remote.bin`. There is one phone; the next takes its place.
+Requests are taken from neighbours only, with exactly our name as `Host`, and whatever changes something needs our own `Origin` and JSON of at most 1 KB. `Ask` is the whole list of what can be asked for, and all of it is music. While Windows is locked nothing is told and nothing works.
+At most 24 lines at a time and 12 from one address; five seconds to greet or to finish a request. The page is told what changes over one line that stays open (`Board`, server-sent events), with a beat every 20 seconds; the app puts something up there only while somebody looks. The bars in its island are those of the pill: their levels go there about 16 times a second, and only while the page says that they can be seen. Browsers are left alone as with shortcuts, unless `remote.browsers` is on, which the page itself can turn as well; opening the page does not turn the pill.
+The sleep timer runs here (`Tick::Sleep`), so it pauses the players also when the phone is gone; browsers only if they belong to the page. The card on the phone's lock screen is off by default: the page has to play silence for it, and stays connected out of sight only as long as that sounds. Playlists (`core/playlist.rs`) are those of Aeri's sidebar that the user made, read from `account_cache` in its `app.ron` when they are looked at; nothing else of that file is kept. Aeri names them itself from 0.5.2 on, and without either they can be added by their link; what a list is called, its picture and one song of it YouTube says to everybody by oEmbed, at most once for each while Smooth runs and only when they are looked at. Aeri has no command for them, so it is started with the link of that song and its list, which it hands to the copy that runs (Liked Music and private ones it only shows); its window comes to the front then. They are kept in `lists.json`, and the panel of the music shows the same. Moving covers are Apple's: Smooth reads the address Aeri has found, and the phone gets the film from Apple itself. Names of songs only ever become text on the page, which may load nothing but its own files and such films. With `SMOOTH_TEST` it is on 127.0.0.1:26562 and 26563, with a key of another name.
 
 The lights of Govee are spoken to directly, over the LAN API they describe (`core/govee.rs`, `platform/govee.rs`), and only if that is turned on and the panel is open. Smooth asks the group 239.255.255.250 who is there, and
 whoever answers is a card among the rooms. They answer to port 4002 and to no other, so only one program can do this at a time, and Windows may ask whether Smooth may listen. There is no key and no encryption: whoever is in
@@ -567,6 +578,14 @@ one of those that stay, and goes from room to room: the shelf, the cover, the sa
 A cover, a page and the door of the safe are turned by the compositor (`parts::Turn`): two painted sides around their left edge,
 over a page that is already painted as it will be. `desk.swing` has a number, and a surface plays each number once.
 
+## Numbers on icons, downloads and drives
+
+Programs tell the taskbar about their numbers and how far they are. `platform/badges.rs` reads the ones of packaged apps; the rest arrives at a window of our own
+tray host that stands in for the taskbar's (`platform/tray.rs`), and is handed on to the real one. Explorer's own window is not touched.
+`platform/downloads.rs` waits for Windows to tell that a file is complete in the folder for downloads; it does not look by itself.
+A drive that can be pulled out (`platform/drives.rs`) is looked for when Windows says that one came or went.
+The graphics card is read through the counters of Windows (`platform/counters.rs`, `platform/gpu.rs`), and only while something shows it. Its temperature is asked for only when it is wanted.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its
@@ -610,7 +629,8 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 |---|---|
 | `payments.json` | which reminder of payments was said last, which was looked at, and what was put off |
 | `config.toml` | settings; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
-| `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
+| `todos.json`, `events.json`, `screen.json` | your data |
+| `stash.sealed` | what was copied, sealed for this account of Windows; an older `stash.json` is read once and then deleted |
 | `lamps.json` | how bright the lights were last |
 | `discord.bin` | what lets Smooth in at Discord, encrypted; of no use on another computer |
 | `diary` | `shelf.json` with covers and moods, and a file for each diary, encrypted if it has a lock |
@@ -624,11 +644,16 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
 
+## Before a release
+
+`scripts/measure.ps1` watches the copy that is running, and the notification service of Windows, for 45 seconds: what they write, how busy they are and whether
+they grow. It ends with 1 if something is over its limit. 1.4.4 had no such look, and made that service write gigabytes.
+
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `lyrics`, `lyrics-pill`, `aeri-lyrics`, `aeri-queue`, `switcher`, `settings-look`, `widget-ai`, `lights-open`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `lyrics`, `lyrics-pill`, `aeri-lyrics`, `aeri-queue`, `aeri-lists`, `switcher`, `settings-look`, `widget-ai`, `lights-open`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

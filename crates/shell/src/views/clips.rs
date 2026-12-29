@@ -104,12 +104,25 @@ pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     if grid(st) {
+        let mut chosen = None;
         for (n, row) in st.clips.chunks(COLS).enumerate() {
             for (k, (id, r)) in row.iter().zip(a.cut_top(CELL).columns(COLS, 10.0)).enumerate() {
                 if let Some(i) = st.stash.get(*id) {
                     cell(ui, i, r, n * COLS + k);
+                    if n * COLS + k == st.selected {
+                        chosen = Some((i, r));
+                    }
                 }
             }
+        }
+        // There is no closer look beside the pictures, so the one that is chosen says it on itself.
+        if let Some((StashItem { kind: StashKind::Image(p), .. }, r)) = chosen {
+            let label = "Yazıyı kopyala";
+            let b = rect(r.x + 12.0, r.bottom() - 62.0, ui.p.measure(label, 11.5, 600) + 34.0, 26.0);
+            ui.p.fill(b, 13.0, c.accent);
+            ui.p.icon(g::WORDS, rect(b.x + 8.0, b.y, 14.0, b.h), 12.0, c.on_accent);
+            ui.text(label, rect(b.x + 26.0, b.y, b.w - 30.0, b.h), 11.5, 600, c.on_accent);
+            ui.spot(b, "Resimdeki yazıyı kopyala", 13.0, Act::Words(p.clone())).tip = Some("Resimdeki yazıyı kopyala".into());
         }
         return;
     }
@@ -267,6 +280,25 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
     ui.p.icon(sign, r, (r.h * 0.4).min(22.0), c.dim);
 }
 
+/// A QR code, dark on light in every look: some cameras want it that way.
+fn squares(ui: &Ui, q: &smooth_core::qr::Code, a: Rect) {
+    use smooth_core::color::Color;
+    // With the empty edge that belongs to it.
+    let k = a.w / (q.size + 8) as f32;
+    ui.p.fill(a, 14.0, Color::WHITE);
+    for y in 0..q.size {
+        let mut x = 0;
+        while x < q.size {
+            let run = (x..q.size).take_while(|x| q.dark(*x, y)).count();
+            if run > 0 {
+                // A little too large, so that no light comes through between two of them.
+                let run = rect(a.x + (x + 4) as f32 * k, a.y + (y + 4) as f32 * k, run as f32 * k + 0.2, k + 0.2);
+                ui.p.fill(run, 0.0, Color::BLACK);
+            }
+            x += run + 1;
+        }
+    }
+}
 /// A closer look at what is selected, and all that can be done with it.
 fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     let (st, c) = (ui.st, ui.c);
@@ -277,7 +309,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     match &i.kind {
         StashKind::Image(p) => more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
         StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),
-        StashKind::Text(_) => more.extend(i.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into())))),
+        StashKind::Text(_) => more.extend(i.link().into_iter().flat_map(|l| [(g::GLOBE, tr("Open link"), Act::Url(l.into())), (g::QR, "Telefon için kare kod", Act::Qr(i.id))])),
         StashKind::Code { .. } => {}
     }
     more.push(if i.pinned { (g::UNPIN, tr("Unpin"), Act::StashPin(i.id)) } else { (g::PIN, tr("Keep"), Act::StashPin(i.id)) });
@@ -288,6 +320,10 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     row.cut_right(6.0);
     ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
     a.cut_bottom(10.0);
+    if let StashKind::Image(p) = &i.kind {
+        ui.button(a.cut_bottom(34.0), Some(g::WORDS), "Resimdeki yazıyı kopyala", Kind::Normal, Act::Words(p.clone()));
+        a.cut_bottom(10.0);
+    }
 
     let mut facts = vec![ago(st, i.at), about(i)];
     if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
@@ -318,9 +354,16 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
             }
             None if i.link().is_some() => {
                 let (t, w) = (t.trim(), a.w - 24.0);
-                let h = ui.p.height(t, 12.5, 400, w).min(120.0);
-                let mut a = a.center(w, 72.0 + 16.0 + 24.0 + 4.0 + h);
-                tile(ui, i, a.cut_top(72.0).center(72.0, 72.0), 20.0);
+                let code = smooth_core::qr::code(t).filter(|_| st.qr == Some(i.id));
+                let h = ui.p.height(t, 12.5, 400, w).min(if code.is_some() { 36.0 } else { 120.0 });
+                // For the camera of a phone, so as large as there is room for.
+                let mark = if code.is_some() { (a.h - 16.0 - 24.0 - 4.0 - h).min(w).clamp(72.0, 260.0) } else { 72.0 };
+                let mut a = a.center(w, mark + 16.0 + 24.0 + 4.0 + h);
+                let at = a.cut_top(mark).center(mark, mark);
+                match code {
+                    Some(q) => squares(ui, &q, at),
+                    None => tile(ui, i, at, 20.0),
+                }
                 a.cut_top(16.0);
                 let site = title(i);
                 ui.center(site.split(['/', '?', '#']).next().unwrap_or(&site), a.cut_top(24.0), 17.0, 600, c.text);

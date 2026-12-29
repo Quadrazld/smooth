@@ -1,6 +1,6 @@
 //! The line to Aeri: a web socket on this computer, open only while somebody holds a `Line`.
 use crate::Post;
-use smooth_core::aeri::{Snapshot, LONGEST, PORT};
+use smooth_core::aeri::{Reply, Snapshot, LONGEST, PORT};
 use std::ffi::c_void;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -10,6 +10,8 @@ use windows::Win32::Networking::WinHttp::*;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
     State(Box<Snapshot>),
+    /// An answer to what it was asked.
+    Reply(Reply),
     /// Nobody answers, or not any more. It is tried again a few times.
     Lost,
     /// And then no more.
@@ -83,6 +85,10 @@ fn talk(s: &Socket, tx: &Sender<Order>, rx: &Receiver<Order>, post: &Post<Heard>
         t.spawn(|| {
             let mut last = None;
             while let Some(text) = s.hear() {
+                if let Some(r) = Reply::read(&text) {
+                    post(Heard::Reply(r));
+                    continue;
+                }
                 let Some(state) = Snapshot::read(&text) else { continue };
                 // It repeats itself every second, for the sake of the clock. That is no reason to wake anybody, except
                 // right after it was told something: what is shown then is a guess.
@@ -214,6 +220,16 @@ impl Drop for Socket {
     fn drop(&mut self) {
         self.hang_up();
     }
+}
+
+/// Where Aeri is, by what Windows starts for its links. Not while we are only being tested: that would be the one somebody uses.
+pub fn program() -> Option<String> {
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    if std::env::var_os("SMOOTH_TEST").is_some() {
+        return None;
+    }
+    let of = |kind: &str| crate::util::reg_text(HKEY_CURRENT_USER, &format!(r"Software\Classes\{kind}\shell\open\command"), "");
+    ["aeri", "ytm-rs"].into_iter().filter_map(of).find_map(|c| smooth_core::playlist::program(&c).filter(|p| std::path::Path::new(p).is_file()).map(str::to_string))
 }
 
 #[cfg(test)]

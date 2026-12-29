@@ -1,4 +1,5 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
+use crate::gpu::{Cards, Gpu};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -21,6 +22,12 @@ pub struct Disk {
     /// How much of the time the drive it is on was at work, 0–1.
     pub busy: f32,
 }
+impl Disk {
+    /// As Explorer calls it.
+    pub fn name(&self) -> String {
+        format!("{} ({}:)", if self.label.is_empty() { "Disk" } else { &self.label }, self.letter)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Stats {
     /// 0–1.
@@ -31,6 +38,8 @@ pub struct Stats {
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
+    /// The one that stands for all comes first.
+    pub gpus: Vec<Gpu>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
@@ -42,6 +51,7 @@ pub struct Process {
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
+    cards: Cards,
     net: Option<(u64, u64, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
@@ -64,7 +74,14 @@ fn cpu_times() -> (u64, u64) {
 }
 
 impl Sampler {
-    pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
+    /// Nobody looks any more, so nothing is held open.
+    pub fn rest(&mut self) {
+        self.clear_top();
+        self.drives.clear();
+        self.cards.rest();
+    }
+    /// `gpu`: the graphics cards too, `Some(true)` with the temperature.
+    pub fn sample(&mut self, disks: bool, disk_activity: bool, gpu: Option<bool>) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -87,7 +104,14 @@ impl Sampler {
         } else {
             self.drives.clear();
         }
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+        let gpus = match gpu {
+            Some(celsius) => self.cards.sample(celsius, ""),
+            None => {
+                self.cards.rest();
+                vec![]
+            }
+        };
+        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, gpus }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -194,42 +218,51 @@ fn busy(was: (i64, i64), now: (i64, i64)) -> f32 {
     (1.0 - idle as f64 / time as f64).clamp(0.0, 1.0) as f32
 }
 /// Ask a drive something that needs no rights and does not wake it up.
-fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
+pub(crate) fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
+    ask_with::<(), T>(path, code, None)
+}
+pub(crate) fn ask_with<Q, T: Default>(path: &str, code: u32, question: Option<&Q>) -> Option<T> {
     unsafe {
         let h = CreateFileW(&HSTRING::from(path), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None).ok()?;
         let (mut out, mut n) = (T::default(), 0u32);
-        let done = DeviceIoControl(h, code, None, 0, Some(&mut out as *mut T as _), size_of::<T>() as u32, Some(&mut n), None);
+        let done =
+            DeviceIoControl(h, code, question.map(|q| q as *const Q as _), question.map_or(0, |_| size_of::<Q>() as u32), Some(&mut out as *mut T as _), size_of::<T>() as u32, Some(&mut n), None);
         let _ = CloseHandle(h);
         done.ok().map(|_| out)
     }
 }
 /// The number of the drive a letter is on. A volume over several drives has none.
-fn drive(letter: char) -> Option<u32> {
+pub(crate) fn drive(letter: char) -> Option<u32> {
     ask::<STORAGE_DEVICE_NUMBER>(&format!(r"\\.\{letter}:"), IOCTL_STORAGE_GET_DEVICE_NUMBER).map(|d| d.DeviceNumber)
 }
 fn drive_times(n: u32) -> Option<(i64, i64)> {
     ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime))
 }
 
-/// The letters of the disks that are built in, or behave like it.
-pub(crate) fn fixed() -> Vec<char> {
-    const FIXED: u32 = 3;
+/// What Windows calls a disk that stays where it is.
+pub(crate) const FIXED: u32 = 3;
+/// All letters in use, and what Windows takes each for.
+pub(crate) fn letters() -> Vec<(char, u32)> {
     let mask = unsafe { GetLogicalDrives() };
     let letters = (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
-    letters.filter(|l| unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) == FIXED }).collect()
+    letters.map(|l| (l, unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) })).collect()
+}
+/// The letters of the disks that are built in, or behave like it.
+pub(crate) fn fixed() -> Vec<char> {
+    letters().into_iter().filter(|l| l.1 == FIXED).map(|l| l.0).collect()
 }
 pub fn disks() -> Vec<Disk> {
-    fixed()
-        .into_iter()
-        .filter_map(|letter| unsafe {
-            let root = HSTRING::from(format!("{letter}:\\"));
-            let (mut free, mut total) = (0u64, 0u64);
-            GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
-            let mut b = [0u16; 64];
-            let _ = GetVolumeInformationW(&root, Some(&mut b), None, None, None, None);
-            (total > 0).then(|| Disk { letter, label: crate::util::text(&b), free, total, busy: 0.0 })
-        })
-        .collect()
+    fixed().into_iter().filter_map(disk).collect()
+}
+pub(crate) fn disk(letter: char) -> Option<Disk> {
+    unsafe {
+        let root = HSTRING::from(format!("{letter}:\\"));
+        let (mut free, mut total) = (0u64, 0u64);
+        GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
+        let mut b = [0u16; 64];
+        let _ = GetVolumeInformationW(&root, Some(&mut b), None, None, None, None);
+        (total > 0).then(|| Disk { letter, label: crate::util::text(&b), free, total, busy: 0.0 })
+    }
 }
 
 #[cfg(test)]
@@ -261,7 +294,7 @@ mod tests {
     fn sample_skips_disks_and_clears_drive_history_when_unused() {
         let mut s = Sampler::default();
         s.drives.insert(0, (10, 20));
-        let out = s.sample(false, false);
+        let out = s.sample(false, false, None);
         assert!(out.disks.is_empty());
         assert!(s.drives.is_empty());
     }

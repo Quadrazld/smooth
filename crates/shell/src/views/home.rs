@@ -101,8 +101,32 @@ fn queued(st: &State) -> bool {
 }
 /// Whether the songs to come are on show: they were asked for, or nobody wants the words.
 pub fn queue(st: &State) -> bool {
-    queued(st) && (st.queue || st.words.song.is_empty())
+    !finding(st) && !lists(st) && queued(st) && (st.queue || st.words.song.is_empty())
 }
+/// Whether the playlists are on show. Only Aeri can play them.
+pub fn lists(st: &State) -> bool {
+    !finding(st) && st.on_lists && st.aeri_says().is_some()
+}
+/// Whether songs are looked for there.
+pub fn finding(st: &State) -> bool {
+    st.finding && st.aeri_says().is_some()
+}
+fn songs_found(st: &State) -> &[smooth_core::aeri::Next] {
+    match &st.hits {
+        Some((_, Hits::Songs(all))) => all,
+        _ => &[],
+    }
+}
+/// What to hear again is offered as long as nothing is looked for.
+fn offered(st: &State) -> &[smooth_core::again::Shelf] {
+    if st.hits.is_none() && st.seeking.is_none() {
+        &st.again
+    } else {
+        &[]
+    }
+}
+/// The name above them.
+const SHELF: f32 = 30.0;
 fn words_found(st: &State) -> Option<&lyrics::Lyrics> {
     match &st.words.search {
         Search::Found(l) if !l.wordless() && !st.words.song.is_empty() => Some(l),
@@ -111,7 +135,7 @@ fn words_found(st: &State) -> Option<&lyrics::Lyrics> {
 }
 /// Whether there is a list that can be made higher.
 pub fn stretches(st: &State) -> bool {
-    st.track.is_some() && (queue(st) || words_found(st).is_some())
+    st.track.is_some() && (queue(st) || lists(st) || finding(st) || words_found(st).is_some())
 }
 /// How high the box under the player is; 0 if there is nothing for it.
 pub fn box_height(st: &State, ctx: Ctx) -> f32 {
@@ -150,13 +174,20 @@ fn choice(ui: &mut Ui, mut r: Rect) {
     if let Some(on) = shuffle {
         button(ui, g::SHUFFLE, on, "Karışık çal", Act::Shuffle);
     }
+    if st.aeri_says().is_some() {
+        let on = finding(st);
+        button(ui, g::SEARCH, on, "Şarkı ara", Act::Find(!on));
+    }
     let q = queue(st);
     let mut items = vec![];
     if !st.words.song.is_empty() {
-        items.push(("Sözler".to_string(), !q, Act::Queue(false)));
+        items.push(("Sözler".to_string(), !q && !lists(st) && !finding(st), Act::Queue(false)));
     }
     if queued(st) {
         items.push((format!("Sıradakiler  {}", st.aeri_says().map_or(0, |a| a.next.len())), q, Act::Queue(true)));
+    }
+    if st.aeri_says().is_some() {
+        items.push(("Listeler".to_string(), lists(st), Act::Lists));
     }
     if !items.is_empty() {
         ui.segments(r, &items);
@@ -174,7 +205,7 @@ fn height(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.timer {
-        y += 2.0 * (52.0 + 10.0);
+        y += timer_height(st) + 52.0 + 20.0;
     }
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
@@ -208,7 +239,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.timer {
-        timer(ui, a.cut_top(52.0));
+        timer(ui, a.cut_top(timer_height(st)));
         a.cut_top(10.0);
         switch_off(ui, a.cut_top(52.0));
         a.cut_top(10.0);
@@ -409,8 +440,29 @@ fn under(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.p.fill(r, 18.0, music_color(st).alpha(0.07));
     let mut a = rect(r.x + 8.0, r.y + 6.0, r.w - 12.0, r.h - 12.0);
-    let total = if queue(st) {
+    let total = if finding(st) {
+        ui.field(a.cut_top(36.0).inset(2.0, 0.0), Field::Find, "Şarkı ya da sanatçı ara", Some(g::SEARCH), 13.5);
+        a.cut_top(6.0);
+        let say = match &st.hits {
+            Some((_, Hits::Songs(all))) if !all.is_empty() => None,
+            _ if st.seeking.is_some() => Some("Aranıyor…"),
+            Some((_, Hits::Songs(_))) => Some("Şarkı bulunamadı"),
+            Some((_, Hits::Failed)) => Some("Arama yapılamadı, birazdan yeniden dene"),
+            None if !offered(st).is_empty() => None,
+            None => Some("Bulduğun şarkı Aeri'de çalar"),
+        };
+        if let Some(say) = say {
+            return ui.center(say, a.inset(14.0, 0.0), 12.5, 400, c.faint);
+        }
+        songs_found(st).len() as f32 * SONG + offered(st).iter().map(|s| SHELF + s.songs.len() as f32 * SONG).sum::<f32>()
+    } else if queue(st) {
         st.aeri_says().map_or(0, |a| a.next.len()) as f32 * SONG
+    } else if lists(st) {
+        let n = st.lists.as_ref().map_or(0, Vec::len);
+        if n == 0 {
+            return ui.center("Aeri'de sana ait liste bulunamadı", r.inset(14.0, 0.0), 12.5, 400, c.faint);
+        }
+        n as f32 * SONG
     } else if let Some(l) = words_found(st) {
         foot(ui, a.cut_bottom(28.0).inset(8.0, 0.0), l);
         let rows = verses(ui, l, a.w - BAR);
@@ -507,8 +559,24 @@ pub fn next_line(st: &State) -> Option<f64> {
     let at = super::bar::sung_at(st);
     l.whole(at).map_or_else(|| l.first_in(at), |p| p.left)
 }
-/// A song of the queue: a click plays it, and the two lines at its end drag it to another place.
-fn song(ui: &mut Ui, r: Rect, n: &smooth_core::aeri::Next, carried: bool) {
+/// The sign for the end of the queue: its rows, and an arrow that goes in below. No font of Windows has it.
+fn to_the_end(ui: &Ui, r: Rect, col: smooth_core::color::Color) {
+    let at = |x: f32, y: f32| (r.cx() + x * 0.72, r.cy() + y * 0.72);
+    for (a, b) in [
+        ((-8.0, -6.5), (8.0, -6.5)),
+        ((1.0, 0.0), (8.0, 0.0)),
+        ((1.0, 6.5), (8.0, 6.5)),
+        ((-8.0, -2.0), (-8.0, 4.0)),
+        ((-8.0, 3.5), (-2.5, 3.5)),
+        ((-5.0, 0.5), (-2.0, 3.5)),
+        ((-5.0, 6.5), (-2.0, 3.5)),
+    ] {
+        ui.p.line(at(a.0, a.1), at(b.0, b.1), 1.2, col);
+    }
+}
+/// A song of the queue: a click plays it, and the two lines at its end drag it to another place. One that was `found` is put into
+/// the queue there instead.
+fn song(ui: &mut Ui, r: Rect, n: &smooth_core::aeri::Next, carried: bool, found: bool) {
     let (st, c) = (ui.st, ui.c);
     if carried {
         // Nothing shines through it.
@@ -517,16 +585,46 @@ fn song(ui: &mut Ui, r: Rect, n: &smooth_core::aeri::Next, carried: bool) {
         ui.p.fill(whole, 10.0, music_color(st).alpha(0.3));
     }
     let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
-    let s = ui.spot(hit, &format!("Çal: {}", n.title), 10.0, Act::Jump(n.index, n.id.clone()));
+    let s = ui.spot(hit, &format!("Çal: {}", n.title), 10.0, if found { Act::PlaySong(n.id.clone()) } else { Act::Jump(n.index, n.id.clone()) });
     s.detail = n.artist.clone();
-    s.alt = Act::Open(What::Menu(Menu::Song(n.index, n.id.clone())));
+    if !found {
+        s.alt = Act::Open(What::Menu(Menu::Song(n.index, n.id.clone())));
+    }
     let mut r = r.inset(6.0, 0.0);
-    let grip = r.cut_right(26.0);
-    for y in [-4.0, 2.0] {
+    let grip = if found { Rect::default() } else { r.cut_right(32.0).center(32.0, 32.0) };
+    if found {
+        for (end, glyph, label, all) in [(true, None, "En sona ekle", &st.ended), (false, Some(g::ADD), "Çalan şarkının ardına ekle", &st.added)] {
+            let b = r.cut_right(32.0);
+            let b = b.center(32.0, 32.0);
+            // Once the song is there it cannot be put there again.
+            let there = all.contains(&n.id);
+            match (there, glyph) {
+                (true, _) => ui.p.icon(g::CHECK, b, 13.0, music_color(st)),
+                (_, Some(glyph)) => ui.p.icon(glyph, b, 13.0, c.dim),
+                _ => to_the_end(ui, b, c.dim),
+            }
+            let label = if there { "Sırada" } else { label };
+            let s = ui.spot(b, &format!("{label}: {}", n.title), 10.0, if there { Act::None } else { Act::Enqueue(n.id.clone(), end) });
+            s.tip = Some(label.into());
+        }
+        r.cut_right(6.0);
+    }
+    for y in [-4.0, 2.0].into_iter().filter(|_| !found) {
         ui.p.fill(rect(grip.cx() - 7.0, grip.cy() + y, 14.0, 2.0), 1.0, if carried { c.text } else { c.dim });
     }
-    let s = ui.spot(rect(grip.x, r.y + 1.0, grip.w + 6.0, r.h - 2.0), &format!("Taşı: {}", n.title), 10.0, Act::Carry(n.index, n.id.clone()));
-    s.alt = Act::Open(What::Menu(Menu::Song(n.index, n.id.clone())));
+    if !found {
+        let s = ui.spot(grip, &format!("Taşı: {}", n.title), 10.0, Act::Carry(n.index, n.id.clone()));
+        s.alt = Act::Open(What::Menu(Menu::Song(n.index, n.id.clone())));
+        let b = r.cut_right(32.0).center(32.0, 32.0);
+        // The first one is there already.
+        if st.aeri_says().and_then(|a| a.next.first()).is_some_and(|f| f.index != n.index) {
+            ui.p.icon(g::ADD, b, 13.0, c.dim);
+            let s = ui.spot(b, &format!("Çalan şarkının ardına al: {}", n.title), 10.0, Act::Sooner(n.index, n.id.clone()));
+            s.tip = Some("Çalan şarkının ardına al".into());
+            s.alt = Act::Open(What::Menu(Menu::Song(n.index, n.id.clone())));
+        }
+        r.cut_right(6.0);
+    }
     let pic = r.cut_left(34.0).center(34.0, 34.0);
     r.cut_left(10.0);
     // Out of sight there is no need to load it either.
@@ -547,17 +645,62 @@ fn song(ui: &mut Ui, r: Rect, n: &smooth_core::aeri::Next, carried: bool) {
     ui.text(&n.title, rect(r.x, r.y + 4.0, r.w, 20.0), 13.5, 600, c.text);
     ui.text(artist, rect(r.x, r.y + 23.0, r.w, 16.0), 11.5, 400, c.dim);
 }
+/// A playlist: a click has Aeri play it. Those nobody else may look into it can only show.
+fn playlist(ui: &mut Ui, r: Rect, l: &smooth_core::playlist::List) {
+    use smooth_core::playlist::{link, LIKED};
+    let (st, c) = (ui.st, ui.c);
+    let (liked, plays) = (l.id == LIKED, link(l).is_some());
+    let name = if liked { "Beğenilenler" } else { &l.title };
+    let s = ui.spot(rect(r.x, r.y + 1.0, r.w, r.h - 2.0), &format!("{}: {name}", if plays { "Listeyi çal" } else { "Aeri'de aç" }), 10.0, Act::PlayList(l.id.clone()));
+    s.tip = Some(if plays { "Aeri'de çal" } else { "Aeri'de açılır, çalmayı oradan başlat" }.into());
+    let mut r = r.inset(6.0, 0.0);
+    let pic = r.cut_left(34.0).center(34.0, 34.0);
+    r.cut_left(10.0);
+    let there = !l.cover.is_empty() && ui.p.sees(pic);
+    let kept = there.then(|| st.icon(&format!("{}{}", crate::icons::SONG, l.cover))).flatten();
+    match kept {
+        Some(b) => ui.p.image(&b, pic, 7.0, 1.0),
+        None => {
+            ui.p.fill(pic, 7.0, music_color(st).alpha(if liked { 0.34 } else { 0.16 }));
+            ui.p.icon(if liked { g::HEART[1] } else { g::NOTE }, pic, 14.0, if liked { c.text } else { c.dim });
+        }
+    }
+    if plays {
+        return ui.text(name, rect(r.x, r.cy() - 10.0, r.w, 20.0), 13.5, 600, c.text);
+    }
+    ui.text(name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.5, 600, c.text);
+    ui.text("Aeri'de açılır", rect(r.x, r.y + 23.0, r.w, 16.0), 11.5, 400, c.dim);
+}
 pub fn music_body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     a.w -= BAR;
+    if finding(st) {
+        for s in offered(st) {
+            let head = a.cut_top(SHELF);
+            ui.text(s.title(), rect(head.x + 6.0, head.y + 6.0, head.w - 12.0, 20.0), 12.5, 600, c.dim);
+            for n in &s.songs {
+                song(ui, a.cut_top(SONG), n, false, true);
+            }
+        }
+        for (i, n) in songs_found(st).iter().enumerate() {
+            song(ui, rect(a.x, a.y + i as f32 * SONG, a.w, SONG), n, false, true);
+        }
+        return;
+    }
     if queue(st) {
         let next = st.aeri_says().map_or(&[][..], |a| &a.next);
         let carried = st.lifted.as_ref().map(|l| l.from);
         // The one that is being dragged lies above the others.
         for (i, n) in next.iter().enumerate().filter(|x| carried != Some(x.0)).chain(next.iter().enumerate().filter(|x| carried == Some(x.0))) {
             let top = st.lifted.as_ref().map_or(i as f32 * SONG, |l| l.top(i));
-            song(ui, rect(a.x, a.y + top, a.w, SONG), n, carried == Some(i));
+            song(ui, rect(a.x, a.y + top, a.w, SONG), n, carried == Some(i), false);
+        }
+        return;
+    }
+    if lists(st) {
+        for (i, l) in st.lists.iter().flatten().enumerate() {
+            playlist(ui, rect(a.x, a.y + i as f32 * SONG, a.w, SONG), l);
         }
         return;
     }
@@ -651,27 +794,52 @@ pub(super) fn transport_keys(
     }
 }
 
+/// With nothing running there is a second line, for the stopwatch and the focus.
+fn timer_height(st: &State) -> f32 {
+    if st.timer.is_some() {
+        52.0
+    } else {
+        94.0
+    }
+}
 fn timer(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(r);
     let mut a = r.inset(10.0, 9.0);
     if let Some(t) = &st.timer {
-        let left = t.left().as_secs_f32();
+        let (time, full) = t.shown();
         let ring = a.cut_left(34.0);
-        ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, left / t.total.max(1) as f32, c.accent, c.track);
+        ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, full, c.accent, c.track);
         a.cut_left(10.0);
-        ui.text(&countdown(left.ceil() as i64), a.cut_left(86.0), 20.0, 600, c.text);
+        ui.text(&time, a.cut_left(86.0), 20.0, 600, c.text);
         ui.icon_button(a.cut_right(34.0), g::CLOSE, tr("End"), Act::TimerStop);
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
+        if t.counts_up() && t.paused.is_none() {
+            ui.icon_button(a.cut_right(34.0), g::FLAG, "Tur al", Act::Lap);
+        }
+        ui.text(
+            if t.focus {
+                tr("Focus: alerts are quiet")
+            } else if t.counts_up() {
+                "Kronometre"
+            } else {
+                tr("Timer")
+            },
+            a,
+            12.5,
+            400,
+            c.dim,
+        );
         return;
     }
-    let focus = a.cut_right(118.0);
-    let m = st.cfg.home.focus_minutes;
-    ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
-    a.cut_right(8.0);
+    let mut row = a.cut_bottom(34.0);
+    a.cut_bottom(8.0);
+    let half = row.cut_right((row.w - 8.0) / 2.0);
+    row.cut_right(8.0);
+    ui.button(row, Some(g::TIMER), "Kronometre", Kind::Normal, Act::Stopwatch);
+    ui.button(half, Some(g::FOCUS), &format!("{} {}", tr("Focus"), st.cfg.home.focus_minutes), Kind::Primary, Act::Focus);
     for n in [15, 5] {
         ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} {}", tr("min")), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
         a.cut_right(6.0);

@@ -267,7 +267,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::Playing => vec![i(g::ADD, "Sıraya ekle", Act::Again(false)), i(g::NEXT, "Sıradaki olarak çal", Act::Again(true))],
+        Menu::Playing => vec![i(g::ADD, "En sona ekle", Act::Again(false)), i(g::NEXT, "Sıradaki olarak çal", Act::Again(true))],
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
@@ -284,9 +284,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                     }
                 }
                 StashKind::Text(_) if x.link().is_some() => v.extend(x.link().map(|l| i(g::GLOBE, tr("Open link"), Act::Url(l.into())))),
-                StashKind::Image(p) => {
-                    v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))])
-                }
+                StashKind::Image(p) => v.extend([
+                    i(g::WINDOW, tr("Open"), Act::Url(p.clone())),
+                    i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())),
+                    i(g::WORDS, "Resimdeki yazıyı kopyala", Act::Words(p.clone())),
+                    i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone())),
+                ]),
                 _ => {}
             }
             if v.last().is_some_and(|l| l.is_some()) {

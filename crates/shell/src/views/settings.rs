@@ -53,7 +53,7 @@ fn also(p: Page) -> &'static str {
         Page::General => "dil language boyut ölçek açılış başlangıç günlük",
         Page::Look => "tema renk karanlık koyu açık animasyon yazı tipi",
         Page::Bar => "görev çubuğu taskbar gizle ikon simge",
-        Page::Islands => "ada saat pil kurlar dolar altın işlemci bellek",
+        Page::Islands => "ada saat pil halka kronometre zamanlayıcı ekran kartı gpu kurlar dolar altın işlemci bellek",
         Page::Search => "kısayol tuş klavye alt tab windows",
         Page::Alerts => "rahatsız etme sessiz bildirim",
         Page::Home => "zamanlayıcı odak pano yapılacaklar",
@@ -355,10 +355,10 @@ macro_rules! picks {
 }
 
 const ISLANDS: [(&str, &[Island]); 4] = [
-    ("Temel", &[Island::Pill, Island::Apps, Island::Status, Island::Clock, Island::Tray, Island::ShowDesktop]),
+    ("Temel", &[Island::Pill, Island::Apps, Island::Status, Island::Clock, Island::Timer, Island::Tray, Island::ShowDesktop]),
     ("Günlük kullanım", &[Island::Rates, Island::Battery, Island::Lights, Island::Discord, Island::Diary, Island::Wallpaper]),
     ("Takip", &[Island::Ai, Island::Github, Island::ScreenTime]),
-    ("Bilgisayarın durumu", &[Island::Cpu, Island::Memory, Island::Disk, Island::Network]),
+    ("Bilgisayarın durumu", &[Island::Cpu, Island::Gpu, Island::Memory, Island::Disk, Island::Network]),
 ];
 
 pub fn island_name(i: Island) -> &'static str {
@@ -370,6 +370,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
+        Island::Timer => "Kronometre ve zamanlayıcı",
+        Island::Gpu => "Ekran kartı",
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
@@ -389,6 +391,7 @@ pub fn island_name(i: Island) -> &'static str {
 fn island_sub(i: Island) -> &'static str {
     match i {
         Island::Pill => "Ortadaki müzik adası. Bildirimler de burada çıkar",
+        Island::Timer => "Çalışınca müzik adasının yanında kendiliğinden çıkar. Başka yerde istersen seç",
         Island::Clock => "Yalnızca saat ve tarih. Açıkken öbür adadaki saat gizlenir",
         Island::Rates => "Serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayıp seç",
         Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
@@ -438,13 +441,47 @@ fn diary(l: &mut List) {
     }
 }
 
+/// The page that an iPhone opens as a remote.
+fn remote(l: &mut List) {
+    let st = l.ui.st;
+    let (cfg, r) = (&st.cfg.remote, &st.remote);
+    l.section("Kumanda sayfası");
+    l.toggle("Kumanda sayfası", "Kapak, ses, sözler ve sıradakiler telefonunda. Yalnızca ev ağında", cfg.on, |c| c.remote.on ^= true);
+    if !cfg.on {
+        l.note("Kapalıyken hiçbir şey dinlenmez.");
+        return;
+    }
+    if !r.said.is_empty() {
+        l.row("Kumanda kapalı", r.said, 0.0);
+    }
+    match &r.code {
+        Some((code, setup)) => {
+            l.row(setup, "1. Telefonda Safari'yi aç, bunu başındaki http:// ile yaz ve adımları izle", 0.0);
+            l.button(code, "2. Kumanda açılınca bu kodu yaz. 10 dakika ve tek telefon için geçerli", "Vazgeç", Act::PhoneCancel);
+            l.note(&format!("Telefonda sertifikanın ayrıntısında SHA-256 olarak aynısı yazmalı: {}", r.print));
+        }
+        None if r.paired => l.button("Telefon eşleşti", "Yeni telefon eşleşince eskisi çıkar", "Başka telefon eşleştir", Act::PhonePair),
+        None => l.button("Telefonu eşleştir", "Bir kez yapılır, yaklaşık 5 dakika sürer", "Eşleştir", Act::PhonePair),
+    }
+    if let Some(a) = r.address.as_ref().filter(|_| r.paired) {
+        l.row(a, "Kumandanın adresi", 0.0);
+    }
+    if r.paired {
+        l.button("Telefonu çıkar", "Telefon hemen kumanda edemez olur. Yeniden kullanmak için baştan eşleştirirsin", "Çıkar", Act::PhoneForget);
+    }
+    l.toggle("Son çaldıkların görünsün", "Telefonda, Smooth açıldığından beri Aeri'de çalan şarkılar", cfg.recent, |c| c.remote.recent ^= true);
+    l.toggle("Tekrar dinle görünsün", "Telefonda, YouTube Music'in sana önerdiği şarkılar. Aeri'nin ana sayfasından okunur", cfg.again, |c| c.remote.again ^= true);
+    l.toggle("Tarayıcıdaki medya da", "Kumanda sayfasında YouTube gibi sekmeler de görünür. Kestirmeler tarayıcıya yine dokunmaz", cfg.browsers, |c| c.remote.browsers ^= true);
+    l.note("Bağlantı şifrelidir. Telefon yalnızca çalan medyayı yönetir; dosyalarına, programlarına ve Discord'a ulaşamaz. Bilgisayar kilitliyken hiçbir şey yapmaz.");
+}
 /// What an iPhone may do here, and what lets it in.
 fn phone(l: &mut List) {
     let st = l.ui.st;
     let (cfg, p) = (&st.cfg.door, &st.phone);
     l.intro("Telefonun bilgisayarın kumandası olur. Yerinden kalkmadan şarkıyı durdurur, geçer, sesi kısarsın; telefonda bulduğun şarkıyı bilgisayarda çalarsın. Düğmeleri Denetim Merkezi'ne ya da ana ekrana koyabilirsin. Yalnızca iPhone'da ve ev ağında çalışır, hesap ya da ek uygulama gerekmez.");
-    l.section("Telefondan kumanda");
-    l.toggle("Telefondan kumanda", "Ev ağındaki telefonun müziği ve sesi yönetir", cfg.on, |c| c.door.on ^= true);
+    remote(l);
+    l.section("Kestirmeler");
+    l.toggle("Kestirmelerle kumanda", "Ev ağındaki telefonun müziği ve sesi yönetir", cfg.on, |c| c.door.on ^= true);
     if !cfg.on {
         l.guide("Nasıl kurulur?", Guide::Phone);
         l.note("Kapalıyken hiçbir şey dinlenmez. İlk açışta Windows güvenlik duvarı sorarsa izin ver, yoksa telefon ulaşamaz.");
@@ -462,10 +499,9 @@ fn phone(l: &mut List) {
     }
     l.button("Anahtarı kopyala", "Kopyalama geçmişine yazılmaz", "Kopyala", Act::DoorCopy);
     l.button("Yeni anahtar", "Eskisi hemen geçersiz olur, telefona yenisini yazman gerekir", "Değiştir", Act::DoorNew);
-    l.section("Kullanım");
-    l.pick("Telefondan en yüksek ses", "", picks!(cfg.loudest, door.loudest; "%40" => 40, "%60" => 60, "%80" => 80, "%100" => 100));
+    l.section("Son istekler");
     if p.last.is_empty() {
-        l.row("Son istekler", "Henüz istek gelmedi", 0.0);
+        l.row("Henüz istek gelmedi", "", 0.0);
     }
     for (at, what, ok) in &p.last {
         l.row(what, &format!("{} · {}", st.clock(minutes(smooth_platform::util::to_local(*at))), if *ok { "yapıldı" } else { "yapılmadı" }), 0.0);
@@ -619,6 +655,7 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Apps"));
+            l.toggle("Simgelerde sayı ve ilerleme", "Okunmamış mesajlar, süren kopyalama ve indirmeler", cfg.bar.badges, |c| c.bar.badges ^= true);
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             l.toggle("Menüde son açılan dosyalar", "Uygulamaya sağ tıklayınca dosya adları da görünür", cfg.bar.menu_recent, |c| c.bar.menu_recent ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
@@ -659,6 +696,10 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section("Ayrıntılar");
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            l.toggle("Saatin yanında pil halkaları", "Kulaklık, fare ve telefon. %30'da turuncu, %15'te kırmızı olur", cfg.bar.battery_rings, |c| c.bar.battery_rings ^= true);
+            if st.shows(Island::Gpu) {
+                l.pick("Ekran kartı adasında", "", picks!(cfg.bar.gpu, bar.gpu; "Yük" => GpuShows::Load, "Bellek" => GpuShows::Memory, "Sıcaklık" => GpuShows::Temperature));
+            }
             if st.shows(Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
@@ -750,9 +791,11 @@ fn rows(l: &mut List, p: Page) {
         Page::Alerts => {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
+            l.toggle("Ekran paylaşırken sus", "Yayında, kayıtta ya da projektörde hapta yazı çıkmaz, hepsi ana panelde bekler", cfg.alerts.quiet_shared, |c| c.alerts.quiet_shared ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
+            l.toggle("Biten indirmeler", "Dosya bir süre hapta bekler: tıklayınca açılır, sürükleyip istediğin yere bırakılır", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.toggle("Düşük pil", "Pil adası çubuktayken, cihaz başına bir kez", cfg.alerts.battery, |c| c.alerts.battery ^= true);
             l.section("T3 Code");
@@ -916,6 +959,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
+            l.toggle("Anahtarları atla", "Erişim anahtarına ya da şifreye benzeyen yazı listeye girmez", cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
             l.section(tr("What goes online"));
             traffic(l);
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));

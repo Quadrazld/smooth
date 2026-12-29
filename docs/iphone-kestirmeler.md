@@ -6,7 +6,7 @@ Adımlar İngilizce Shortcuts arayüzüne göredir. Telefon ve bilgisayar aynı 
 
 ## Bilgisayarda
 
-1. Ayarlar > Telefon > **Telefondan kumanda**'yı aç. Güvenlik duvarı sorarsa yalnızca ev ağın için izin ver.
+1. Ayarlar > Telefon > **Kestirmelerle kumanda**'yı aç. Güvenlik duvarı sorarsa yalnızca ev ağın için izin ver.
 2. Orada yazan adresi (`http://…:26550/v1`) ve anahtarı telefona geçir. Anahtarı kimseyle paylaşma, modemde port açma.
 
 Adres değişirse kestirmedeki adresi de değiştirmek gerekir.
@@ -42,10 +42,10 @@ Her düğme iki kutudur: komutun yazdığı bir **Text** ve **Run Shortcut** (Pc
 | PC'de çal | `song [Shortcut Input]`, kestirmede **Show in Share Sheet** açık |
 | Telefonda aç | `status`, sonra **Get Dictionary Value** `url` ve **Open URLs** |
 
-`mute` yalnızca müzik uygulamasını susturur, ikinci kez basınca açar. `up`, `down` ve `volume` bilgisayarın genel sesini değiştirir.
+`mute` yalnızca müzik uygulamasını susturur, ikinci kez basınca açar. `up`, `down` ve `volume` da yalnızca onun sesini değiştirir, bilgisayarın genel sesi aynı kalır. Listeden seçmek için `Sustur` ve `%25` gibi satırlar da komut sayılır.
 
 “PC'de çal” YouTube Music bağlantısını Aeri'ye, Spotify ve Apple Music bağlantısını kendi uygulamasına verir. Tarayıcı açılmaz.
 
 ## Bildirimler birikmesin
 
-İş olunca telefon yalnızca titrer, yazılı bildirim ancak hata olunca gelir. iPhone'un bildirim ayarlarında Shortcuts genellikle çıkmaz. (Bu hali gerçek telefonla henüz denenmedi.)
+İş olunca telefon yalnızca titrer, yazılı bildirim ancak hata olunca gelir. iPhone'un bildirim ayarlarında Shortcuts genellikle çıkmaz.
