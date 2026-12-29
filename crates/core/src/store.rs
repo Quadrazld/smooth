@@ -119,6 +119,7 @@ pub fn forget(dir: &Path) {
         let _ = std::fs::remove_file(dir.join(f));
     }
     let _ = std::fs::remove_dir_all(dir.join("calendars"));
+    let _ = std::fs::remove_dir_all(dir.join(crate::guides::FOLDER));
     // Only goes if nothing is left in it.
     let _ = std::fs::remove_dir(dir);
 }
@@ -140,6 +141,7 @@ mod tests {
         for f in ["claude.json", "crash.txt", "update.json", "calendars/a.ics", "config.toml", "todos.json"] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
+        crate::guides::Guide::Phone.put(&dir).unwrap();
         forget(&dir);
         let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
         left.sort();

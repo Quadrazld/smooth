@@ -452,6 +452,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.folds = store::load(&file("folds.json"));
         st.rates = kept_rates(st.cfg.rates.source);
         let rates_due = Instant::now() + st.rates.as_ref().and_then(|r| st.cfg.rates.source.rests(r, util::now(), false)).unwrap_or_default();
         st.battery = power::battery();
@@ -460,6 +461,7 @@ impl App {
         st.voice.saved = file(DISCORD_KEY).exists();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        jobs::guides();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -3051,6 +3053,10 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
+        if matches!(what, What::Settings(_)) && self.st.drafts.remove(&Field::Settings).is_some() {
+            // What was looked for has been found.
+            self.dirty |= topic::EDIT;
+        }
         // A screen that has just lost its bar cannot show anything.
         let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
             Some(p) => p.monitor,

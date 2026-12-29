@@ -526,6 +526,17 @@ impl App {
                     util::open(&u);
                 });
             }
+            Act::Part(page, part) => {
+                self.fold(page, &part, true);
+                self.act(Act::Open(What::Settings(page)), at);
+            }
+            Act::Fold(page, part, open) => {
+                self.fold(page, &part, open);
+            }
+            Act::Guide(g) => match g.put(&util::data_dir()) {
+                Ok(p) => self.act(Act::Url(p.to_string_lossy().into_owned()), at),
+                Err(_) => self.say("Talimat dosyası yazılamadı", "Diskte yer olup olmadığına bak"),
+            },
             Act::Reveal(p) => {
                 self.expect();
                 self.make_way();
@@ -809,6 +820,12 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    /// The settings are found next time as they are left.
+    fn fold(&mut self, page: Page, part: &str, open: bool) {
+        self.st.folds.insert(crate::views::settings::part(page, part), open);
+        let _ = smooth_core::store::save(&util::data_dir().join("folds.json"), &self.st.folds);
+        self.dirty |= topic::VIEW;
+    }
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -817,7 +834,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Leaf(_) => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::Leaf(_) => {}
             Field::DiaryTitle | Field::DiaryAnswer => self.diary(crate::diary::Dia::Save),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

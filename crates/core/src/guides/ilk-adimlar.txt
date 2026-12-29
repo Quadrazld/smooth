@@ -1,0 +1,61 @@
+SMOOTH - İLK ADIMLAR
+
+"Ada", çubuktaki her bir küçük kutu demek.
+
+
+AYARLARI AÇMAK
+
+  Çubukta saate ya da bir adanın boş yerine sağ tıkla, "Ayarlar"a bas.
+  Değişiklikler hemen geçerli olur, "Kaydet" düğmesi yoktur.
+  Aradığını bulamazsan soldaki "Ayarlarda ara" kutusuna yaz.
+  Windows tuşuna basıp sayfanın adını yazmak da olur: "discord", "ışıklar" gibi.
+
+
+NE NEREDE?
+
+  Genel                  dil, yazı boyutu, Windows ile başlatma, günlük
+  Görünüm                tema, renk, hareketler
+  Çubuk                  çubuğun yeri, gizlenmesi, uygulama simgeleri
+  Adalar                 hangi ada nerede dursun
+  Başlat ve kısayollar   arama, Windows tuşu, Alt+Tab
+  Bildirimler            neler, ne kadar süre görünsün
+  Saat paneli            saate basınca açılan panelde neler olsun
+  Müzik ve sözler        şarkı sözleri, Türkçe okunuş, Aeri
+  Hava ve takvim         şehir, takvimler, ödemeler, GitHub
+  Yapay zekâ limitleri   Claude, Codex ve diğerleri
+  Telefon                iPhone'dan kumanda
+  Discord                ses kanalı adası
+  Işıklar                Philips Hue ve Govee
+  Kurulum talimatları    bu dosyalar
+  Gizlilik               ne, nereye, ne zaman bağlandı
+  Hakkında               sürüm, güncelleme, çıkış
+
+
+ADA EKLEMEK VE TAŞIMAK
+
+  Ayarlar > Adalar'da her adanın yanında Kapalı, Sol, Orta ve Sağ yazar.
+  Birden fazla ekranın varsa önce üstten ekranı seç. Hangi ekran kaç numara,
+  "Tanıt"a basınca ekranlarda yazar.
+  Sırasını değiştirmek için adayı çubukta tutup sürükle.
+
+  Kurlar      dolar, euro, gram altın. Kaynağını adaya tıklayıp seç.
+  Pil         kulaklık, fare ve telefon. Cihaz pilini Windows'a bildiriyorsa
+              ya da desteklenen bir alıcısı varsa görünür.
+  Günlük      şifre konabilen kişisel defter. Yalnızca bu bilgisayarda durur.
+
+
+KAPATMAK, KALDIRMAK
+
+  Kapatmak       Ayarlar > Hakkında > "Çık". Windows'un çubuğu geri gelir.
+  Yeniden açmak  Başlat menüsünde "Smooth" yaz.
+  Kaldırmak      Windows Ayarları > Uygulamalar > Yüklü uygulamalar > Smooth.
+
+
+BAŞKA BİLGİSAYARA TAŞIMAK
+
+  1. İki bilgisayarda da Smooth'u kapat.
+  2. %LOCALAPPDATA%\Smooth klasöründen config.toml, todos.json ve events.json
+     dosyalarını yeni bilgisayarda aynı klasöre kopyala.
+  3. Discord'u yeniden yetkilendir, Hue'yu ve telefonu yeniden bağla. Onların
+     anahtarları başka bilgisayarda çalışmaz.
+  Bu dosyaları başkasına verme: içinde şehrin ve takvim adreslerin olabilir.

@@ -3,6 +3,20 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.4.4
+
+### Yeni
+
+- Kurulum talimatları: telefon, Discord, ışıklar, müzik, takvim ve ilk adımlar için ayrı ayrı metin dosyaları. İlgili ayar sayfasındaki “Talimatları aç” düğmesiyle ya da Ayarlar > Kurulum talimatları'ndan açılır, bu bilgisayarda durur.
+- Ayarlarda arama: solda üstteki kutuya ya da doğrudan klavyeden yaz, bulunan ayarı olduğu yerde değiştir. Başlığına basınca kendi sayfası açılır.
+- Ayarlarda bölümler başlığına basınca açılıp toplanır. İlk açılışta hepsi kapalıdır, sonra bıraktığın gibi kalır.
+- Telefondan kumanda: Smooth hatayı telefona ayrıca söyler. Kestirme böylece iş olunca yalnızca titrer, bildirimi ancak hata olunca gösterir. Nasıl yapılacağı telefon talimatında.
+- Windows tuşuna basıp ayar sayfasının adını yazınca o sayfa açılır.
+
+### Farklı
+
+- Ayarlar yeniden düzenlendi: sayfalar solda Temel, Paneller, Bağlantılar ve Yardım başlıkları altında. Telefon, Discord, Işıklar, Adalar ve Müzik artık kendi sayfasında. Uzun açıklamalar talimat dosyalarına taşındı.
+
 ## 1.4.3
 
 ### Yeni

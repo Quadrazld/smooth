@@ -1,0 +1,121 @@
+SMOOTH - TELEFONDAN KUMANDA (iPhone)
+
+Telefonundaki düğmelerle bilgisayardaki müziği yönetirsin: oynat, duraklat,
+sonraki, önceki, ses. Yalnızca iPhone. Android için bir tarif yok.
+
+Gerekenler
+  - Telefon ve bilgisayar aynı ev ağında (aynı modemde) olsun.
+  - iPhone'da Kestirmeler (Shortcuts) uygulaması. Aşağıdaki adlar İngilizce
+    arayüze göredir.
+  - Yaklaşık 15 dakika. En uzunu 2. adım, bir kez yapılır.
+
+
+1) BİLGİSAYARDA
+
+  1. Ayarlar > Telefon > "Telefondan kumanda"yı aç.
+  2. Windows güvenlik duvarı sorarsa yalnızca özel ağlar için izin ver.
+  3. Aynı sayfadaki adrese bak, şuna benzer:
+        http://192.168.1.20:26550/v1
+  4. "Anahtarı kopyala"ya bas. Anahtarı kendine göndererek telefona geçir ya
+     da "Göster"e basıp aynen yaz: küçük harf, çizgileriyle.
+
+  Anahtarı kimseyle paylaşma, ekran görüntüsüne alma. Modemde port açma.
+
+
+2) TELEFONDA ANA KESTİRME  (adı: Pc)
+
+  Shortcuts'ta + ile yeni kestirme aç, adını Pc yap, şu kutuları sırayla ekle:
+
+   1. Text                 yalnızca anahtar
+   2. Format Date          Current Date, biçim ISO 8601,
+                           Include ISO 8601 Time açık
+   3. Text                 [1. Text]|[Formatted Date]|[Shortcut Input]|
+                           Sondaki çizgi de yazılır, boşluk olmaz.
+   4. Generate Hash        3. kutunun yazısı, SHA256
+   5. Text                 [1. Text]|[4. kutunun sonucu]
+   6. Generate Hash        5. kutunun yazısı, SHA256
+   7. Get Contents of URL  bilgisayardaki adres, Method POST,
+                           Request Body JSON, üç tane Text alanı:
+                              t   2. kutunun tarihi
+                              c   Shortcut Input
+                              s   6. kutunun sonucu
+   8. Get Dictionary Value Key: err   (7. kutunun sonucundan)
+   9. If                   Dictionary Value, has any value
+                              If'in içine:        Show Notification
+                                                  (Dictionary Value)
+                              Otherwise'ın içine: Vibrate Device
+  10. Stop and Output      7. kutunun sonucu (Contents of URL)
+                           End If'in altında durur.
+
+  Köşeli parantezli yerler elle yazılmaz, değişken olarak seçilir.
+  Pc'yi tek başına çalıştırma, onu aşağıdaki düğmeler çağırır.
+
+
+3) İLK DÜĞME  (adı: Sonraki)
+
+  1. Yeni kestirme aç, adını Sonraki yap.
+  2. Text ekle, içine yaz: next
+  3. Run Shortcut ekle: Pc'yi seç, oka bas, Input = üstteki Text.
+  4. Sağ alttaki oynat düğmesine bas. Bilgisayarda şarkı değişmeli.
+     Telefon ağ izni sorarsa ver.
+
+
+4) ÖBÜR DÜĞMELER
+
+  Sonraki'ye basılı tut, Duplicate de. Kopyayı aç, yalnızca Text kutusundaki
+  yazıyı ve adını değiştir:
+
+     AD               TEXT KUTUSU
+     Oynat/Duraklat   toggle
+     Önceki           prev
+     Sesi artır       up
+     Sesi azalt       down
+     Sesi kapat       mute       ikinci kez basınca açar
+     Ses 40           volume 40
+
+  Sesi kapat yalnızca müziği susturur. Ses düğmeleri bilgisayarın sesini
+  değiştirir ve ayardaki "en yüksek ses"te durur.
+
+
+5) PC'DE ÇAL  (telefondaki şarkı bilgisayarda çalar)
+
+  1. Yeni kestirme aç. Alttaki (i) > Show in Share Sheet'i aç.
+  2. Text ekle: song yaz, bir boşluk bırak, Shortcut Input değişkenini seç.
+  3. Run Shortcut ekle: Pc, Input = bu Text.
+  Kullanımı: şarkıda Paylaş'a bas, listeden PC'de çal'ı seç.
+  YouTube Music bağlantısı için bilgisayarda Aeri açık olmalı.
+
+
+6) TELEFONDA AÇ  (bilgisayardaki şarkı telefonda açılır)
+
+  1. Text ekle: status
+  2. Run Shortcut ekle: Pc, Input = bu Text.
+  3. Get Dictionary Value ekle, Key: url
+  4. Open URLs ekle, içinde Dictionary Value olsun.
+  Aeri'de aynı şarkı, Spotify ve Apple Music'te arama sayfası açılır.
+
+
+7) DENETİM MERKEZİ VE BİLDİRİMLER
+
+  Denetim Merkezi: aç, sol üstteki +, Add a Control, Shortcut, kestirmeyi seç.
+  Bildirimler: iş olunca telefon yalnızca titrer, yazılı bildirim ancak bir hata
+  olursa gelir. Bu yüzden birikmez.
+
+
+TELEFONDA HATA ÇIKARSA
+
+  Komut boş geldi         Pc'yi tek başına çalıştırdın ya da Input boş.
+  Böyle bir komut yok     Text kutusundaki yazım yanlış.
+  Anahtar yanlış          Anahtar değişti ya da eksik kopyalandı.
+  Saat uyuşmuyor          Telefonun ya da bilgisayarın saati yanlış.
+  Bilgisayar kilitli      Kilidi aç. Kilitliyken hiçbir komut çalışmaz.
+  ... çalmıyor            Bilgisayarda Aeri, Spotify ya da Apple Music aç.
+  Bağlantı hatası         Aynı Wi-Fi'da mısın, Smooth açık mı, adres değişmiş
+                          mi bak. Adres değiştiyse Pc'deki 7. kutuyu düzelt.
+
+GÜVENLİK
+
+  İnternetten ulaşılmaz, yalnızca ev ağından. Bağlantı şifreli değildir:
+  ağdaki biri şarkı adını görebilir ama anahtar olmadan komut veremez.
+  Anahtarı biri gördüyse Ayarlar > Telefon > "Yeni anahtar" > "Değiştir"e bas,
+  yenisini Pc'nin 1. kutusuna yaz.

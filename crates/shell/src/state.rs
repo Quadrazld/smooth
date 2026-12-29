@@ -107,17 +107,39 @@ pub enum Page {
     General,
     Look,
     Bar,
-    Home,
+    Islands,
     Search,
     Alerts,
-    Keys,
-    Ai,
+    Home,
+    Music,
     Feeds,
+    Ai,
+    Phone,
+    Discord,
+    Lights,
+    Guides,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 16] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Search,
+        Page::Alerts,
+        Page::Home,
+        Page::Music,
+        Page::Feeds,
+        Page::Ai,
+        Page::Phone,
+        Page::Discord,
+        Page::Lights,
+        Page::Guides,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,6 +177,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search in the settings.
+    Settings,
     DiaryTitle,
     DiaryAnswer,
     /// A page of the open diary.
@@ -337,6 +361,11 @@ pub enum Act {
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
+    Guide(smooth_core::guides::Guide),
+    /// A page of settings with one of its parts open.
+    Part(Page, String),
+    /// A part of a page of settings opens or closes.
+    Fold(Page, String, bool),
     Reveal(String),
     Copy(String),
     Town(Town),
@@ -724,6 +753,8 @@ pub struct State {
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
+    /// The parts of the settings somebody has opened or closed, and whether they are open.
+    pub folds: std::collections::BTreeMap<String, bool>,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
     pub monitor: isize,
@@ -845,6 +876,7 @@ impl State {
             sort: Sort::All,
             selected: 0,
             screen_day: 0,
+            folds: Default::default(),
             wifi_ask: None,
             switch: vec![],
             monitor: 0,

@@ -192,7 +192,12 @@ impl Answer {
         Answer { ok, say: say.into(), ..Default::default() }
     }
     pub fn write(&self) -> String {
-        let body = serde_json::to_string(self).unwrap_or_default();
+        let mut body = serde_json::json!(self);
+        if !self.ok {
+            // Only there when something went wrong: a shortcut can ask whether it has any value.
+            body["err"] = self.say.as_str().into();
+        }
+        let body = body.to_string();
         format!("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}", body.len())
     }
 }
@@ -387,6 +392,16 @@ pub fn near(from: Ipv4Addr, own: Ipv4Addr, mask: Ipv4Addr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_failure_has_an_error() {
+        let (good, bad) = (Answer::said(true, "Sonraki").write(), Answer::said(false, "Anahtar yanlış").write());
+        assert!(good.contains(r#""say":"Sonraki""#) && !good.contains("err"));
+        assert!(bad.contains(r#""err":"Anahtar yanlış""#) && bad.contains(r#""say":"Anahtar yanlış""#));
+        for a in [good, bad] {
+            let (head, body) = a.split_once("\r\n\r\n").unwrap();
+            assert!(head.contains(&format!("Content-Length: {}\r\n", body.len())));
+        }
+    }
     const PHONE: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 14);
     const OWN: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 12);
     /// Not a good one, but it depends on everything.

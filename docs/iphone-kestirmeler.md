@@ -6,7 +6,7 @@ Adımlar İngilizce Shortcuts arayüzüne göredir. Telefon ve bilgisayar aynı 
 
 ## Bilgisayarda
 
-1. Ayarlar > “Hava durumu, hesaplar” > **Telefondan kumanda**'yı aç. Güvenlik duvarı sorarsa yalnızca ev ağın için izin ver.
+1. Ayarlar > Telefon > **Telefondan kumanda**'yı aç. Güvenlik duvarı sorarsa yalnızca ev ağın için izin ver.
 2. Orada yazan adresi (`http://…:26550/v1`) ve anahtarı telefona geçir. Anahtarı kimseyle paylaşma, modemde port açma.
 
 Adres değişirse kestirmedeki adresi de değiştirmek gerekir.
@@ -25,8 +25,8 @@ Sırayla ekle:
    - `t`: 2. adımın tarihi
    - `c`: `Shortcut Input`
    - `s`: 6. adımın sonucu
-8. **Get Dictionary Value**: `say`, 7. adımın sonucundan.
-9. **Show Notification**: `Dictionary Value`.
+8. **Get Dictionary Value**: `err`, 7. adımın sonucundan (yalnızca hata olunca doludur, Smooth 1.4.4 ve sonrası).
+9. **If** `Dictionary Value` **has any value**: içine **Show Notification** (`Dictionary Value`), **Otherwise** içine **Vibrate Device**.
 10. **Stop and Output**: 7. adımın sonucu (yalnızca “Telefonda aç” için gerekir).
 
 ## Düğmeler
@@ -48,4 +48,4 @@ Her düğme iki kutudur: komutun yazdığı bir **Text** ve **Run Shortcut** (Pc
 
 ## Bildirimler birikmesin
 
-iPhone'da Settings > Notifications > Shortcuts: **Banners** açık, **Lock Screen** ve **Notification Center** kapalı, **Banner Style** **Temporary**. Bildirimin üstte görünüp kaybolması gerekir (henüz denenmedi).
+İş olunca telefon yalnızca titrer, yazılı bildirim ancak hata olunca gelir. iPhone'un bildirim ayarlarında Shortcuts genellikle çıkmaz. (Bu hali gerçek telefonla henüz denenmedi.)

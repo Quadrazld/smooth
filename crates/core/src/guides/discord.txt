@@ -1,0 +1,81 @@
+SMOOTH - DISCORD SES ADASI
+
+Ses kanalındayken odayı, içeridekileri ve kimin konuştuğunu çubukta gösterir.
+Mikrofonu kapatma ve sağırlaştırma düğmeleri de vardır.
+
+Discord bu bilgiyi yalnızca kendi açtığın ücretsiz bir "uygulama" üzerinden
+verir. Bir kez kurulur, 10 dakika sürer. Başkasının kimliği sende çalışmaz.
+
+
+1) DISCORD'UN SİTESİNDE
+
+  1. Tarayıcıda aç, Discord hesabınla gir:
+        https://discord.com/developers/applications
+  2. "New Application"a bas. Bir ad yaz (örneğin Smooth), koşulları okuyup
+     kabul ediyorsan işaretle, "Create"e bas.
+  3. Soldaki listeden "OAuth2"yi aç.
+  4. "Client ID"nin altındaki "Copy"ye bas. Uzun bir sayıdır.
+  5. "Public Client" ayarını aç.
+  6. "Redirects" altında "Add Redirect"e bas, aynen şunu yaz:
+        http://127.0.0.1
+     Başında https değil http olacak, sonunda / olmayacak.
+  7. Alttaki "Save Changes"e bas. Basmazsan çalışmaz.
+
+  "Client Secret" gerekmez. Kimseye verme, hiçbir yere yazma.
+
+
+2) SMOOTH'TA
+
+  1. Discord'un bilgisayar uygulamasını aç, aynı hesapla girili olsun.
+     Tarayıcıdaki Discord ile çalışmaz.
+  2. Ayarlar > Discord > "Ses kanalı adası"nı aç.
+  3. "Uygulama kimliği (Client ID)" kutusuna sayıyı yapıştır, Enter'a bas.
+  4. "Yetkilendir"e bas. Discord'da çıkan soruya "Yetkilendir" de.
+  5. Durum "Bağlı" olmalı. Bir ses kanalına gir, ada görünür.
+
+  Kanalda değilken ada görünmez, bu normal. Bilgisayarı yeniden açınca bunları
+  tekrarlaman gerekmez.
+
+
+3) ODAYA KATILMA DÜĞMELERİ  (istersen)
+
+  1. Discord'da sunucundaki bir ses odasına gir.
+  2. Ayarlar > Discord sayfasının altında o sunucunun odaları çıkar.
+  3. İstediklerini aç, en çok 8 tane.
+  Hiçbir odada değilken düğmeler adada durur, tıklayınca o odaya girersin.
+  Başka sunucunun odaları için o sunucuda bir ses kanalına gir.
+
+
+4) YAYIN DÜĞMESİ  (istersen)
+
+  "Yayın durumum" açılınca Discord bir kez daha izin ister, "İzin iste"ye bas.
+  Discord yalnızca senin yayınını söyler, odadakilerinkini söylemez. Bu yol
+  Discord'un resmi belgelerinde yazmaz, bir güncellemeyle bozulabilir. Bozulursa
+  adanın geri kalanı çalışmaya devam eder.
+
+
+ADAYI KULLANMAK
+
+  Oda adına tıkla            Discord açılır
+  Oda adına sağ tıkla        kanaldan ayrıl
+  Kişiye sağ tıkla           sesini ayarla ya da sustur
+  Adayı yukarı çek           Discord öne gelir, aşağı çekince küçülür
+
+
+DURUM YAZISI NE DEMEK?
+
+  "Discord bu uygulama kimliğini tanımadı"
+       Sayı yanlış ya da eksik. Yeniden kopyala.
+  "Onaylanmadı ya da bu hesap uygulamanın sahibi veya test kullanıcısı değil"
+       Uygulamayı başka hesapla açmışsın ya da soruya hayır demişsin.
+  "Portalda Public Client açık, Redirect http://127.0.0.1 olmalı"
+       1. bölümün 5, 6 ve 7. adımlarına bak.
+  "Yetki burada geçerli değil ya da süresi doldu"
+       "Yetkilendir"e yeniden bas.
+
+BİLMEN GEREKENLER
+
+  Smooth yalnızca bu bilgisayardaki Discord uygulamasıyla konuşur. Yetki burada
+  şifreli durur. "Yetkiyi sil" onu buradan siler, Discord'da ise Ayarlar >
+  Yetkili Uygulamalar'dan kaldırılır. Mikrofonu ya da sesi Smooth'un düğmesiyle
+  kapattıysan, Smooth kapanınca Discord eski haline, yani açığa dönebilir.

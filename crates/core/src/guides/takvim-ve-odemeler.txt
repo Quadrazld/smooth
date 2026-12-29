@@ -1,0 +1,50 @@
+SMOOTH - HAVA, TAKVİM VE ÖDEMELER
+
+Hepsi Ayarlar > Hava ve takvim sayfasında. Yalnızca istediğini yap.
+
+
+1) HAVA DURUMU
+
+  "Şehir" kutusuna şehrini yaz, çıkan listeden "Seç"e bas.
+
+
+2) TAKVİM EKLEMEK
+
+  Takviminin gizli .ics adresi gerekir.
+
+  Google Takvim (bilgisayarda, tarayıcıdan):
+     1. Ayarlar'ı aç, solda takviminin adına tıkla.
+     2. En altta "iCal biçimindeki gizli adres"i kopyala.
+  Outlook (tarayıcıdan):
+     1. Ayarlar > Takvim > Paylaşılan takvimler'i aç.
+     2. "Takvim yayımla" altında takvimi seç, yayımla, ICS adresini kopyala.
+
+  Adresi "Takvim ekle" kutusuna yapıştır, Enter'a bas. Yarım saatte bir
+  yenilenir. Bu adresi bilen takvimini okuyabilir, kimseyle paylaşma.
+
+
+3) ÖDEME HATIRLATICISI
+
+  Bir Excel dosyasındaki ödemeleri takvimde gösterir, günü gelince hatırlatır.
+
+  1. Excel'de ilk sayfaya üç sütun aç: Ödeme, Tarih, Durum.
+     Durum sütununa "Ödendi" ya da "Ödenmedi" yaz. Örnek:
+
+        Ödeme      Tarih         Durum
+        Elektrik   15.01.2027    Ödenmedi
+        İnternet   20.01.2027    Ödendi
+
+  2. Dosyayı .xlsx olarak kaydet.
+  3. Dosyaya Shift basılıyken sağ tıkla, "Yol olarak kopyala" de.
+  4. "Ödeme tablosu" kutusuna yapıştır, Enter'a bas.
+  5. "Dene"ye bas, hatırlatmanın nasıl göründüğüne bak.
+
+  Ödeyince Excel'de "Ödendi" yapıp kaydet, hatırlatma biter. Ertelemek için
+  saatin yanındaki işarete sağ tıkla. Dosya yalnızca okunur, hiçbir yere
+  gönderilmez.
+
+
+4) GITHUB
+
+  Kullanıcı adını yaz. Herkese açık katkılarını gösterir, şifre istemez.
+  Adasını Ayarlar > Adalar'dan aç.

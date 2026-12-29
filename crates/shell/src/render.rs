@@ -288,7 +288,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.discord.stream = name == "discord-stream";
             talk(st, name);
             match name {
-                "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => What::Settings(Page::Feeds),
+                "discord-new" | "discord-asks" | "discord-linked" | "discord-trouble" => What::Settings(Page::Discord),
                 _ => What::Island(Island::Discord),
             }
         }
@@ -297,7 +297,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.phone.at = Some(std::net::SocketAddrV4::new([192, 168, 1, 20].into(), smooth_core::door::PORT));
             st.phone.key = Some(smooth_core::door::key(&std::array::from_fn(|i| i as u8 * 7)));
             st.phone.last = vec![(st.now, "Sonraki", true), (st.now - 60, "Anahtar yanlış", false)];
-            What::Settings(Page::Feeds)
+            What::Settings(Page::Phone)
         }
         "logo-20" | "logo-50" | "logo-100" => {
             talk(st, "discord-two");
@@ -327,7 +327,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         | "hue" | "hue-pairing" | "hue-paired" => {
             shine(st, name);
             match name.starts_with("hue") {
-                true => What::Settings(Page::Feeds),
+                true => What::Settings(Page::Lights),
                 false => What::Widget(Island::Lights),
             }
         }
@@ -395,7 +395,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             match name {
                 "lyrics-pill" | "lyrics-pill-short" | "lyrics-pill-long" | "lyrics-pill-aeri" => What::Island(Island::Pill),
-                "lyrics-settings" => What::Settings(Page::Home),
+                "lyrics-settings" => What::Settings(Page::Music),
                 _ => What::Music,
             }
         }
@@ -488,7 +488,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             if name == "number" {
                 What::Number(1)
             } else {
-                What::Settings(Page::Bar)
+                What::Settings(Page::Islands)
             }
         }
         n if n.starts_with("diary") => {
@@ -499,6 +499,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
+            Some(("looking", words)) => {
+                st.drafts.insert(Field::Settings, TextBox::new(words));
+                st.field = Some(Field::Settings);
+                What::Settings(Page::General)
+            }
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {

@@ -92,10 +92,10 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
         }
         let foot = a.cut_bottom(36.0);
         ui.empty(a, g::HIDE, "Bütün odalar gizli", "Hangilerinin görüneceğini ayarlardan seç");
-        return ui.button(foot, None, "Ayarları aç", Kind::Normal, Act::Open(What::Settings(Page::Feeds))).detail.clear();
+        return ui.button(foot, None, "Ayarları aç", Kind::Normal, Act::Open(What::Settings(Page::Lights))).detail.clear();
     }
     let settings = |ui: &mut Ui, r: Rect| {
-        ui.button(r, None, "Ayarları aç", Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+        ui.button(r, None, "Ayarları aç", Kind::Normal, Act::Open(What::Settings(Page::Lights)));
     };
     let mut top = a;
     let foot = top.cut_bottom(36.0);

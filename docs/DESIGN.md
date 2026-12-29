@@ -266,6 +266,10 @@ args = "--incognito"
 
 ## The settings
 
+The pages stand in groups (`GROUPS` in `views/settings.rs`), and a test sees to it that no page and no island is left out. The parts of a page are closed until somebody opens them, and stay as they were left (`folds.json`). Looking for something runs through the rows of all pages and leaves out those without the words, so what is found is the setting itself and not a link to it.
+
+How to set things up is told in text files (`core/guides.rs`). They are part of the program and are written to `talimatlar` in the data folder when it starts, only if they differ.
+
 The settings and the welcome are windows, though they are drawn as panels: only the user closes them, with the button or Esc. Starting a program, pointing at a window
 or a window that comes to the front does not (`make_way` in `app.rs`; everything else that belongs to the bar goes with `close`). A panel opened while they are there takes their place in
 `Shown::panel`, and they wait in `Shown::under`: next to it if there is room for both, out of sight otherwise, and back as soon as it closes. A game closes them, and something full screen in front of the settings closes those; the welcome waits, since it is only shown once.

@@ -143,6 +143,12 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
+    for p in Page::ALL.into_iter().skip(1) {
+        let (glyph, name) = crate::views::settings::page(p);
+        if let Some(s) = search::score(q, name) {
+            v.push(hit(name, "Smooth ayarları", IconRef::Glyph(glyph), tr("Settings"), Act::Open(What::Settings(p)), s - 35));
+        }
+    }
     for (name, url, glyph) in PAGES {
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
             v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));

@@ -1,0 +1,61 @@
+SMOOTH - MÜZİK VE ŞARKI SÖZLERİ
+
+Bir şey çalınca ortadaki müzik adasında kendiliğinden görünür. Hesap bağlamak
+gerekmez.
+
+
+1) ŞARKI SÖZLERİNİ AÇ
+
+  1. Ayarlar > Müzik ve sözler > "Çalan şarkının sözlerini göster"i aç.
+  2. Altındaki listeden kullandığın uygulamayı aç:
+        Spotify uygulaması       "Spotify"
+        Apple Music uygulaması   "Apple Music"
+        Tarayıcıda çalan şarkı   "Tarayıcı" (Chrome, Opera GX, Brave, hepsi)
+        Aeri                     "Aeri"
+  3. Uygulaman listede yoksa içinde bir şarkı çal, listeye gelir.
+
+
+2) TÜRKÇE OKUNUŞ
+
+  Rusça, Ukraynaca, Yunanca ve Korece sözlerin nasıl okunduğunu yazar.
+  Aynı yerde "Yabancı alfabelerin Türkçe okunuşu yazılsın" açık olmalı.
+  Adada okunuşu, müzik panelinde ise sözün altında görünür.
+  Japonca, Çince ve Arapça yalnızca Aeri okunuşu biliyorsa çıkar.
+
+
+3) AERİ KULLANIYORSAN
+
+  1. Aeri'de Ayarlar > Connections > Stream Deck'i aç.
+  2. Ayarlar > Müzik ve sözler > "Aeri bağlantısı"nı aç.
+  Beğeni düğmesi, sıradaki şarkılar ve Aeri'nin kendi sesi gelir.
+  Aeri bu kapıda şifre sormaz: açıkken bu bilgisayardaki her program Aeri'yi
+  yönetebilir.
+
+
+MÜZİK ADASINI KULLANMAK
+
+  Tıkla                       müzik paneli açılır
+  Sola çek, bırak             sonraki şarkı
+  Sağa çek, bırak             önceki şarkı
+  Yana çek, tut               şarkıyı sarar
+  Yukarı ya da aşağı çek      sıradaki ve önceki şarkıların adı
+                              Tarayıcı çalarken sekmeyi öne getirir, küçültür
+  Basılı tut, sonra çek       adanın yerini değiştirir
+  Paneldeki iğne              paneli açık tutar
+
+
+SORUN ÇIKARSA
+
+  Söz çıkmıyor
+     Listede uygulaman açık mı bak. Her şarkının sözü bulunmaz, 15 dakikadan
+     uzun videolara bakılmaz.
+  Okunuş çıkmıyor
+     2. bölümdeki ayara bak. Smooth 1.4.3 ya da daha yeni olmalı.
+  Opera GX'te çalan şey adada görünmüyor
+     1. Adres çubuğuna yaz:  opera://flags/#hardware-media-key-handling
+     2. O satırı "Enabled" yap, Opera GX'i kapatıp aç.
+
+NE GÖNDERİLİR?
+
+  Çalan şarkının adı, sanatçısı ve süresi Unison'a, onda yoksa LRCLIB'e sorulur.
+  Yalnızca seçtiğin uygulamalar için. Bulunan sözler bu bilgisayarda saklanır.

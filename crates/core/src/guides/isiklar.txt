@@ -1,0 +1,64 @@
+SMOOTH - IŞIKLAR (Philips Hue ve Govee)
+
+Işıkları çubuktan açar, kapatır, kısar ve renklerini değiştirirsin. İkisi
+birlikte de kullanılabilir. Bilgisayar ve ışıklar aynı ev ağında olmalı.
+Misafir ağı ve VPN çalışmaz.
+
+
+1) PHILIPS HUE
+
+  Hue köprüsü gerekir (modeme kabloyla bağlı küçük kutu). Köprüsüz, Bluetooth
+  ile bağlı ışıkları Smooth göremez.
+
+  1. Telefonda Hue uygulamasında köprünün ayarlarını aç, IP adresini bul.
+     192.168.1.20 gibi bir şeydir.
+  2. Ayarlar > Işıklar > "Köprünün IP adresi"ne yaz, Enter'a bas.
+  3. "Eşleştir"e bas, 30 saniye içinde köprünün üstündeki düğmeye bas.
+
+
+2) GOVEE
+
+  Hesap ya da Google Home gerekmez.
+
+  1. Telefonda Govee Home'u aç, ışığa gir, sağ üstteki ayarlardan
+     "LAN Control"ü aç. Bu satır yoksa o model çalışmaz. Birden fazla ışık
+     varsa her birinde ayrı ayrı aç.
+  2. Ayarlar > Işıklar > "Govee ışıkları"nı aç.
+  3. Windows güvenlik duvarı sorarsa "Özel ağlar"ı işaretle, izin ver.
+
+
+3) ADAYI AÇ
+
+  1. Ayarlar > Adalar > "Işıklar" satırında Sol, Orta ya da Sağ'ı seç.
+  2. Çubuktaki ampule tıkla. Işıklar birkaç saniyede görünür.
+
+  Hangi odaların görüneceğini ve sırasını Ayarlar > Işıklar'dan seçersin.
+
+
+KULLANIMI
+
+  Ampule tıkla               panel açılır
+  Ampulü yukarı çek          parlaklık artar, aşağı çekince azalır
+  Renk noktasına tıkla       4 beyaz ve 4 renk açılır
+  "Tüm ışıklar" kartı        hepsini birlikte ayarlar
+
+
+GOVEE IŞIĞI BULUNAMIYORSA
+
+  - LAN Control açık mı, ışık fişte mi, aynı ağda mı bak. VPN'i kapat.
+  - Işığın IP adresini Govee Home'da ışığın ayarlarında bul, orada yoksa
+    modemin bağlı cihazlar listesine bak. Ayarlar > Işıklar > "Işıkların IP
+    adresleri"ne yaz. İki ışık varsa virgülle ayır:
+        192.168.1.23, 192.168.1.24
+  - Güvenlik duvarında yanlışlıkla "İptal" dediysen: Başlat'ta "Bir uygulamaya
+    Windows Güvenlik Duvarı üzerinden izin ver"i ara, listede smooth'u bul,
+    "Özel"i işaretle.
+  - "Govee'yi başka bir program kullanıyor" yazıyorsa Govee'nin bilgisayar
+    programını kapat, paneli yeniden aç.
+
+BİLMEN GEREKENLER
+
+  İnternete çıkılmaz, yalnızca ev ağındaki ışıklara, yalnızca panel açıkken
+  bağlanılır. Hue köprüsünün sertifikası eşleşirken kaydedilir ve her seferinde
+  karşılaştırılır, anahtarı bu bilgisayarda şifreli durur. Govee'nin yerel
+  bağlantısı ise şifresizdir: ağdaki her cihaz o ışıkları yönetebilir.

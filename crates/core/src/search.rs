@@ -20,6 +20,13 @@ pub fn fold(c: char) -> char {
     }
 }
 
+/// Whether every word of `query` is somewhere in `text`, however it is written.
+pub fn holds(text: &str, query: &str) -> bool {
+    let plain = |s: &str| s.chars().map(|c| if c == 'ı' { 'i' } else { fold(c) }).collect::<String>();
+    let text = plain(text);
+    query.split_whitespace().all(|w| text.contains(&plain(w)))
+}
+
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
     let name: Vec<char> = name.chars().collect();
@@ -125,6 +132,13 @@ mod tests {
     use super::*;
     fn best<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
         names.iter().filter_map(|n| score(q, n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
+    }
+    #[test]
+    fn finds_words_without_their_dots() {
+        for q in ["isik", "IŞIK", "ışık", "ISIKLAR hue", "hue isi"] {
+            assert!(holds("Işıklar, Philips Hue", q), "{q}");
+        }
+        assert!(holds("Türkçe okunuş", "okunus turkce") && !holds("Işıklar", "ışık govee"));
     }
     #[test]
     fn ranks() {

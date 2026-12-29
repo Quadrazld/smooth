@@ -493,6 +493,14 @@ pub fn rates(link: &Link, from: rates::Source) {
 fn lyrics_file(s: &Song) -> PathBuf {
     data_dir().join("lyrics").join(lyrics::file_name(s))
 }
+/// The guides are there to be read from the start, and follow the version.
+pub fn guides() {
+    thread("guides", || {
+        for g in smooth_core::guides::Guide::ALL {
+            let _ = g.put(&data_dir());
+        }
+    });
+}
 /// The words of a song, from the disk if it was asked for before.
 pub fn lyrics(link: &Link, guesses: Vec<Song>, sounds: bool) {
     let link = link.clone();

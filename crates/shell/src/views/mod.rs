@@ -187,7 +187,7 @@ pub fn key(st: &State, w: &What) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
-        What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Settings(p) => ("settings".into(), if settings::looks(st) { "looking".into() } else { format!("{p:?}") }),
         // From the safe to the book everything stays where it is.
         What::Diary => (
             match st.desk.room {

@@ -108,11 +108,11 @@ tell its level is not there. *Settings → Notifications* has the switch for a w
 Turn on *Settings → Bar → Islands → Işıklar* for the rooms and zones of a Philips Hue bridge: a switch and a slider for each, and for each of their lights
 behind a click. Type the address of the bridge under *Settings → Weather and accounts* first and pair it there.
 
-The *Discord* island (*Settings → Hava durumu, hesaplar → Discord*) shows the server, the channel while you are in a voice channel with up to four of the people in it and who of them speaks, says who joins, and has buttons to mute and deafen yourself. It needs an application of your own:
+The *Discord* island (*Settings → Discord*) shows the server, the channel while you are in a voice channel with up to four of the people in it and who of them speaks, says who joins, and has buttons to mute and deafen yourself. It needs an application of your own:
 create one at [discord.com/developers](https://discord.com/developers/applications), switch on *Public Client* on its *OAuth2* page, add the redirect `http://127.0.0.1`, copy the *Client ID* into the settings and press *Yetkilendir*. No secret is needed.
 Below that you can choose up to eight voice channels of your server; while you are in none, the island has a button for each and shows how many people are inside.
 
-*Settings → Hava durumu, hesaplar → Ödemeler* takes the path of an Excel table with the columns *Ödeme*, *Tarih* and *Durum*. What is not *Ödendi* yet is in the calendar, and Smooth reminds you the day before and on the day. The file is only read, and nothing of it leaves your computer.
+*Settings → Hava ve takvim → Ödemeler* takes the path of an Excel table with the columns *Ödeme*, *Tarih* and *Durum*. What is not *Ödendi* yet is in the calendar, and Smooth reminds you the day before and on the day. The file is only read, and nothing of it leaves your computer.
 
 To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.

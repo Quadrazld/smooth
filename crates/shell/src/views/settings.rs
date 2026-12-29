@@ -5,6 +5,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::{minutes, Date};
+use smooth_core::guides::Guide;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
@@ -12,25 +13,68 @@ use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
 pub const W: f32 = 880.0;
-pub const H: f32 = 620.0;
+pub const H: f32 = 690.0;
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
-fn page(p: Page) -> (char, &'static str) {
+/// The pages, by what they are about.
+const GROUPS: [(&str, &[Page]); 4] = [
+    ("Temel", &[Page::General, Page::Look, Page::Bar, Page::Islands, Page::Search, Page::Alerts]),
+    ("Paneller", &[Page::Home, Page::Music, Page::Feeds, Page::Ai]),
+    ("Bağlantılar", &[Page::Phone, Page::Discord, Page::Lights]),
+    ("Yardım", &[Page::Guides, Page::Privacy, Page::About]),
+];
+
+pub fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
-        Page::Bar => (g::APPS, tr("Bar")),
-        Page::Home => (g::HOME, tr("Home panel")),
-        Page::Search => (g::SEARCH, tr("Start and search")),
+        Page::Bar => (g::WINDOW, tr("Bar")),
+        Page::Islands => (g::APPS, "Adalar"),
+        Page::Search => (g::KEYBOARD, "Başlat ve kısayollar"),
         Page::Alerts => (g::BELL, tr("Notifications")),
-        Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
+        Page::Home => (g::CLOCK, "Saat paneli"),
+        Page::Music => (g::NOTE, "Müzik ve sözler"),
+        Page::Feeds => (g::SUN, "Hava ve takvim"),
         Page::Ai => (g::BOLT, tr("AI limits")),
-        Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::Phone => (g::PHONE, "Telefon"),
+        Page::Discord => (g::HEADSET, "Discord"),
+        Page::Lights => (g::LAMP, "Işıklar"),
+        Page::Guides => (g::FILE, "Kurulum talimatları"),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
+}
+
+/// What else people may call a page, to find it by.
+fn also(p: Page) -> &'static str {
+    match p {
+        Page::General => "dil language boyut ölçek açılış başlangıç günlük",
+        Page::Look => "tema renk karanlık koyu açık animasyon yazı tipi",
+        Page::Bar => "görev çubuğu taskbar gizle ikon simge",
+        Page::Islands => "ada saat pil kurlar dolar altın işlemci bellek",
+        Page::Search => "kısayol tuş klavye alt tab windows",
+        Page::Alerts => "rahatsız etme sessiz bildirim",
+        Page::Home => "zamanlayıcı odak pano yapılacaklar",
+        Page::Music => "şarkı spotify aeri apple music lyrics romanization türkçe okunuş",
+        Page::Feeds => "hava durumu şehir takvim ödeme github",
+        Page::Ai => "claude codex limit",
+        Page::Phone => "iphone kumanda kestirme shortcut anahtar",
+        Page::Discord => "ses kanalı mikrofon yayın oda",
+        Page::Lights => "lamba ampul philips hue govee",
+        Page::Guides => "yardım kurulum nasıl txt rehber",
+        Page::Privacy => "gizlilik internet ağ pano",
+        Page::About => "sürüm güncelleme çıkış kapat",
+    }
+}
+/// What a part of a page is kept under.
+pub fn part(p: Page, name: &str) -> String {
+    format!("{p:?}/{name}")
+}
+/// Somebody is looking for a setting.
+pub fn looks(st: &State) -> bool {
+    !st.draft(Field::Settings).trim().is_empty()
 }
 
 pub fn draw(ui: &mut Ui, p: Page) {
@@ -42,64 +86,156 @@ pub fn draw(ui: &mut Ui, p: Page) {
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
-    nav.cut_top(6.0);
-    for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
-        let on = x == p;
-        let (gl, name) = page(x);
-        if on {
-            ui.out.ring = Some((r, 12.0));
-        }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
-        let mut q = r.inset(11.0, 0.0);
-        ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
-        q.cut_left(11.0);
-        ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
-        if x == Page::About && ui.st.update.newer().is_some() {
-            ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
+    ui.field(nav.cut_top(34.0), Field::Settings, "Ayarlarda ara", Some(g::SEARCH), 13.0);
+    nav.cut_top(4.0);
+    let looking = looks(ui.st);
+    const HEAD: f32 = 23.0;
+    // On a low screen the lines move closer together.
+    let line = ((nav.h - HEAD * GROUPS.len() as f32) / Page::ALL.len() as f32).min(32.0);
+    for (group, pages) in GROUPS {
+        ui.text(group, nav.cut_top(HEAD).inset(11.0, 0.0), 11.0, 600, c.faint);
+        for &x in pages {
+            let r = nav.cut_top(line).inset(0.0, 1.0);
+            let on = x == p && !looking;
+            let (gl, name) = page(x);
+            if on {
+                ui.out.ring = Some((r, 10.0));
+            }
+            ui.spot(r, name, 10.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
+            let mut q = r.inset(11.0, 0.0);
+            ui.p.icon(gl, q.cut_left(18.0), 14.0, if on { c.accent } else { c.dim });
+            q.cut_left(11.0);
+            ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
+            if x == Page::About && ui.st.update.newer().is_some() {
+                ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
+            }
         }
     }
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(page(p).1, head, 20.0, 600, c.text);
+    ui.text(if looking { "Bulunan ayarlar" } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
-    let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
-        rows(&mut l, p);
-        1e5 - l.a.h
-    };
+    let h = { 1e5 - List::new(ui, p, rect(0.0, 0.0, a.w, 1e5), true).list() };
+    if looking && h == 0.0 {
+        return ui.empty(a, g::SEARCH, tr("Nothing found"), ui.st.draft(Field::Settings));
+    }
     ui.out.body = Some((a, h + 12.0));
 }
 
 pub fn body(ui: &mut Ui, p: Page) {
     let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false }, p);
+    List::new(ui, p, a, false).list();
 }
 
 struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    page: Page,
+    /// Parts so far.
+    parts: usize,
+    /// The part that is being listed is closed.
+    shut: bool,
+    /// Only what has these words in it is listed, from all pages.
+    seek: String,
+    /// The name of the part, and whether it stands above what was found in it.
+    part: (String, bool),
 }
 
 type Pick<'x> = (&'x str, bool, Change);
 
-impl List<'_, '_, '_> {
-    fn section(&mut self, s: &str) {
-        self.a.cut_top(8.0);
-        let r = self.a.cut_top(28.0);
-        if !self.dry {
-            self.ui.text(s, r.inset(4.0, 0.0), 12.5, 600, self.ui.c.dim);
+impl<'u, 'a, 'p> List<'u, 'a, 'p> {
+    fn new(ui: &'u mut Ui<'a, 'p>, page: Page, a: Rect, dry: bool) -> Self {
+        let seek = ui.st.draft(Field::Settings).trim().to_string();
+        List { ui, a, dry, page, parts: 0, shut: false, seek, part: Default::default() }
+    }
+    fn list(mut self) -> f32 {
+        if self.seek.is_empty() {
+            let p = self.page;
+            rows(&mut self, p);
+            return self.a.h;
         }
+        // Whole pages first.
+        let named = |p: &Page| smooth_core::search::holds(&format!("{} {}", page(*p).1, also(*p)), &self.seek);
+        let named: Vec<Page> = Page::ALL.into_iter().filter(named).collect();
+        for p in named {
+            self.part = (String::new(), true);
+            let seek = std::mem::take(&mut self.seek);
+            self.button(page(p).1, "Ayar sayfası", "Sayfayı aç", Act::Open(What::Settings(p)));
+            self.seek = seek;
+        }
+        for p in Page::ALL {
+            (self.page, self.part) = (p, Default::default());
+            rows(&mut self, p);
+        }
+        self.a.h
+    }
+    /// Whether a row is among what is looked for. The first of a part has its name above it, which leads there.
+    fn found(&mut self, title: &str, sub: &str) -> bool {
+        if self.seek.is_empty() {
+            return !self.shut;
+        }
+        if !smooth_core::search::holds(&format!("{title} {sub} {}", self.part.0), &self.seek) {
+            return false;
+        }
+        if !std::mem::replace(&mut self.part.1, true) {
+            self.a.cut_top(6.0);
+            let r = self.a.cut_top(28.0);
+            if !self.dry {
+                let name = page(self.page).1;
+                let all = if self.part.0.is_empty() || self.part.0 == name { name.to_string() } else { format!("{name}  ›  {}", self.part.0) };
+                let w = self.ui.p.measure(&all, 12.5, 600) + 16.0;
+                self.ui.spot(rect(r.x, r.y, w.min(r.w), r.h), &all, 8.0, Act::Part(self.page, self.part.0.clone()));
+                self.ui.text(&all, r.inset(8.0, 0.0), 12.5, 600, self.ui.c.dim);
+            }
+        }
+        true
+    }
+    /// The name of a part. A click opens or closes it; what is in it stands a little further in.
+    fn section(&mut self, s: &str) {
+        const IN: f32 = 14.0;
+        if !self.seek.is_empty() {
+            self.part = (s.to_string(), false);
+            return;
+        }
+        if self.parts > 0 {
+            (self.a.x, self.a.w) = (self.a.x - IN, self.a.w + IN);
+        }
+        // The last page has one part only.
+        let open = self.ui.st.folds.get(&part(self.page, s)).copied().unwrap_or(self.page == Page::About);
+        self.parts += 1;
+        self.shut = !open;
+        let r = self.a.cut_top(46.0).inset(0.0, 3.0);
+        (self.a.x, self.a.w) = (self.a.x + IN, self.a.w - IN);
+        if self.dry {
+            return;
+        }
+        let c = self.ui.c;
+        self.ui.p.fill(r, ROW_RADIUS, c.track);
+        self.ui.spot(r, s, ROW_RADIUS, Act::Fold(self.page, s.to_string(), !open)).detail = if open { "Açık" } else { "Kapalı" }.into();
+        let mut q = r.inset(ROW_PAD, 0.0);
+        self.ui.p.icon(if open { g::UP } else { g::DOWN }, q.cut_right(16.0), 12.0, c.dim);
+        self.ui.text(s, q, 13.5, 600, c.text);
+    }
+    /// What a page is good for, above everything else on it.
+    fn intro(&mut self, s: &str) {
+        if !self.seek.is_empty() {
+            return;
+        }
+        self.note(s);
+        self.a.cut_top(4.0);
     }
     /// Inline controls use the padded content area. A switch uses the entire card.
     fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        if !self.found(title, sub) {
+            return None;
+        }
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
@@ -139,6 +275,9 @@ impl List<'_, '_, '_> {
     }
     /// What the rows below are about, as wide as they are.
     fn tabs(&mut self, items: &[(String, bool, Act)]) {
+        if self.shut || !self.seek.is_empty() {
+            return;
+        }
         let r = self.a.cut_top(44.0).inset(0.0, 3.0);
         if !self.dry {
             self.ui.segments(r, items);
@@ -158,6 +297,10 @@ impl List<'_, '_, '_> {
             self.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act).detail =
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
+    }
+    /// How to set up what the page is about, in a text file of its own.
+    fn guide(&mut self, title: &str, guide: Guide) {
+        self.button(title, guide.about(), "Talimatları aç", Act::Guide(guide));
     }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
@@ -193,6 +336,9 @@ impl List<'_, '_, '_> {
         ui.right(&more, rect(r.x, r.y + 29.0, r.w, 18.0), 12.0, 400, if fine { c.faint } else { c.warn });
     }
     fn note(&mut self, s: &str) {
+        if self.shut || !self.seek.is_empty() {
+            return;
+        }
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
@@ -207,6 +353,13 @@ macro_rules! picks {
         &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b = $val) as Change)),+]
     };
 }
+
+const ISLANDS: [(&str, &[Island]); 4] = [
+    ("Temel", &[Island::Pill, Island::Apps, Island::Status, Island::Clock, Island::Tray, Island::ShowDesktop]),
+    ("Günlük kullanım", &[Island::Rates, Island::Battery, Island::Lights, Island::Discord, Island::Diary, Island::Wallpaper]),
+    ("Takip", &[Island::Ai, Island::Github, Island::ScreenTime]),
+    ("Bilgisayarın durumu", &[Island::Cpu, Island::Memory, Island::Disk, Island::Network]),
+];
 
 pub fn island_name(i: Island) -> &'static str {
     match i {
@@ -235,12 +388,13 @@ pub fn island_name(i: Island) -> &'static str {
 /// Said under the name of an island that goes online or asks something else for more than this computer knows.
 fn island_sub(i: Island) -> &'static str {
     match i {
-        Island::Clock => "Yalnızca saat ve tarih. Açıkken \"Saat ve durum\" kendi saatini göstermez",
+        Island::Pill => "Ortadaki müzik adası. Bildirimler de burada çıkar",
+        Island::Clock => "Yalnızca saat ve tarih. Açıkken öbür adadaki saat gizlenir",
         Island::Rates => "Serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayıp seç",
         Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
-        Island::Lights => "Philips Hue ve Govee. Yalnızca paneli açıkken bağlanır",
+        Island::Lights => "Philips Hue ve Govee. Ayarı Işıklar sayfasında",
         Island::Diary => "Yeri \"Genel > Günlük\" altında",
-        Island::Discord => "Ses kanalındayken ya da oda düğmesi varsa görünür. Ayarı Hesaplar'da",
+        Island::Discord => "Ses kanalındayken ya da oda düğmesi varsa görünür. Ayarı Discord sayfasında",
         _ => "",
     }
 }
@@ -284,16 +438,20 @@ fn diary(l: &mut List) {
     }
 }
 
-/// The voice channel at Discord: the island, what lets us in, and what is said there.
+/// What an iPhone may do here, and what lets it in.
 fn phone(l: &mut List) {
     let st = l.ui.st;
     let (cfg, p) = (&st.cfg.door, &st.phone);
-    l.section("Telefondan kumanda (iPhone Kestirmeler)");
+    l.intro("Telefonun bilgisayarın kumandası olur. Yerinden kalkmadan şarkıyı durdurur, geçer, sesi kısarsın; telefonda bulduğun şarkıyı bilgisayarda çalarsın. Düğmeleri Denetim Merkezi'ne ya da ana ekrana koyabilirsin. Yalnızca iPhone'da ve ev ağında çalışır, hesap ya da ek uygulama gerekmez.");
+    l.section("Telefondan kumanda");
     l.toggle("Telefondan kumanda", "Ev ağındaki telefonun müziği ve sesi yönetir", cfg.on, |c| c.door.on ^= true);
     if !cfg.on {
+        l.guide("Nasıl kurulur?", Guide::Phone);
         l.note("Kapalıyken hiçbir şey dinlenmez. İlk açışta Windows güvenlik duvarı sorarsa izin ver, yoksa telefon ulaşamaz.");
         return;
     }
+    l.guide("Nasıl kurulur?", Guide::Phone);
+    l.section("Telefona yazılacaklar");
     match p.at {
         Some(at) => drop(l.row(&format!("http://{at}/v1"), "Kestirmeye yazılacak adres", 0.0)),
         None => drop(l.row("Kapalı", p.said, 0.0)),
@@ -304,6 +462,7 @@ fn phone(l: &mut List) {
     }
     l.button("Anahtarı kopyala", "Kopyalama geçmişine yazılmaz", "Kopyala", Act::DoorCopy);
     l.button("Yeni anahtar", "Eskisi hemen geçersiz olur, telefona yenisini yazman gerekir", "Değiştir", Act::DoorNew);
+    l.section("Kullanım");
     l.pick("Telefondan en yüksek ses", "", picks!(cfg.loudest, door.loudest; "%40" => 40, "%60" => 60, "%80" => 80, "%100" => 100));
     if p.last.is_empty() {
         l.row("Son istekler", "Henüz istek gelmedi", 0.0);
@@ -311,14 +470,17 @@ fn phone(l: &mut List) {
     for (at, what, ok) in &p.last {
         l.row(what, &format!("{} · {}", st.clock(minutes(smooth_platform::util::to_local(*at))), if *ok { "yapıldı" } else { "yapılmadı" }), 0.0);
     }
-    l.note("Yalnızca aynı ağdan ve anahtarı bilen istekler kabul edilir; bilgisayar kilitliyken hiçbiri çalışmaz. Anahtarı kimseyle paylaşma. Bağlantı şifreli değildir: ağdaki biri şarkı adını görebilir ama komut veremez. Modemde port açma.");
+    l.note("Yalnızca ev ağından ve anahtarı bilen istekler çalışır; bilgisayar kilitliyken hiçbiri. Anahtarı paylaşma, modemde port açma.");
 }
 
+/// The voice channel at Discord: the island, what lets us in, and what is said there.
 fn discord(l: &mut List) {
     use smooth_core::discord::Status;
     let st = l.ui.st;
     let (cfg, v) = (&st.cfg.discord, &st.voice);
-    l.section("Discord");
+    l.intro("Ses kanalındayken odada kimlerin olduğunu ve kimin konuştuğunu çubukta görürsün. Discord'u açmadan mikrofonunu kapatır, tek tıkla odaya girersin.");
+    l.section("Kurulum");
+    l.guide("Nasıl kurulur?", Guide::Discord);
     let shown = st.shows(Island::Discord);
     let (screens, chosen): (Vec<Screen>, _) = (st.displays.iter().map(|s| s.1).collect(), st.chosen_screen());
     let turn = move |c: &mut Config| {
@@ -329,7 +491,7 @@ fn discord(l: &mut List) {
         }
     };
     l.switch("Ses kanalı adası", "Ses kanalındayken sunucuyu, odayı ve mikrofonu gösterir", shown, Act::Set(Rc::new(turn)));
-    l.field("Discord uygulama kimliği (Client ID)", "Developer Portal'da, uygulamanın OAuth2 sayfasında yazar", Field::Discord, "192741864418312192");
+    l.field("Uygulama kimliği (Client ID)", "Nereden alınacağı talimatlarda yazar", Field::Discord, "192741864418312192");
     let (title, said) = match v.status {
         _ if v.odd_id => ("Kimlik yanlış", "17-20 haneli bir sayı olmalı. Client Secret'ı buraya yazma"),
         _ if cfg.client_id.is_empty() => ("Ayarlanmadı", "Önce uygulama kimliğini yaz"),
@@ -349,25 +511,32 @@ fn discord(l: &mut List) {
     if v.saved {
         l.button("Saklı yetki", "Bu bilgisayarda şifreli durur", "Yetkiyi sil", Act::DiscordForget);
     }
+    // The rest has nothing to act on yet.
+    if cfg.client_id.is_empty() {
+        return;
+    }
+    l.section("Adada görünenler");
     l.toggle("Kanaldakileri göster", "Sen ve üç kişi. Konuşanda yeşil nokta, sesi kapalı olanda simge", cfg.people, |c| c.discord.people ^= true);
     l.toggle("Yayın durumum", "Ekran paylaşırken adada işaret, sağ tık menüsünde başlat ve durdur", cfg.stream, |c| c.discord.stream ^= true);
     if cfg.stream && v.saved && !v.may_stream && v.status != Some(Status::Asking) {
         l.button("Yayın izni", "Discord'un bunun için bir kez daha onaylaman gerekir", "İzin iste", Act::DiscordAsk);
     }
     if cfg.stream {
-        l.note("Discord yalnızca senin yayınını söyler, odadaki öbür kişilerinkini söylemez. Bu yol Discord'un resmi belgelerinde yazmaz, bir güncellemeyle çalışmaz olabilir; ses adasının geri kalanını etkilemez.");
+        l.note("Yalnızca senin yayının görünür. Discord bunu resmi olarak belgelemez, bir güncellemeyle bozulabilir.");
     }
+    l.section(tr("Notifications"));
     l.toggle("Katılanları bildir", "", cfg.joins, |c| c.discord.joins ^= true);
     l.toggle("Ayrılanları bildir", "", cfg.leaves, |c| c.discord.leaves ^= true);
     l.toggle("Kendi katılışımı bildir", "", cfg.own, |c| c.discord.own ^= true);
     l.pick("Bildirim süresi", "", picks!(cfg.seconds, discord.seconds; "2 sn" => 2, "4 sn" => 4, "6 sn" => 6, "10 sn" => 10));
+    l.section("Odaya katılma düğmeleri");
     // Those chosen from another server come first, and stay until they are switched off.
     let gone = cfg.rooms.iter().filter(|d| !v.doors.iter().any(|x| x.is(d)));
     let doors: Vec<_> = gone.chain(&v.doors).cloned().collect();
     if doors.is_empty() {
-        l.row("Odaya katılma düğmeleri", "Bir ses kanalına gir, o sunucunun odaları burada çıkar", 0.0);
+        l.row("Henüz oda yok", "Bir ses kanalına gir, o sunucunun odaları burada çıkar", 0.0);
     } else {
-        l.note("Odaya katılma düğmeleri: ses kanalında değilken adada görünür, tıklayınca o odaya girersin. En çok 8 oda. Başka sunucunun odaları için o sunucuda bir ses kanalına gir.");
+        l.note("En çok 8 oda. Hiçbir ses kanalında değilken adada görünür, tıklayınca girersin.");
         for d in doors {
             let on = cfg.rooms.iter().any(|x| x.is(&d));
             let name = d.name.clone();
@@ -381,7 +550,7 @@ fn discord(l: &mut List) {
             l.switch(&name, "Adada katılma düğmesi", on, Act::Set(Rc::new(turn)));
         }
     }
-    l.note("Yalnızca bu bilgisayardaki Discord uygulamasıyla konuşulur. Dikkat: butonla kapattıysan Smooth kapanınca Discord eski haline, yani açığa dönebilir. Client Secret gerekmez. Yetkiyi silince buradan gider, Discord'da Ayarlar > Yetkili Uygulamalar'dan da kaldırabilirsin.");
+    l.note("Mikrofonu buradan kapattıysan, Smooth kapanınca Discord'da açığa dönebilir.");
 }
 
 fn rows(l: &mut List, p: Page) {
@@ -449,29 +618,6 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
-            l.section(tr("Islands"));
-            // One bar needs no choice of screens.
-            let screen = st.chosen_screen();
-            if st.displays.len() > 1 {
-                let all: Vec<_> = st.displays.iter().map(|s| s.1.number).collect();
-                for line in all.chunks(4) {
-                    let items: Vec<_> = line.iter().map(|n| (crate::views::screen_name(st, *n), *n == screen.number, Act::Screen(*n))).collect();
-                    l.tabs(&items);
-                }
-                l.button(screen.key, "Ayarlar bu monitöre bağlı, numarası değişse de onunla kalır", "Tanıt", Act::Numbers);
-            }
-            l.note(tr("Drag islands along the bar to arrange them."));
-            // Off, at the left edge, in the middle, at the right edge.
-            for i in Island::ALL.iter().copied() {
-                let now = cfg.bar.seat(screen, i);
-                let items = [("Kapalı", Seated::Off), ("←", Seated::Left), ("↔", Seated::Middle), ("→", Seated::Right)];
-                let items = items.map(|(name, to)| (name.to_string(), now == to, Act::Set(Rc::new(move |c: &mut Config| c.bar.put(screen, i, to)))));
-                l.choose(island_name(i), island_sub(i), &items);
-            }
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            if st.shows(Island::Disk) {
-                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
-            }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             l.toggle("Menüde son açılan dosyalar", "Uygulamaya sağ tıklayınca dosya adları da görünür", cfg.bar.menu_recent, |c| c.bar.menu_recent ^= true);
@@ -490,6 +636,33 @@ fn rows(l: &mut List, p: Page) {
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
         }
+        Page::Islands => {
+            l.note(tr("Drag islands along the bar to arrange them."));
+            // One bar needs no choice of screens.
+            let screen = st.chosen_screen();
+            if st.displays.len() > 1 {
+                let all: Vec<_> = st.displays.iter().map(|s| s.1.number).collect();
+                for line in all.chunks(4) {
+                    let items: Vec<_> = line.iter().map(|n| (crate::views::screen_name(st, *n), *n == screen.number, Act::Screen(*n))).collect();
+                    l.tabs(&items);
+                }
+                l.button(screen.key, "Ayarlar bu monitöre bağlı, numarası değişse de onunla kalır", "Tanıt", Act::Numbers);
+            }
+            for (group, islands) in ISLANDS {
+                l.section(group);
+                for i in islands.iter().copied() {
+                    let now = cfg.bar.seat(screen, i);
+                    let items = [("Kapalı", Seated::Off), ("Sol", Seated::Left), ("Orta", Seated::Middle), ("Sağ", Seated::Right)];
+                    let items = items.map(|(name, to)| (name.to_string(), now == to, Act::Set(Rc::new(move |c: &mut Config| c.bar.put(screen, i, to)))));
+                    l.choose(island_name(i), island_sub(i), &items);
+                }
+            }
+            l.section("Ayrıntılar");
+            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            if st.shows(Island::Disk) {
+                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            }
+        }
         Page::Home => {
             l.section("Saate basınca açılan panel");
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
@@ -497,10 +670,13 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
-            l.section("Müzik");
-            l.toggle("Pencere önizlemesinde müzik tuşları", "Çubuktaki uygulamanın üstünde beklerken", cfg.home.media, |c| c.home.media ^= true);
+            l.section(tr("Focus"));
+            l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
+        }
+        Page::Music => {
+            l.guide("Sözler, okunuş ve müzik adası", Guide::Music);
             l.section("Şarkı sözleri");
-            l.toggle("Çalan şarkının sözlerini göster", "Şarkının adını, sanatçısını ve süresini Unison'a sorar; onda yoksa LRCLIB'e", cfg.lyrics.on, |c| c.lyrics.on ^= true);
+            l.toggle("Çalan şarkının sözlerini göster", "Şarkının adı Unison'a, onda yoksa LRCLIB'e sorulur", cfg.lyrics.on, |c| c.lyrics.on ^= true);
             if cfg.lyrics.on {
                 l.toggle("Yabancı alfabelerin Türkçe okunuşu yazılsın", "Yunan, Kiril ve Kore alfabesi. Adada okunuşu, panelde sözün altında", cfg.lyrics.sounds, |c| {
                     c.lyrics.sounds ^= true
@@ -521,9 +697,9 @@ fn rows(l: &mut List, p: Page) {
                     c.home.covers ^= true
                 });
             }
-            l.note("Aeri'de Ayarlar > Connections > Stream Deck açık olmalı. Aeri bu kapıda şifre sormaz: açıkken bu bilgisayardaki her program Aeri'yi yönetebilir.");
-            l.section(tr("Focus"));
-            l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
+            l.note("Aeri'de Ayarlar > Connections > Stream Deck açık olmalı. Açıkken bu bilgisayardaki her program Aeri'yi yönetebilir.");
+            l.section("Uygulama önizlemesi");
+            l.toggle("Pencere önizlemesinde müzik tuşları", "Çubuktaki uygulamanın üstünde beklerken", cfg.home.media, |c| c.home.media ^= true);
         }
         Page::Search => {
             l.section(tr("Search"));
@@ -538,32 +714,6 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
-        }
-        Page::Alerts => {
-            l.section(tr("Notifications"));
-            l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
-            l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
-            l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
-            l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
-            l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
-            l.toggle("Düşük pil", "Pil adası çubuktayken, cihaz başına bir kez", cfg.alerts.battery, |c| c.alerts.battery ^= true);
-            l.section("T3 Code");
-            l.pick(
-                tr("Agents"),
-                if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
-                picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
-            );
-            l.section(tr("From other programs"));
-            for id in &cfg.alerts.muted {
-                let k = id.clone();
-                l.button(&st.app_name(id), tr("Muted"), tr("Unmute"), Act::Set(Rc::new(move |c| c.alerts.muted.retain(|x| *x != k))));
-            }
-            if st.notes_denied {
-                l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
-            }
-            l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
-        }
-        Page::Keys => {
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
@@ -596,6 +746,30 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
+        }
+        Page::Alerts => {
+            l.section(tr("Notifications"));
+            l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
+            l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+            l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
+            l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
+            l.toggle("Düşük pil", "Pil adası çubuktayken, cihaz başına bir kez", cfg.alerts.battery, |c| c.alerts.battery ^= true);
+            l.section("T3 Code");
+            l.pick(
+                tr("Agents"),
+                if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
+                picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
+            );
+            l.section(tr("From other programs"));
+            for id in &cfg.alerts.muted {
+                let k = id.clone();
+                l.button(&st.app_name(id), tr("Muted"), tr("Unmute"), Act::Set(Rc::new(move |c| c.alerts.muted.retain(|x| *x != k))));
+            }
+            if st.notes_denied {
+                l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
+            }
+            l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
         }
         Page::Ai => {
             l.section(tr("Where the numbers come from"));
@@ -659,6 +833,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
         Page::Feeds => {
+            l.guide("Takvim ve ödemeler nasıl eklenir?", Guide::Feeds);
             l.section(tr("Weather"));
             match &cfg.weather.town {
                 Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None))),
@@ -697,34 +872,44 @@ fn rows(l: &mut List, p: Page) {
             if !cfg.feeds.payments.is_empty() {
                 l.button("Hatırlatma nasıl görünür", "Bildirim çıkar, saatin yanındaki işaret yanıp söner. Ses yok", "Dene", Act::PaymentsTry);
             }
-            l.section(tr("Accounts"));
+            l.section("GitHub");
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
-            l.section("Işıklar panelinde görünenler");
-            if cfg.lights.cards.is_empty() {
-                l.note("Işıklar panelini bir kez aç, bulunan odalar burada sıralanır.");
-            }
-            for (n, card) in cfg.lights.cards.iter().enumerate() {
-                l.room(n, card);
-            }
+        }
+        Page::Phone => phone(l),
+        Page::Discord => discord(l),
+        Page::Lights => {
+            l.intro("Odandaki ışıkları telefona uzanmadan çubuktan açar, kapatır, kısar ve rengini değiştirirsin.");
+            l.guide("Nasıl kurulur?", Guide::Lights);
             l.section("Philips Hue");
             l.field("Köprünün IP adresi", "Hue uygulamasında, köprünün ayarlarında yazar", Field::Hue, "192.168.1.20");
             let k = &st.lamps;
             if k.pairing {
                 l.row("Köprünün üstündeki düğmeye bas", "30 saniye boyunca deneniyor…", 0.0);
             } else if k.paired {
-                l.button("Eşleşti", if k.said.is_empty() { "Işıklar adasını Çubuk sayfasından ekleyebilirsin" } else { k.said }, "Bağlantıyı kaldır", Act::HueForget);
+                l.button("Eşleşti", if k.said.is_empty() { "Işıklar adasını Adalar sayfasından ekleyebilirsin" } else { k.said }, "Bağlantıyı kaldır", Act::HueForget);
             } else {
                 l.button("Eşleşmedi", if k.said.is_empty() { "Önce Eşleştir'e, sonra köprünün düğmesine bas" } else { k.said }, "Eşleştir", Act::HuePair);
             }
-            l.note("Yalnızca ev ağındaki bu adrese bağlanılır. Köprünün sertifikası eşleşirken kaydedilir ve her bağlantıda karşılaştırılır; anahtar bu bilgisayarda şifreli durur. Bağlantıyı kaldırınca buradan silinir, köprünün kendi listesinde kalır.");
             l.section("Govee");
-            l.toggle("Govee ışıkları", "Işıklar adasında görünür. Govee Home'da LAN Control açık olmalı", cfg.govee.on, |c| c.govee.on ^= true);
+            l.toggle("Govee ışıkları", "Govee Home'da LAN Control açık olmalı", cfg.govee.on, |c| c.govee.on ^= true);
             let odd = st.lamps.govee_odd;
             l.field("Işıkların IP adresleri", if odd { "Böyle olmalı: 192.168.1.23, 192.168.1.24" } else { "Boş kalabilir. Işık bulunamazsa yaz, virgülle ayır" }, Field::Govee, "192.168.1.23");
-            l.note("Adres Govee Home'da ışığın ayarlarında, LAN Control ya da Wi-Fi bölümünde yazar; orada yoksa modemin bağlı cihazlar listesinde. Model numarası gerekmez, ışık kendisi söyler.");
-            l.note("Işıklar paneli açıkken ev ağında aranır; hesap gerekmez, internete çıkmaz. Windows güvenlik duvarı ilk seferde sorarsa özel ağlar için izin ver, yoksa ışıkların yanıtı gelemez. Govee'nin yerel bağlantısı şifresizdir: ağdaki her cihaz bu ışıkları yönetebilir.");
-            phone(l);
-            discord(l);
+            l.note("İnternete çıkılmaz. Govee'nin yerel bağlantısı şifresizdir: ağdaki her cihaz bu ışıkları yönetebilir.");
+            l.section("Panelde görünenler");
+            if cfg.lights.cards.is_empty() {
+                l.note("Işıklar panelini bir kez aç, bulunan odalar burada sıralanır.");
+            }
+            for (n, card) in cfg.lights.cards.iter().enumerate() {
+                l.room(n, card);
+            }
+        }
+        Page::Guides => {
+            l.note("Her biri ayrı bir metin dosyasıdır, bu bilgisayarda durur ve Not Defteri'nde açılır.");
+            for g in Guide::ALL {
+                l.guide(g.title(), g);
+            }
+            let folder = smooth_platform::util::data_dir().join(smooth_core::guides::FOLDER);
+            l.button("Hepsinin olduğu klasör", "", tr("Open folder"), Act::Url(folder.to_string_lossy().into_owned()));
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
@@ -833,4 +1018,39 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Whatever is in no group could not be found by anybody.
+    #[test]
+    fn every_page_and_island_is_in_one_group() {
+        let pages: Vec<Page> = GROUPS.iter().flat_map(|x| x.1).copied().collect();
+        assert_eq!(pages.len(), Page::ALL.len());
+        assert!(Page::ALL.iter().all(|p| pages.contains(p)));
+        let islands: Vec<Island> = ISLANDS.iter().flat_map(|x| x.1).copied().collect();
+        assert_eq!(islands.len(), Island::ALL.len());
+        assert!(Island::ALL.iter().all(|i| islands.contains(i)));
+    }
+    /// The guides send people to pages by their names.
+    #[test]
+    fn the_guides_name_pages_that_are_there() {
+        // The language itself is shared by all tests.
+        let words = include_str!("../../../core/src/lang/tr.txt");
+        let turkish = |n: &'static str| words.lines().filter_map(|l| l.split_once(" = ")).find(|l| l.0 == n).map_or(n, |l| l.1);
+        let names: Vec<&str> = Page::ALL.into_iter().map(|p| turkish(page(p).1)).collect();
+        for g in Guide::ALL {
+            let text = g.text().split_whitespace().collect::<Vec<_>>().join(" ");
+            for (n, _) in text.match_indices("Ayarlar > ") {
+                let (before, after) = (&text[..n], &text[n + "Ayarlar > ".len()..]);
+                // Those of Aeri, Discord and Outlook are not ours.
+                let others = ["Aeri'de", "Discord'da ise", "1."].iter().any(|w| before.trim_end().ends_with(w));
+                assert!(others && !names.iter().any(|x| after.starts_with(x)) || names.iter().any(|x| after.starts_with(x)), "{g:?}: {}", after.chars().take(40).collect::<String>());
+            }
+        }
+        for n in names {
+            assert!(Guide::Start.text().contains(n), "the first guide does not tell of {n}");
+        }
+    }
 }

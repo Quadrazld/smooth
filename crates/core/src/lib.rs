@@ -15,6 +15,7 @@ pub mod edit;
 pub mod feeds;
 pub mod ghub;
 pub mod govee;
+pub mod guides;
 pub mod gzip;
 pub mod hue;
 pub mod i18n;
