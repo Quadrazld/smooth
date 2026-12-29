@@ -288,6 +288,8 @@ pub enum Act {
     Verse(usize),
     /// The panel of the music as high as it gets, or as low. Dragged, it takes any height between.
     Stretch,
+    /// Keep the panel of the music open, or close it again.
+    PinMusic,
     /// Play a song of the queue of Aeri: its place there, and which it is.
     Jump(usize, String),
     Shuffle,
@@ -557,6 +559,8 @@ pub struct State {
     pub sheet_by: (f32, f32),
     /// The panel of the music is being dragged higher or lower, so it stays right under the pointer.
     pub stretching: bool,
+    /// The panel of the music stays until the pin is taken out.
+    pub pinned: bool,
     pub desk: crate::diary::Desk,
     /// Screens where a window has the corner at the top left.
     pub corner_taken: Vec<isize>,
@@ -743,6 +747,7 @@ impl State {
             screen_tab: 0,
             sheet_by: (0.0, 0.0),
             stretching: false,
+            pinned: false,
             desk: Default::default(),
             corner_taken: vec![],
             lamps: Lamps::default(),

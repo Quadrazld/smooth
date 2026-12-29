@@ -1077,7 +1077,7 @@ impl App {
         if self.st.track.is_none() {
             return;
         }
-        let home = self.panel() == Some(&What::Music);
+        let home = self.sees_music();
         if !home {
             // Nobody has looked at the mixer until now.
             let _ = self.to.audio.send(audio::Cmd::Watch(true));

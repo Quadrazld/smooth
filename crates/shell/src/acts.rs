@@ -58,6 +58,8 @@ impl App {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
             }
+            Act::Toggle(What::Music) if self.shown.pinned.as_ref().is_some_and(|p| p.monitor == at.monitor) => self.pin_music(),
+            Act::PinMusic => self.pin_music(),
             Act::Toggle(w) => {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
@@ -66,6 +68,7 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if at.slot == Slot::Pinned => self.pin_music(),
             Act::Close => self.close(true),
 
             Act::Player => {

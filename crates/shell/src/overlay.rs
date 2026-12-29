@@ -128,6 +128,8 @@ pub struct Shown {
     pub panel: Option<Panel>,
     /// The settings, while something else is open. They are there again as soon as it is closed.
     pub under: Option<Panel>,
+    /// The music, kept above its pill until somebody takes the pin out. It is no open panel: the rest goes on as if nothing was open.
+    pub pinned: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
@@ -166,6 +168,7 @@ pub enum Slot {
     Menu,
     Sheet,
     Pop,
+    Pinned,
     Bar(Island),
 }
 
@@ -194,6 +197,7 @@ pub struct Overlay {
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
+    pinned: Option<Surface>,
     sheet: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
@@ -262,6 +266,7 @@ impl Overlay {
             bar: vec![],
             carriers: vec![],
             pop: None,
+            pinned: None,
             sheet: None,
             menu: None,
             tip: None,
@@ -314,7 +319,7 @@ impl Overlay {
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.pinned, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -479,6 +484,16 @@ impl Overlay {
             };
             (!in_the_middle(&over.what) && !o.touches(&rect_of(&p))).then_some(p)
         });
+        // What is pinned makes room for a panel that needs its place, but not for a look at the windows of an app, which lies above it.
+        let pinned = mine(&shown.pinned).filter(|_| !self.kept_off).filter(|p| {
+            let r = layout::popover(st, cx.ctx, p.from, views::size(st, &sh, cx.ctx, &p.what));
+            let over = match (&panel, grown) {
+                (Some(_), Some((i, _))) => places.iter().find(|x| x.0 == i).map(|x| x.1),
+                (Some(o), None) if !in_the_middle(&o.what) && !matches!(o.what, What::Windows(_)) => Some(rect_of(o)),
+                _ => None,
+            };
+            !over.is_some_and(|o| o.touches(&r))
+        });
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, sheet, (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
@@ -509,6 +524,26 @@ impl Overlay {
                 }
                 (None, None) => {}
             }
+        }
+        match (self.pinned.as_mut(), pinned) {
+            (Some(s), Some(p)) => {
+                let r = layout::popover(st, cx.ctx, p.from, views::size(st, &sh, cx.ctx, &p.what));
+                s.update(&cx, &p.what, r, dirty, if st.stretching { None } else { motion.panel() })?;
+            }
+            (None, Some(p)) => {
+                let r = layout::popover(st, cx.ctx, p.from, views::size(st, &sh, cx.ctx, &p.what));
+                let s = Surface::new(&cx, &self.style, size, &p.what, r, edge)?;
+                // It may come back while something else is open.
+                self.panels.Children()?.InsertAtBottom(&s.glass.root)?;
+                s.glass.pop_in((r.cx() * self.scale, if bottom { r.bottom() } else { r.y } * self.scale), motion.popover())?;
+                self.pinned = Some(s);
+            }
+            (Some(_), None) => {
+                let s = self.pinned.take().unwrap();
+                s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                self.leaving.push((s, None));
+            }
+            (None, None) => {}
         }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
@@ -681,7 +716,7 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pinned, &self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -719,7 +754,7 @@ impl Overlay {
                 out.push(Slot::Bar(*i));
             }
         }
-        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)] {
+        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Pinned, &mut self.pinned), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)] {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
                     out.push(slot);
@@ -736,6 +771,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Pinned => self.pinned.as_ref(),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -746,13 +782,14 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Pinned => self.pinned.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Pinned];
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -964,7 +1001,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.pinned, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {

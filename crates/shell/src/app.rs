@@ -970,7 +970,7 @@ impl App {
     pub fn follow_aeri(&mut self) {
         let there = |s: &Overlay| matches!(s.side, Side::Here | Side::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some();
         let pill = self.visible && self.st.pill() == Pill::Media && self.screens.iter().any(there);
-        let card = self.visible && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music);
+        let card = self.visible && self.sees_music();
         let wanted = self.st.aeri_plays() && (pill || card || self.waiting(Tick::Mixer));
         // Opening the card is a reason to try once more.
         if card && !std::mem::replace(&mut self.aeri_card, card) && self.aeri_gone {
@@ -1010,7 +1010,7 @@ impl App {
     /// Windows remembers a volume for the program from when Aeri could not be reached, and its own would only count within that.
     /// Aeri gets quieter first, and the mixer goes up when it has said so: the other way round it would be loud for a moment.
     pub fn one_volume(&mut self) {
-        let looking = self.panel() == Some(&What::Music) || self.waiting(Tick::Mixer);
+        let looking = self.sees_music() || self.waiting(Tick::Mixer);
         if !looking || !self.aeri_answers() || self.aeri_before.is_some() || !matches!(self.grab, crate::input::Grab::None) {
             return;
         }
@@ -1298,7 +1298,7 @@ impl App {
             }
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music);
+        let home = self.sees_music();
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -1364,10 +1364,10 @@ impl App {
                     self.timer_done();
                 }
                 // Somebody may be scrolling through the queue in Aeri meanwhile.
-                if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music) && self.st.now % 5 == 0 && crate::views::home::queue(&self.st) {
+                if self.sees_music() && self.st.now % 5 == 0 && crate::views::home::queue(&self.st) {
                     self.covers_again();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.sees_music() { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -2367,6 +2367,7 @@ impl App {
     }
     pub fn start_over(&mut self) {
         let kept = self.shown.staying().cloned();
+        let pinned = self.shown.pinned.take();
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -2377,6 +2378,8 @@ impl App {
                 self.reserve();
             }
             self.failed = 0;
+            self.shown.pinned = pinned.map(|p| Panel { monitor: self.screen(p.monitor).map_or(self.st.main, |s| s.m.id), ..p });
+            self.st.pinned = self.shown.pinned.is_some();
             if let Some(mut p) = kept {
                 // Its screen may be gone.
                 if self.screen(p.monitor).is_none() {
@@ -2640,7 +2643,7 @@ impl App {
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
-            let under = self.shown.under.as_ref().is_some_and(|p| p.monitor == id);
+            let under = self.shown.under.as_ref().is_some_and(|p| p.monitor == id) || !full && self.shown.pinned.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -2781,6 +2784,12 @@ impl App {
                 screen.vanish(false);
             }
         }
+        // There is only one of these: asked for on another screen, the pinned one goes there.
+        if let (What::Music, Some(p)) = (&what, &mut self.shown.pinned) {
+            (p.monitor, p.from) = (monitor, from.unwrap_or(p.from));
+            self.dirty |= topic::VIEW;
+            return;
+        }
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         let ours = self.screens.iter().any(|s| s.input == wins::foreground());
@@ -2830,16 +2839,35 @@ impl App {
     /// Does the panel show how loud programs are?
     fn sees_mixer(&self) -> bool {
         match self.panel() {
-            Some(What::Music) => true,
+            _ if self.sees_music() => true,
             Some(What::Quick(Quick::Sound)) => true,
             Some(What::Quick(Quick::Main)) => self.st.mixer,
             _ => false,
         }
     }
+    /// Is the panel of the music open or pinned, where it can be seen?
+    pub fn sees_music(&self) -> bool {
+        self.panel() == Some(&What::Music) || self.shown.pinned.as_ref().is_some_and(|p| !self.covered.contains(&p.monitor))
+    }
+    /// Keep the open panel of the music where it is, whatever else is clicked, or close the one that is kept.
+    pub fn pin_music(&mut self) {
+        if self.shown.pinned.take().is_none() {
+            let Some(mut p) = self.shown.panel.clone().filter(|p| p.what == What::Music) else { return };
+            // Right above where it is now.
+            if let Some(r) = self.screen(p.monitor).filter(|_| !crate::overlay::floats(&self.st, &p.what)).and_then(|s| s.island(Island::Pill)) {
+                p.from = r;
+            }
+            self.close(true);
+            self.shown.pinned = Some(p);
+        }
+        self.st.pinned = self.shown.pinned.is_some();
+        let _ = self.to.audio.send(audio::Cmd::Watch(self.sees_mixer()));
+        self.dirty |= topic::VIEW;
+    }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound)) || *w == What::Music;
+        let watch = matches!(w, What::Quick(Quick::Sound)) || *w == What::Music || self.sees_music();
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
@@ -2941,7 +2969,7 @@ impl App {
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
-        let _ = self.to.audio.send(audio::Cmd::Watch(false));
+        let _ = self.to.audio.send(audio::Cmd::Watch(self.sees_music()));
         self.focus = None;
         self.soft = false;
         self.switch_cursor = None;

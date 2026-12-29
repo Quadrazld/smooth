@@ -68,6 +68,7 @@ pub fn music(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     if st.track.is_none() {
         // It was closed while the panel was open.
+        pin(ui, rect(a.right() - 28.0, a.y, 28.0, 28.0));
         return ui.empty(a, g::VOLUME[3], "Çalan bir şey yok", "Bir oynatıcı başlatınca burada görünür");
     }
     media(ui, a.cut_top(media_height(st)));
@@ -302,6 +303,8 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    let b = top.cut_right(30.0);
+    pin(ui, rect(b.x, b.y, 28.0, 28.0));
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
@@ -350,6 +353,19 @@ pub(super) fn heart(ui: &mut Ui, r: Rect) {
     ui.p.icon(g::HEART[liked as usize], r, 15.0, if liked { c.bad } else { c.dim });
     let s = ui.spot(r, label, r.h.min(r.w) / 2.0, Act::Like(!liked));
     s.role = Role::Toggle(liked);
+    s.tip = Some(label.into());
+}
+
+/// Keeps the panel open, whatever else is clicked.
+fn pin(ui: &mut Ui, r: Rect) {
+    let on = ui.st.pinned;
+    if on {
+        ui.p.fill(r, r.h / 2.0, music_color(ui.st).alpha(0.3));
+    }
+    let label = if on { "İğneyi çıkar ve kapat" } else { "Açık kalsın" };
+    ui.p.icon(g::PIN, r, 14.0, if on { ui.c.text } else { ui.c.dim });
+    let s = ui.spot(r, label, r.h / 2.0, Act::PinMusic);
+    s.role = Role::Toggle(on);
     s.tip = Some(label.into());
 }
 

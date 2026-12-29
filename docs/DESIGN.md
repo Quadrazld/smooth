@@ -352,6 +352,9 @@ The panel is dragged higher by the end that is away from the bar (`home.words`),
 goes along with the song (`Out.follow`), but not within five seconds of somebody scrolling it. A click on a line with a time goes there, by way of Windows, if the player
 lets it; the delay set by hand is counted in. The bar belongs to the list and not to the state, so a drag only moves layers (`Grab::Bar`, `Body::pull`).
 
+A pin in that panel keeps it (`Shown.pinned`, `Slot::Pinned`). It then leaves the pill and floats right above it, so the pill still has room for notifications and the volume, and it does not count as an open panel: windows of apps still show
+when pointed at, and it has no keyboard. It makes room for a panel that needs its place and for what is full screen, and comes back. The pin or a click on the pill closes it. It is not remembered when Smooth ends.
+
 A game covers one screen. On the others the pill goes on, with its words and bars.
 
 ## The volume of the player

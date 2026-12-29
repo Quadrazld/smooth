@@ -349,8 +349,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Music
             }
         }
-        "aeri-queue" | "aeri-lyrics" => {
+        "aeri-queue" | "aeri-lyrics" | "music-pinned" => {
             sing(st, name);
+            st.pinned = name == "music-pinned";
             aeri(st, true);
             st.queue = name == "aeri-queue";
             What::Music

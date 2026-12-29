@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.4.2
+
+### Yeni
+
+- Müzik panelinde iğne düğmesi: basınca panel müzik adasının üstünde açık kalır, başka yere tıklamak kapatmaz. İğneye ya da müzik adasına basınca kapanır. Tam ekran bir pencere varken çekilir, sonra geri gelir.
+
 ## 1.4.1
 
 ### Yeni
