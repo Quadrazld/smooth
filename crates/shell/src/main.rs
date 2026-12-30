@@ -60,6 +60,10 @@ fn main() {
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
         "" | "--try" => run(first == "--try"),
+        "--anew" | "--anew-try" => {
+            guard::ended(arg(1).parse().unwrap_or(0), Duration::from_secs(20));
+            run(first == "--anew-try");
+        }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");

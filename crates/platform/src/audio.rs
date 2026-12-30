@@ -17,6 +17,8 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub headphones: bool,
+    /// The speakers of a monitor or a television.
+    pub screen: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
@@ -137,7 +139,7 @@ fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
             let p = d.OpenPropertyStore(STGM_READ)?;
             let key = PROPERTYKEY { fmtid: DEVPKEY_Device_FriendlyName.fmtid, pid: DEVPKEY_Device_FriendlyName.pid };
             let form = p.GetValue(&PKEY_AudioEndpoint_FormFactor).ok().and_then(|v| u32::try_from(&v).ok()).unwrap_or(1);
-            out.push(Device { id: take(d.GetId()?), name: p.GetValue(&key)?.to_string(), headphones: matches!(form as i32, 3 | 5) });
+            out.push(Device { id: take(d.GetId()?), name: p.GetValue(&key)?.to_string(), headphones: matches!(form as i32, 3 | 5), screen: form == 9 });
         }
         Ok(out)
     }

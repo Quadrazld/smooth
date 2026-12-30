@@ -414,6 +414,8 @@ pub enum Act {
     Update,
     ColorPicker,
     Quit,
+    /// End, and begin anew.
+    Restart,
     RestartExplorer,
     Diary(crate::diary::Dia),
 }
@@ -688,7 +690,25 @@ impl Fetch {
         (self.source, self.id.clone())
     }
 }
+/// Somebody pulls for another output.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outlet {
+    /// Where the pull began, and how far it is from there.
+    pub from: String,
+    pub by: i32,
+    /// The one it would be now.
+    pub to: String,
+}
 impl State {
+    /// The outputs to choose from, without those that are passed over.
+    pub fn outlets(&self) -> impl Iterator<Item = &smooth_platform::audio::Device> {
+        self.sound.devices.iter().filter(|d| !self.cfg.bar.outputs_out.contains(&d.id)).take(24)
+    }
+    /// The one the place of the volume is about just now.
+    pub fn outlet_shown(&self) -> Option<&smooth_platform::audio::Device> {
+        let to = &self.outlet.as_ref()?.to;
+        self.sound.devices.iter().find(|d| d.id == *to)
+    }
     /// All that there is to show. A torrent that also lies in the folder is told of once.
     pub fn fetched(&self) -> impl Iterator<Item = &Fetch> {
         use smooth_core::clients::Source;
@@ -723,6 +743,39 @@ impl State {
         self.fetch_face = !self.fetch_face;
         self.fetch_aside = false;
         self.fetch_turn.turn(by);
+    }
+    /// Has a download begun that nobody has seen here? It falls into its island from above, also over another one that is there. Where the
+    /// clock is in front it only looks in: `brief`.
+    pub fn fetches_come(&mut self) -> bool {
+        let runs: Vec<_> = self.fetched().filter(|f| f.runs()).map(|f| f.key()).collect();
+        let fresh = runs.iter().find(|k| !self.fetch_seen.contains(k)).cloned();
+        self.fetch_seen.retain(|k| self.fetches.iter().any(|f| f.source == k.0 && f.id == k.1));
+        for k in &runs {
+            if !self.fetch_seen.contains(k) {
+                self.fetch_seen.push(k.clone());
+            }
+        }
+        if let Some(k) = fresh {
+            let hosted = self.displays.iter().any(|d| self.fetch_host(d.0).is_some());
+            let brief = hosted && !self.fetch_face || self.fetch_brief.as_ref().is_some_and(|b| b.1);
+            self.fetch_face |= hosted;
+            (self.fetch_chosen, self.fetch_brief) = (Some(k.clone()), Some((k, brief)));
+            self.fetch_aside = false;
+            self.fetch_turn.turn(-1);
+            return true;
+        }
+        // Nobody has chosen it, so it does not stay in front of what still runs.
+        if self.fetch_brief.as_ref().is_some_and(|b| self.fetch_chosen.as_ref() == Some(&b.0) && !runs.is_empty() && !runs.contains(&b.0)) {
+            self.fetch_chosen = None;
+        }
+        false
+    }
+    /// It has looked in for long enough.
+    pub fn fetch_leaves(&mut self) {
+        if self.fetch_brief.take().is_some_and(|b| self.fetch_chosen == Some(b.0)) {
+            self.fetch_chosen = None;
+        }
+        self.turn_face(1);
     }
     /// No list grows for ever, whatever goes wrong with what fills it: this is looked at before every picture. What people have written
     /// themselves is not among it, that is only not taken in any more.
@@ -1071,6 +1124,11 @@ pub struct State {
     /// How the island was turned to it: it goes up and down like the songs that are looked at.
     pub fetch_turn: smooth_core::queue::Peek,
     pub fetch_chosen: Option<(smooth_core::clients::Source, String)>,
+    /// One that has just begun shows itself: the island was turned to it by itself, and whether it goes back to the clock soon.
+    pub fetch_brief: Option<((smooth_core::clients::Source, String), bool)>,
+    /// The same for what the sound comes out of, and the one that is turned to while that is shown.
+    pub outlet_turn: smooth_core::queue::Peek,
+    pub outlet: Option<Outlet>,
 
     // The interface itself.
     pub tab: Tab,
@@ -1243,6 +1301,9 @@ impl State {
             fetch_folds: None,
             fetch_turn: Default::default(),
             fetch_chosen: None,
+            fetch_brief: None,
+            outlet_turn: Default::default(),
+            outlet: None,
             tab: Tab::Stash,
             queue: false,
             on_lists: false,

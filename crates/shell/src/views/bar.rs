@@ -121,6 +121,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
     if own != i {
         return downloads(&mut f, st, Some(wide));
     }
+    if let (Island::Status, Some(d), Some(ui)) = (i, st.outlet_shown(), &mut f.ui) {
+        return outlet(ui, d);
+    }
     island(&mut f, st, ctx, i);
     // The clock is in front, and a line below it says that there is something behind.
     let behind = st.fetch().filter(|_| matches!(i, Island::Clock | Island::Status) && st.fetch_host(ctx.monitor) == Some(i));
@@ -648,6 +651,36 @@ pub fn volume_glyph(st: &State) -> char {
         _ => g::VOLUME[3],
     }
 }
+/// The same, by what it comes out of: headphones and monitors have signs with sound in them, so nobody takes them for a battery.
+fn outlet_glyph(st: &State) -> char {
+    let s = &st.sound;
+    match s.devices.iter().find(|d| d.id == s.device).filter(|_| st.cfg.bar.outputs && !s.muted) {
+        Some(d) if d.headphones => g::EARS[g::VOLUME.iter().position(|v| *v == volume_glyph(st)).unwrap_or(3)],
+        Some(d) if d.screen => g::SCREEN_SOUND,
+        _ => volume_glyph(st),
+    }
+}
+/// In the place of the whole island, which keeps its width: what the sound comes out of from now on.
+fn outlet(ui: &mut Ui, d: &smooth_platform::audio::Device) {
+    let (a, c) = (ui.p.area(), ui.c);
+    let name = smooth_core::outputs::name(&d.name);
+    let glyph = if d.headphones {
+        g::EARS[3]
+    } else if d.screen {
+        g::SCREEN_SOUND
+    } else {
+        g::VOLUME[3]
+    };
+    const SIGN: f32 = 22.0;
+    let most = a.w - 2.0 * 12.0 - SIGN - 8.0;
+    let w = ui.p.measure(name, 13.0, 600).max(ui.p.measure("Ses çıkışı", 10.5, 400)).ceil().min(most - 1.0) + 1.0;
+    let r = a.center(SIGN + 8.0 + w, a.h);
+    ui.spot(a, name, a.h / 2.0, Act::Toggle(What::Quick(Quick::Sound))).alt = Act::Open(What::Menu(Menu::Island(Island::Status)));
+    ui.p.icon(glyph, rect(r.x, r.y, SIGN, r.h), 19.0, c.accent);
+    let x = r.x + SIGN + 8.0;
+    ui.text(name, rect(x, r.y + 4.0, w, 18.0), 13.0, 600, c.text);
+    ui.text("Ses çıkışı", rect(x, r.y + 21.0, w, 14.0), 10.5, 400, c.dim);
+}
 pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     let i = (b.percent as usize + 5) / 10;
     if b.plugged {
@@ -1042,7 +1075,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
                 f.gap(8.0);
-                f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
+                // The signs fill their box differently, and are to look alike in size.
+                let sign = outlet_glyph(st);
+                let size = match sign {
+                    g::SCREEN_SOUND => 14.0,
+                    s if g::EARS.contains(&s) => 17.5,
+                    _ => 15.0,
+                };
+                f.add(17.0, |ui, r| ui.p.icon(sign, r, size, if st.sound.muted { c.dim } else { c.text }));
                 if let Some(b) = &st.battery {
                     f.gap(8.0);
                     f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });

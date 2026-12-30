@@ -358,9 +358,22 @@ pub struct Bar {
     pub tray_pins: Vec<String>,
     /// The menu of an app also has the documents it had open. Off, since anybody looking on can read their names.
     pub menu_recent: bool,
+    /// The sign of the volume shows what the sound comes out of, and is pulled up or down for another one.
+    pub outputs: bool,
+    /// The numbers of those that a pull, and the phone, pass over.
+    pub outputs_out: Vec<String>,
 }
 
 impl Bar {
+    /// Pass over an output from now on, or not any more. Those that are never seen again do not pile up.
+    pub fn offer_output(&mut self, id: &str, on: bool) {
+        self.outputs_out.retain(|o| o != id);
+        if !on {
+            self.outputs_out.push(id.into());
+            let much = self.outputs_out.len().saturating_sub(32);
+            self.outputs_out.drain(..much);
+        }
+    }
     /// Are the batteries on that screen shown beside the time? Only where there is one.
     pub fn batteries_beside(&self, screen: Screen) -> bool {
         self.batteries != Beside::Off && self.order_for(screen).iter().any(|i| matches!(i, Island::Clock | Island::Status))
@@ -685,6 +698,8 @@ pub struct RemoteCfg {
     pub again: bool,
     /// What plays in a browser may be seen and turned there too. Shortcuts never do that.
     pub browsers: bool,
+    /// What the sound of this computer comes out of may be seen and chosen there.
+    pub outputs: bool,
 }
 
 /// The cards of the panel of lights in their order. They are learned from what the panel finds, and stay when a light is away for a while.
@@ -848,6 +863,8 @@ impl Default for Bar {
             start_pins: None,
             tray_pins: vec![],
             menu_recent: false,
+            outputs: false,
+            outputs_out: vec![],
         }
     }
 }

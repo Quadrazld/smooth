@@ -355,6 +355,55 @@ mod tests {
         assert_eq!(button(&st, &mut ctx), before);
     }
     #[test]
+    fn a_new_download_looks_in_and_leaves_unless_it_was_turned_to() {
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.order.push(Island::Downloads);
+        (st.cfg.alerts.downloads_with_clock, st.cfg.bar.all_screens) = (true, true);
+        st.displays = vec![(ctx.monitor, st.screen_of(ctx.monitor))];
+        let source = smooth_core::clients::Source::Folder;
+        let at = std::time::Instant::now();
+        let one = |id: &str| crate::state::Fetch {
+            source,
+            id: id.into(),
+            title: id.into(),
+            path: id.into(),
+            bytes: 1,
+            total: 2,
+            speed: 0,
+            paused: false,
+            waits: false,
+            done: false,
+            placed: 0,
+            to_place: 0,
+            stops: false,
+            still: 0,
+            from: None,
+            at,
+        };
+        let shown = |st: &State| st.fetch().map(|f| f.id.clone()).unwrap();
+        st.fetches.push(one("a"));
+        // Behind the clock: it comes for a moment, once.
+        assert!(st.fetches_come() && st.fetch_face && st.fetch_brief.as_ref().unwrap().1);
+        assert!(!st.fetches_come());
+        st.fetch_leaves();
+        assert!(!st.fetch_face && st.fetch_chosen.is_none() && !st.fetches_come() && !st.fetch_face);
+        // In front of it already: the new one falls in from above, and they stay.
+        st.turn_face(1);
+        let by = st.fetch_turn.by;
+        st.fetches.push(one("b"));
+        assert!(st.fetches_come() && st.fetch_face && !st.fetch_brief.as_ref().unwrap().1);
+        assert_eq!((shown(&st).as_str(), st.fetch_turn.by), ("b", by - 1));
+        // Once it has arrived, what still runs is shown again.
+        st.fetches[1].done = true;
+        assert!(!st.fetches_come() && st.fetch_face);
+        assert_eq!(shown(&st), "a");
+        // With an island of their own there is no clock to turn to.
+        (st.fetch_face, st.cfg.alerts.downloads_with_clock) = (false, false);
+        st.fetches.push(one("c"));
+        assert!(st.fetches_come() && !st.fetch_face && !st.fetch_brief.as_ref().unwrap().1);
+        assert_eq!(shown(&st), "c");
+    }
+    #[test]
     fn every_island_can_sit_anywhere_on_every_screen() {
         use smooth_core::config::{Screen, Seated};
         let sh = shared();

@@ -399,7 +399,7 @@ impl App {
         }
         let bare = std::mem::take(&mut self.page.bare);
         self.show_cover();
-        let now = self.page_now();
+        let now = Now { outputs: self.page_outputs(), ..self.page_now() };
         let Some(l) = &self.page.line else { return };
         let b = l.board();
         b.put(Part::Now, serde_json::to_string(&now).unwrap_or_default());
@@ -518,7 +518,22 @@ impl App {
             web,
             title: t.title,
             artist: t.artist,
+            ..Default::default()
         }
+    }
+    /// Only where the settings say so, and without those that are passed over.
+    fn page_outputs(&self) -> Vec<(String, &'static str, bool)> {
+        let s = &self.st;
+        let kind = |d: &os::audio::Device| {
+            if d.headphones {
+                "h"
+            } else if d.screen {
+                "s"
+            } else {
+                ""
+            }
+        };
+        s.outlets().filter(|_| s.cfg.remote.outputs).map(|d| (smooth_core::outputs::name(&d.name).to_string(), kind(d), d.id == s.sound.device)).collect()
     }
 
     fn page_asks(&mut self, a: Ask, back: Sender<Said>) {
@@ -580,6 +595,14 @@ impl App {
                 self.dirty |= topic::MEDIA;
                 Said::new(true, "")
             }
+            // The list may have changed since the page was told, and then nothing is switched.
+            Ask::Output(i, name) => match self.page_outputs().get(i).filter(|o| o.0 == name).and_then(|_| self.st.outlets().nth(i).map(|d| d.id.clone())) {
+                Some(id) => {
+                    self.put_out(id);
+                    Said::new(true, "")
+                }
+                None => Said::new(false, "Bu ses çıkışı artık yok"),
+            },
             Ask::Browsers(on) => {
                 self.set(|c| c.remote.browsers = on);
                 self.dirty |= topic::MEDIA | topic::VIEW;

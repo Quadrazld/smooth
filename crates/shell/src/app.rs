@@ -49,6 +49,10 @@ pub enum Tick {
     Songs,
     /// Nothing is fetched any more: the clock is back in its place.
     Tuck,
+    /// The island has caught a new download.
+    Caught,
+    /// The volume is back where the output was shown.
+    Outlet,
     /// A group of downloads folds away a little further.
     Fold,
     /// Nobody pulls at the button of the lights any more.
@@ -454,6 +458,8 @@ pub struct App {
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
+    /// Another copy is to follow this one.
+    anew: bool,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -642,6 +648,7 @@ impl App {
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
+            anew: false,
         };
         a.tidy();
         if a.st.stash.forget_codes() {
@@ -1586,29 +1593,44 @@ impl App {
         }
     }
 
-    /// Where downloads share the place of the clock, a new one shows itself there. Once nothing runs any more the clock comes back.
+    /// Where downloads share the place of the clock, a new one looks in there for a moment. If they were turned to the front they stay
+    /// until nothing runs any more.
     fn face_fetches(&mut self) {
         let st = &mut self.st;
         if st.fetches.is_empty() && st.fetch_seen.is_empty() && !st.fetch_face {
             return;
         }
-        let runs: Vec<_> = st.fetched().filter(|f| f.runs()).map(|f| f.key()).collect();
-        let fresh = runs.iter().any(|k| !st.fetch_seen.contains(k));
-        st.fetch_seen.retain(|k| st.fetches.iter().any(|f| f.source == k.0 && f.id == k.1));
-        for k in &runs {
-            if !st.fetch_seen.contains(k) {
-                st.fetch_seen.push(k.clone());
+        if st.fetches_come() {
+            self.dirty |= topic::TIMER;
+            self.catch_fetch(true);
+            self.later(Tick::Caught, 170);
+            if self.st.fetch_brief.as_ref().is_some_and(|b| b.1) {
+                self.later(Tick::Tuck, 4500);
             }
         }
-        let none = st.fetched().next().is_none();
-        if if st.fetch_face { none } else { fresh } {
-            st.turn_face(if none { -1 } else { 1 });
+        let st = &mut self.st;
+        if st.fetch_face && st.fetched().next().is_none() {
+            st.fetch_leaves();
             self.dirty |= topic::TIMER;
         }
-        if !self.st.fetch_face || !runs.is_empty() {
+        let st = &self.st;
+        if st.fetch_face && st.fetch_brief.as_ref().is_some_and(|b| b.1) {
+            return;
+        }
+        if !st.fetch_face || st.fetched().any(|f| f.runs()) {
             self.cancel(Tick::Tuck);
         } else if !self.waiting(Tick::Tuck) {
             self.after(Tick::Tuck, 10_000);
+        }
+    }
+    /// The island gives way as something falls into it, and springs back.
+    fn catch_fetch(&mut self, down: bool) {
+        for n in 0..self.screens.len() {
+            let i = self.st.fetch_host(self.screens[n].m.id).unwrap_or(Island::Downloads);
+            // A finger on it has it already.
+            if !down || matches!(self.grab, crate::input::Grab::None) {
+                self.squeeze(n, Slot::Bar(i), down);
+            }
         }
     }
     pub fn follows(&self) -> bool {
@@ -2085,11 +2107,18 @@ impl App {
             }
             Tick::Rise => self.sky_moves(),
             Tick::Tuck => {
-                if self.st.fetch_face && !self.st.fetched().any(|f| f.runs()) {
-                    self.st.turn_face(-1);
+                let brief = self.st.fetch_brief.as_ref().is_some_and(|b| b.1);
+                let looked_at = self.panel() == Some(&What::Widget(Island::Downloads))
+                    || self.hover.as_ref().is_some_and(|h| matches!(h.1, Slot::Bar(i) if self.st.displays.iter().any(|d| self.st.fetch_host(d.0) == Some(i))));
+                if brief && looked_at {
+                    self.after(Tick::Tuck, 1000);
+                } else if self.st.fetch_face && (brief || !self.st.fetched().any(|f| f.runs())) {
+                    self.st.fetch_leaves();
                     self.dirty |= topic::TIMER;
                 }
             }
+            Tick::Caught => self.catch_fetch(false),
+            Tick::Outlet => self.outlet_goes(),
             Tick::Fold => {
                 self.dirty |= topic::VIEW;
                 if self.st.fetch_folds.as_ref().is_some_and(|f| f.1.settled(Instant::now())) {
@@ -4486,11 +4515,15 @@ impl App {
     pub fn quit(&mut self) {
         self.quit = true;
     }
+    /// End, and begin anew.
+    pub fn restart(&mut self) {
+        (self.quit, self.anew) = (true, true);
+    }
     fn leave(&mut self) {
         self.screen_time();
         self.save();
         // After an update the next copy is on its way already.
-        if self.st.update.stage != Stage::Ready && self.keep_later() {
+        if self.st.update.stage != Stage::Ready && self.keep_later() && !self.anew {
             crate::later::start();
         }
         audio::stop_listening();
@@ -4499,6 +4532,10 @@ impl App {
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
+        }
+        if self.anew && self.st.update.stage != Stage::Ready {
+            // It waits until we are gone.
+            crate::guard::spawn(if self.run.trial { "--anew-try" } else { "--anew" }, std::process::id());
         }
     }
 

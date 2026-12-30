@@ -185,6 +185,8 @@ pub fn peeks(old: &Key, new: &Key) -> Option<(i32, i32)> {
 pub fn key(st: &State, monitor: isize, w: &What) -> Key {
     use smooth_core::config::Island as I;
     let turns = |what: &dyn std::fmt::Debug| format!("f\n{}\n{}\n{what:?}", st.fetch_turn.by, if st.fetch_aside { "aside" } else { "" });
+    // The outputs of sound pass by in the same way, on top of what the downloads behind the same island do.
+    let outlet = |by: i32| format!("f\n{}\n\n{:?}", by.wrapping_add(st.outlet_turn.by), st.outlet_shown().map(|d| &d.id));
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
@@ -196,6 +198,7 @@ pub fn key(st: &State, monitor: isize, w: &What) -> Key {
             String::new(),
         ),
         What::Island(i) if st.face(monitor, *i) == I::Downloads => (turns(&st.fetch().map(Fetch::key)), String::new()),
+        What::Island(I::Status) if st.cfg.bar.outputs => (outlet(if st.fetch_host(monitor) == Some(I::Status) { st.fetch_turn.by } else { 0 }), String::new()),
         // The other side of the same island: from one to the other they pass by.
         What::Island(i @ (I::Clock | I::Status)) if st.fetch_host(monitor) == Some(*i) => (turns(i), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
@@ -362,6 +365,29 @@ mod tests {
         assert_eq!((peeks(&was, &next), peeks(&next, &was)), (Some((0, 1)), Some((0, -1))));
         (st.fetch_aside, st.fetch_turn) = (true, Default::default());
         assert_eq!(peeks(&next, &key(&st, 0, &w)), Some((-1, 0)));
+    }
+    #[test]
+    fn outputs_pass_by_and_the_status_comes_back() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.outputs = true;
+        st.cfg.alerts.downloads_with_clock = false;
+        st.sound.devices = ["a", "b"].map(|id| smooth_platform::audio::Device { id: id.into(), ..Default::default() }).into();
+        let w = What::Island(smooth_core::config::Island::Status);
+        let was = key(&st, 0, &w);
+        st.outlet_turn.turn(1);
+        st.outlet = Some(Outlet { from: "a".into(), by: 1, to: "b".into() });
+        let other = key(&st, 0, &w);
+        assert!(passes(&was, &other) && was.shell != other.shell);
+        // Downloads that are turned somewhere else have nothing to do with it.
+        (st.fetch_aside, st.fetch_turn.by) = (true, 5);
+        assert_eq!(key(&st, 0, &w).shell, other.shell);
+        st.outlet = None;
+        st.outlet_turn.turn(1);
+        assert_eq!(peeks(&other, &key(&st, 0, &w)), Some((0, 1)));
+        // What is passed over is not offered.
+        st.cfg.bar.offer_output("a", false);
+        assert_eq!(st.outlets().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["b"]);
     }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {

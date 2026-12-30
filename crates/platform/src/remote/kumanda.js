@@ -169,6 +169,7 @@ function take(n) {
   // Word that was on its way while a finger pressed is old, but it may be the last there is.
   if (old && fresh('playing') && n.playing != old.playing) { n.playing = old.playing; n.position = old.position; n.at = old.at; later = setTimeout(() => take(heard), 950) }
   if (old && fresh('browsers')) n.browsers = old.browsers
+  if (old && fresh('outputs')) n.outputs = old.outputs
   if (old && fresh('volume')) { n.volume = old.volume; n.muted = old.muted }
   if (old && fresh('seek')) { n.position = old.position; n.at = old.at }
   now = n; paint()
@@ -210,7 +211,7 @@ function paint() {
   $('addto').hidden = $('dislike').hidden = !n.aeri || !n.title
   $('t-recent').hidden = !n.recent; $('web').ariaChecked = n.browsers
   if (!n.recent && tab == 'recent') turn('queue')
-  night(); stay(); card()
+  night(); stay(); card(); outlet()
   const p = JSON.stringify(n.players)
   if ($('pick').dataset.is != p) {
     $('pick').dataset.is = p
@@ -797,6 +798,30 @@ $('card').onclick = e => {
   card()
 }
 $('web').onclick = () => { if (!now) return; touch('browsers'); now.browsers = !now.browsers; paint(); ask({ c: 'browsers', v: now.browsers }) }
+// What the computer is heard through. It is only told if the settings there say so.
+const HEARD = { h: '<path d="M4 15v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4.500" height="6.500" rx="1.800"/><rect x="16.500" y="14" width="4.500" height="6.500" rx="1.800"/>', s: '<rect x="3" y="4" width="18" height="12.500" rx="2.200"/><path d="M9 20.500h6M12 16.500v4"/>', '': '<rect x="6" y="3" width="12" height="18" rx="2.500"/><circle cx="12" cy="14.500" r="3"/><path d="M12 7.500h0"/>' }
+let choosing = false
+function outlet() {
+  const all = now.outputs || [], me = all.find(o => o[2]), b = $('out'), is = me ? me[1] : ''
+  b.hidden = !all.length
+  if (b.dataset.is != is) { b.dataset.is = is; b.innerHTML = svg(27, HEARD[is]) }
+  b.ariaLabel = 'Ses çıkışı' + (me ? ': ' + me[0] : '')
+  if (choosing && $('menu').classList.contains('up') && $('menu-name').textContent == 'Bilgisayarın sesi nereden çıksın?') outlets()
+  else choosing = false
+}
+function outlets() {
+  const p = JSON.stringify(now.outputs)
+  if (choosing == p) return
+  choosing = p
+  $('lists').replaceChildren(...now.outputs.map(([name, kind, on], v) => {
+    const b = el('button', 'm out'), s = el('span', '', name)
+    b.ariaPressed = on; b.insertAdjacentHTML('beforeend', svg(24, HEARD[kind])); b.append(s)
+    if (on) b.insertAdjacentHTML('beforeend', svg(22, '<path d="M5 12.500l4.500 4.500L19 7.500"/>'))
+    b.onclick = () => { shut(); if (on) return; touch('outputs'); now.outputs = now.outputs.map((o, i) => [o[0], o[1], i == v]); paint(); ask({ c: 'output', v, name }, 'Ses: ' + name) }
+    return b
+  }))
+}
+$('out').onclick = () => { if (!now) return; $('choices').hidden = true; $('menu-name').textContent = 'Bilgisayarın sesi nereden çıksın?'; choosing = false; outlets(); rise($('menu')) }
 $('dislike').onclick = () => { shut(); ask({ c: 'dislike' }, 'Beğenmediğin kaydedildi') }
 $('addto').onclick = async () => {
   $('choices').hidden = true; $('menu-name').textContent = 'Hangi listeye?'; $('lists').replaceChildren(el('p', 'empty', 'Listelerin alınıyor'))

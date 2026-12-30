@@ -4,7 +4,7 @@ use crate::win::{call, Call};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
-use smooth_platform::{apps, taskbar, util};
+use smooth_platform::{apps, logon, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -31,18 +31,35 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
-pub fn autostart() -> bool {
+/// Is it in the list of what Windows starts? That was the only way once, and still is where no task can be made.
+fn listed() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
 }
-pub fn set_autostart(on: bool) -> Done {
+fn unlist() {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+}
+pub fn autostart() -> bool {
+    logon::on() || listed()
+}
+pub fn set_autostart(on: bool) -> Done {
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        starts(&exe())
     } else {
-        util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
-        Ok(())
+        unlist();
+        logon::remove()
     }
+}
+/// Windows gets to its list one after another, which can take minutes. A task of our own starts at once; the entry in the list goes only
+/// when there is one, so that it is started once and not twice.
+fn starts(exe: &Path) -> Done {
+    if logon::set(&exe.to_string_lossy()).is_ok() {
+        unlist();
+        return Ok(());
+    }
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe.display()))
 }
 
 fn folder(var: &str, rest: &str) -> PathBuf {
@@ -97,7 +114,10 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
+        if autostart() {
+            starts(&to)?;
+        } else if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
+            // Switched off in the Task Manager, where it can be switched on again.
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
         }
         let spawn = |flags: u32| Command::new(&to).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn();
@@ -107,7 +127,7 @@ pub fn install() -> Done {
     Ok(())
 }
 
-/// After an update: *Installed apps* in Windows should show the version that is there now.
+/// After an update: *Installed apps* in Windows should show the version that is there now, and one that was started from the list gets its task.
 pub fn refresh() {
     let to = home().join("smooth.exe");
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
@@ -116,6 +136,9 @@ pub fn refresh() {
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
+    if listed() {
+        let _ = starts(&to);
+    }
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.

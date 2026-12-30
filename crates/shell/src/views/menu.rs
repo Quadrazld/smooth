@@ -240,6 +240,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
+                i(g::RESTART, "Yeniden başlat", Act::Restart),
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
             v

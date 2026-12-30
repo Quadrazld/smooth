@@ -3,6 +3,20 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.4.7
+
+### Yeni
+
+- Ses çıkışı adada: ses simgesini yukarı ya da aşağı çekince ses kulaklıktan monitöre, monitörden kulaklığa geçer. Hangi cihazların sırada olacağını sen seçersin. Simge, sesin nereden çıktığını gösterir: kulaklıkta ses dalgalı kulaklık, monitörde hoparlörlü ekran. Ayarlar > Adalar > Ayrıntılar'dan açılır, başlangıçta kapalıdır.
+- Kumandada ses çıkışı: telefondan bilgisayarın sesinin hangi cihazdan çıkacağını seçersin. Ayarlar > Telefon'dan açılır, başlangıçta kapalıdır.
+- Smooth'u yeniden başlat: Ayarlar > Hakkında'da ve sağ tık menüsünde. Kapanıp hemen geri açılır, süren zamanlayıcı devam eder.
+
+### Değişen
+
+- Windows açılınca Smooth öbür programların sırasını beklemez, oturum açılır açılmaz başlar. Görev Yöneticisi'nin başlangıç listesinde artık görünmez, Ayarlar > Genel'den açılıp kapatılır.
+- İndirme başlayınca saatin adasında 4-5 saniye görünüp kaybolur. İndirmeler zaten öndeyse yenisi yukarıdan adaya düşer.
+- İndirme adasını hızlıca yana çekmek biten dosyalarda da öncekine ve sonrakine geçer. Dosyayı adadan almak için önce kısa bir an basılı tut; tek indirme varsa beklemeden çekebilirsin.
+
 ## 1.4.6
 
 ### Yeni

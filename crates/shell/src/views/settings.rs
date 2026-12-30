@@ -50,10 +50,10 @@ pub fn page(p: Page) -> (char, &'static str) {
 /// What else people may call a page, to find it by.
 fn also(p: Page) -> &'static str {
     match p {
-        Page::General => "dil language boyut ölçek açılış başlangıç günlük",
+        Page::General => "dil language boyut ölçek açılış başlangıç günlük otomatik",
         Page::Look => "tema renk karanlık koyu açık animasyon yazı tipi",
         Page::Bar => "görev çubuğu taskbar gizle ikon simge",
-        Page::Islands => "ada saat şarj pil halka çubuk dolan simge kronometre zamanlayıcı ekran kartı gpu kurlar dolar altın işlemci bellek",
+        Page::Islands => "ada saat ses çıkışı kulaklık hoparlör monitör şarj pil halka çubuk dolan simge kronometre zamanlayıcı ekran kartı gpu kurlar dolar altın işlemci bellek",
         Page::Search => "kısayol tuş klavye alt tab windows",
         Page::Alerts => "rahatsız etme sessiz bildirim indirme steam qbittorrent torrent",
         Page::Home => "zamanlayıcı odak pano yapılacaklar",
@@ -65,7 +65,7 @@ fn also(p: Page) -> &'static str {
         Page::Lights => "lamba ampul philips hue govee",
         Page::Guides => "yardım kurulum nasıl txt rehber",
         Page::Privacy => "gizlilik internet ağ pano",
-        Page::About => "sürüm güncelleme çıkış kapat",
+        Page::About => "sürüm güncelleme çıkış kapat yeniden başlat restart",
     }
 }
 /// The settings that are about an island, opened where they are.
@@ -412,7 +412,7 @@ pub fn island_name(i: Island) -> &'static str {
 fn island_sub(i: Island) -> &'static str {
     match i {
         Island::Pill => "Ortadaki müzik adası. Bildirimler de burada çıkar",
-        Island::Downloads => "İndirme başlayınca saatin adasında görünür. Kendi adası olsun istersen Bildirimler sayfasından ayır",
+        Island::Downloads => "İndirme başlayınca kısa süre saatin adasında görünür. Kendi adası olsun istersen Bildirimler sayfasından ayır",
         Island::Timer => "Çalışınca müzik adasının yanında kendiliğinden çıkar. Başka yerde istersen seç",
         Island::Clock => "Yalnızca saat ve tarih. Açıkken öbür adadaki saat gizlenir",
         Island::Rates => "Serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayıp seç",
@@ -494,7 +494,21 @@ fn remote(l: &mut List) {
     l.toggle("Son çaldıkların görünsün", "Telefonda, Smooth açıldığından beri Aeri'de çalan şarkılar", cfg.recent, |c| c.remote.recent ^= true);
     l.toggle("Tekrar dinle görünsün", "Telefonda, YouTube Music'in sana önerdiği şarkılar. Aeri'nin ana sayfasından okunur", cfg.again, |c| c.remote.again ^= true);
     l.toggle("Tarayıcıdaki medya da", "Kumanda sayfasında YouTube gibi sekmeler de görünür. Kestirmeler tarayıcıya yine dokunmaz", cfg.browsers, |c| c.remote.browsers ^= true);
-    l.note("Bağlantı şifrelidir. Telefon yalnızca çalan medyayı yönetir; dosyalarına, programlarına ve Discord'a ulaşamaz. Bilgisayar kilitliyken hiçbir şey yapmaz.");
+    l.toggle("Ses çıkışını telefondan seç", "Telefon cihazların adını görür. Listesi Adalar > Ayrıntılar'da", cfg.outputs, |c| c.remote.outputs ^= true);
+    l.note("Bağlantı şifrelidir. Telefon yalnızca çalan medyayı ve izin verdiysen ses çıkışını yönetir; dosyalarına, programlarına ve Discord'a ulaşamaz. Bilgisayar kilitliyken hiçbir şey yapmaz.");
+}
+/// What the sound comes out of, on the island of the clock and status.
+fn outputs(l: &mut List) {
+    let st = l.ui.st;
+    let bar = &st.cfg.bar;
+    l.toggle("Ses çıkışı adada", "Simge kulaklığı ya da monitörü gösterir, yukarı aşağı çekince değişir", bar.outputs, |c| c.bar.outputs ^= true);
+    if bar.outputs || st.cfg.remote.outputs {
+        l.note("Aralarında geçilecek cihazlar. Kapattıkların atlanır:");
+        for d in st.sound.devices.iter().take(24) {
+            let (on, id) = (!bar.outputs_out.contains(&d.id), d.id.clone());
+            l.switch(smooth_core::outputs::name(&d.name), "", on, Act::Set(Rc::new(move |c| c.bar.offer_output(&id, !on))));
+        }
+    }
 }
 /// What an iPhone may do here, and what lets it in.
 fn phone(l: &mut List) {
@@ -723,6 +737,7 @@ fn rows(l: &mut List, p: Page) {
                 "Kulaklık, fare ve telefon için",
                 picks!(cfg.bar.batteries, bar.batteries; "Kapalı" => Beside::Off, "Çubuk" => Beside::Lines, "Dolan" => Beside::Fill, "Halka" => Beside::Rings, "Pil" => Beside::Cells),
             );
+            outputs(l);
             if st.shows(Island::Gpu) {
                 l.pick("Ekran kartı adasında", "", picks!(cfg.bar.gpu, bar.gpu; "Yük" => GpuShows::Load, "Bellek" => GpuShows::Memory, "Sıcaklık" => GpuShows::Temperature));
             }
@@ -823,12 +838,9 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle("İndirme adası", "Tarayıcı, Steam ve qBittorrent indirmeleri. Hangi ekranda duracağı Adalar'da seçilir", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
             if cfg.alerts.downloads {
-                l.toggle(
-                    "İndirmeler saatin yerinde",
-                    "Ayrı ada açılmaz. İndirme başlayınca saatin adasında görünür, yukarı ya da aşağı çekince saate dönersin",
-                    cfg.alerts.downloads_with_clock,
-                    |c| c.alerts.downloads_with_clock ^= true,
-                );
+                l.toggle("İndirmeler saatin yerinde", "Başlayınca birkaç saniye görünür. Yukarı ya da aşağı çekince öne gelir", cfg.alerts.downloads_with_clock, |c| {
+                    c.alerts.downloads_with_clock ^= true
+                });
                 l.note("Torrentleri adadan durdurmak istersen: qBittorrent > Web Arayüzü'nü aç, IP adresini 127.0.0.1 yap, UPnP'yi kapat, bir kullanıcı adı ile parola belirle ve API anahtarı oluştur. Kimlik doğrulamasını kapatma. Başka türlü açıksa Smooth onu kullanmaz.");
             }
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
@@ -1014,6 +1026,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
+            l.button("Smooth'u yeniden başlat", "Kapanıp hemen geri açılır. Süren zamanlayıcı devam eder", "Yeniden başlat", Act::Restart);
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
     }

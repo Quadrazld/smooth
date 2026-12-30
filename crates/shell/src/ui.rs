@@ -20,6 +20,9 @@ pub mod g {
     pub const OFFLINE: char = '\u{F384}';
     pub const BLUETOOTH: char = '\u{E702}';
     pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
+    /// Headphones, as loud as `VOLUME`, and a monitor that is heard.
+    pub const EARS: [char; 4] = ['\u{ED30}', '\u{ED31}', '\u{ED32}', '\u{ED33}'];
+    pub const SCREEN_SOUND: char = '\u{E7F3}';
     pub const MUTE: char = '\u{E74F}';
     pub const POWER: char = '\u{E7E8}';
     pub const LOCK: char = '\u{E72E}';

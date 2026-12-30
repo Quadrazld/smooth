@@ -43,6 +43,8 @@ pub enum Grab {
     Dial(i32, i32),
     /// So is the one that shows the desktop, for the night light.
     Sky(i32, i32),
+    /// The sign of the volume is pulled up or down for another output.
+    Outlet(i32, i32),
     /// The same with the island of Discord, which brings it or puts it away.
     Logo(i32, i32),
     /// And the player, for a look at the songs around the one that plays.
@@ -159,8 +161,9 @@ impl App {
                 self.point(n, Some((x, y)));
                 self.point_clip();
             }
-            // On the island of downloads, up and down turns to another one, so only a pull aside takes the file along.
-            Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, .. } if !((y - py).abs() > (x - px).abs() && self.fetch_way(n, *slot, false).is_some()) => {
+            // On the island of downloads a pull turns to another one. Aside it takes the file along where there is no other, or once it was
+            // held for a moment.
+            Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, since, .. } if !self.turns_fetch(n, *slot, (y - py).abs() <= (x - px).abs(), since.elapsed()) => {
                 if (x - px).hypot(y - py) > TAKE_DRAG {
                     let (id, slot, place, scale) = (*id, *slot, *place, self.screens[n].scale);
                     self.grab = Grab::None;
@@ -183,8 +186,21 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (slot @ Slot::Bar(Island::Status), None) if far > ISLAND_DRAG && (y - py).abs() > (x - px).abs() && since.elapsed() < HOLD && self.on_sound(n, *slot, *place) => {
+                        let (slot, place, up) = (*slot, *place, *py - y);
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        win::pointer(win::Pointer::Gone);
+                        self.cancel(Tick::Outlet);
+                        self.grab = Grab::Outlet(sx, sy);
+                        let from = self.st.sound.device.clone();
+                        self.st.outlet = Some(Outlet { to: from.clone(), from, by: 0 });
+                        self.st.outlet_turn.begin();
+                        self.pull_outlet(up);
+                    }
                     // Held for a moment first, it is the island itself that is taken along.
-                    (slot, _) if far > ISLAND_DRAG && self.fetch_way(n, *slot, (y - py).abs() <= (x - px).abs()).is_some() && ((y - py).abs() > (x - px).abs() || since.elapsed() < HOLD) => {
+                    (slot, _) if far > ISLAND_DRAG && self.turns_fetch(n, *slot, (y - py).abs() <= (x - px).abs(), since.elapsed()) => {
                         let aside = (y - py).abs() <= (x - px).abs();
                         let face = self.fetch_way(n, *slot, aside) == Some(true);
                         let (slot, place, up) = (*slot, *place, if aside { *px - x } else { *py - y });
@@ -349,11 +365,11 @@ impl App {
                 self.set(|c| c.home.words = was + up);
                 self.dirty |= topic::VIEW;
             }
-            &(Grab::Dial(px, py) | Grab::Sky(px, py) | Grab::Logo(px, py) | Grab::Peek(px, py) | Grab::Fetches(px, py, ..)) => {
+            &(Grab::Dial(px, py) | Grab::Sky(px, py) | Grab::Logo(px, py) | Grab::Outlet(px, py) | Grab::Peek(px, py) | Grab::Fetches(px, py, ..)) => {
                 // Where it is now, not where it was: some of what is still to come is from before it was put back.
                 let now = if self.run.hands_off { (sx, sy) } else { util::cursor() };
                 if self.run.hands_off {
-                    if let Grab::Dial(x, y) | Grab::Sky(x, y) | Grab::Logo(x, y) | Grab::Peek(x, y) | Grab::Fetches(x, y, ..) = &mut self.grab {
+                    if let Grab::Dial(x, y) | Grab::Sky(x, y) | Grab::Logo(x, y) | Grab::Outlet(x, y) | Grab::Peek(x, y) | Grab::Fetches(x, y, ..) = &mut self.grab {
                         (*x, *y) = (sx, sy);
                     }
                 } else if now != (px, py) {
@@ -364,6 +380,7 @@ impl App {
                     Grab::Sky(..) => self.pull_sky(up),
                     Grab::Logo(..) => self.pull_logo(up),
                     Grab::Peek(..) => self.pull_peek(up),
+                    Grab::Outlet(..) => self.pull_outlet(up),
                     Grab::Fetches(_, _, true, _) => self.pull_fetch((px - now.0) as f32 / self.screens[n].scale, false),
                     Grab::Fetches(_, _, _, face) => self.pull_fetch(up, face),
                     _ if up != 0.0 && self.st.lamps.dial.as_mut().is_some_and(|d| d.pull(up)) => self.dial_says(),
@@ -708,7 +725,7 @@ impl App {
         matches!(slot, Slot::Bar(_)) && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(_)))
     }
     /// The glass gives way a little under the finger.
-    fn squeeze(&mut self, n: usize, slot: Slot, down: bool) {
+    pub fn squeeze(&mut self, n: usize, slot: Slot, down: bool) {
         let on = if down { self.motion.feedback() } else { self.motion.bounce() };
         let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if *i != Island::Apps);
         // Letting go always counts, whatever the island has become since.
@@ -786,6 +803,7 @@ impl App {
             Grab::Sky(..) => self.sky_ends(),
             Grab::Logo(..) => self.logo_ends(),
             Grab::Peek(..) => self.peek_ends(),
+            Grab::Outlet(..) => self.outlet_ends(),
             Grab::Fetches(..) => win::pointer(win::Pointer::Arrow),
             Grab::Swipe(px, _, wound) => {
                 if let Some((.., w)) = self.st.wind.take() {
@@ -850,6 +868,7 @@ impl App {
             Grab::Sky(..) => self.sky_ends(),
             Grab::Logo(..) => self.logo_ends(),
             Grab::Peek(..) => self.peek_ends(),
+            Grab::Outlet(..) => self.outlet_ends(),
             Grab::Text(..) | Grab::Bar(..) | Grab::Sheet { .. } | Grab::Sticker(..) => {}
         }
     }
@@ -1307,7 +1326,53 @@ impl App {
         }
         (self.st.face(m, i) == Island::Downloads && self.st.fetched().count() > 1).then_some(false)
     }
+    /// Whether a pull this way turns the island of downloads, held for so long before.
+    fn turns_fetch(&self, n: usize, slot: Slot, aside: bool, held: Duration) -> bool {
+        (!aside || held < HOLD) && self.fetch_way(n, slot, aside).is_some()
+    }
+    /// Is this the part of the island that shows the volume, or the output that was just turned to?
+    fn on_sound(&self, n: usize, slot: Slot, place: Place) -> bool {
+        self.st.cfg.bar.outputs
+            && self.is_island(n, slot)
+            && self.st.outlets().next().is_some()
+            && self.screens[n].spot(slot, place).is_some_and(|(s, _)| matches!(s.act, Act::Toggle(What::Quick(Quick::Main | Quick::Sound))))
+    }
+    /// Every pull is one output, and one back in the same pull leads to where it began. Nothing is switched before the hand lets go.
+    fn pull_outlet(&mut self, up: f32) {
+        const ROUND: usize = i32::MAX as usize;
+        let was = self.st.outlet_turn.by;
+        if self.st.outlet_turn.pull(up, ROUND, ROUND) {
+            let by = self.st.outlet_turn.by - was;
+            let all: Vec<_> = self.st.outlets().map(|d| d.id.clone()).collect();
+            let all: Vec<_> = all.iter().map(String::as_str).collect();
+            if let Some(o) = &mut self.st.outlet {
+                o.by += by;
+                o.to = smooth_core::outputs::turned(&all, &o.from, o.by).map_or_else(|| o.from.clone(), |i| all[i].into());
+            }
+            self.dirty |= topic::SOUND;
+        }
+    }
+    fn outlet_ends(&mut self) {
+        win::pointer(win::Pointer::Arrow);
+        if let Some(to) = self.st.outlet.as_ref().map(|o| o.to.clone()).filter(|to| *to != self.st.sound.device) {
+            self.put_out(to);
+        }
+        self.later(Tick::Outlet, 1800);
+    }
+    /// The sound comes out of this from now on.
+    pub fn put_out(&mut self, id: String) {
+        self.st.sound.device.clone_from(&id);
+        let _ = self.to.audio.send(audio::Cmd::Device(id));
+        self.dirty |= topic::SOUND;
+    }
+    pub fn outlet_goes(&mut self) {
+        if self.st.outlet.take().is_some() {
+            self.st.outlet_turn.turn(1);
+            self.dirty |= topic::SOUND;
+        }
+    }
     fn turn_face(&mut self, by: i32) {
+        self.st.fetch_brief = None;
         self.st.turn_face(by);
         // Whoever turned it wants to see that.
         self.cancel(Tick::Tuck);
@@ -1324,6 +1389,7 @@ impl App {
             } else {
                 // Back beyond where it began is two steps, and the same side again.
                 self.st.fetch_face ^= by % 2 != 0;
+                self.st.fetch_brief = None;
                 self.cancel(Tick::Tuck);
                 self.dirty |= topic::TIMER;
             }

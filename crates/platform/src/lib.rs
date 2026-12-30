@@ -23,6 +23,7 @@ pub mod hue;
 pub mod image;
 pub mod jumplist;
 pub mod keys;
+pub mod logon;
 pub mod media;
 pub mod net;
 pub mod night;

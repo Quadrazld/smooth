@@ -394,9 +394,7 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::Disconnect);
             }
             Act::Output(id) => {
-                self.st.sound.device.clone_from(&id);
-                let _ = self.to.audio.send(audio::Cmd::Device(id));
-                self.dirty |= topic::SOUND;
+                self.put_out(id);
             }
             Act::Lit(m) => {
                 self.st.lit = m;
@@ -706,6 +704,7 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::Restart => self.restart(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();

@@ -296,6 +296,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Island(Island::Status)
         }
+        "status-ears" | "status-ears-low" | "status-screen" | "status-outlet" | "status-outlet-screen" => {
+            st.cfg.bar.outputs = true;
+            st.cfg.bar.batteries = Beside::Rings;
+            st.sound.devices.push(os::audio::Device { id: "c".into(), name: "G27Q2 (NVIDIA High Definition Audio)".into(), headphones: false, screen: true });
+            st.sound.devices[0].name = "Kulaklıklar (Arctis Nova 7 Gen 2)".into();
+            let to = if name.ends_with("screen") { "c" } else { "a" };
+            st.sound.device = to.into();
+            if name == "status-ears-low" {
+                st.sound.volume = 0.1;
+            }
+            st.outlet = name.starts_with("status-outlet").then(|| Outlet { from: "a".into(), by: 0, to: to.into() });
+            What::Island(Island::Status)
+        }
         "status-rings" => {
             st.cfg.bar.batteries = Beside::Rings;
             What::Island(Island::Status)
@@ -403,6 +416,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.remote.code = (!st.remote.paired).then(|| ("482 061".into(), "http://192.168.1.20:26561".into()));
             st.folds.insert(crate::views::settings::part(Page::Phone, "Kumanda sayfası"), true);
             What::Settings(Page::Phone)
+        }
+        "outputs-settings" => {
+            (st.cfg.bar.outputs, st.sound.devices[1].name) = (true, "G27Q2 (NVIDIA High Definition Audio)".into());
+            for (group, open) in [("Temel", false), ("Bilgisayar", false), ("Takip", false), ("Bağlantılar", false), ("Ayrıntılar", true)] {
+                st.folds.insert(crate::views::settings::part(Page::Islands, group), open);
+            }
+            What::Settings(Page::Islands)
         }
         "phone-settings" => {
             st.cfg.door.on = true;
@@ -1302,7 +1322,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         repeat: Some(smooth_core::aeri::Repeat::All),
         sources: 2,
     });
-    let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
+    let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h, screen: name.contains("(NVIDIA") };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {
         volume: 0.62,

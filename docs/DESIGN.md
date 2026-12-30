@@ -593,10 +593,21 @@ The libraries are gone through only when that log has grown, as they may be on d
 outside before each picture, so that a mistake in what fills it cannot make it grow for ever.
 
 Downloads share the place of the clock (`State::fetch_host`, `State::face`) unless that is switched off. The clock alone gives the width, so turning from one
-to the other changes no size. Each download shows itself there once, when it is first seen running; ten seconds after the last one the clock comes back.
+to the other changes no size. A new download looks in there once for a few seconds (`State::fetches_come`). If somebody
+has turned to the downloads they stay, a new one falls in from above, and ten seconds after the last one the clock comes back.
 
 Programs paint the badges on their buttons themselves, mostly a small red spot with a number. `core/badge.rs` takes the number off the spot, so that it can be
 painted in the colours of the bar and in the middle. Any other picture stays as it is.
+
+## What the sound comes out of
+The sign of the volume is pulled like a song in the pill (`queue::Peek`, the belt), but the output is only switched when the hand lets go: some take a second
+to wake up, and those passed on the way are not meant. The signs of headphones and monitors are those with sound in them, as plain headphones stand for a battery.
+The phone gets names and places, never the ids of Windows.
+
+## Starting with Windows
+A task of the user (`platform/logon.rs`), since the programs in the `Run` list are started one after another: Smooth came up to three minutes after signing in.
+No administrator is needed for it. A task has a priority of 7 unless told otherwise, which slows down the program and all it starts. The entry in the list goes
+once there is a task, and is used again where none can be made.
 
 ## Uninstalling
 

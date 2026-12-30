@@ -66,6 +66,8 @@ pub enum Ask {
     Browsers(bool),
     /// The music stops after so many minutes; 0: it does not.
     Sleep(u16),
+    /// The sound of the computer comes out of another thing, by its place among those that the page was told of and its name.
+    Output(usize, String),
 }
 impl Ask {
     /// This list is all there is.
@@ -87,6 +89,7 @@ impl Ask {
             "wave" => Ask::Wave(on()?),
             "browsers" => Ask::Browsers(on()?),
             "sleep" => Ask::Sleep(number("v")?.try_into().ok().filter(|n| *n <= 600)?),
+            "output" => Ask::Output(number("v")?, v.get("name")?.as_str().filter(|n| n.len() <= 400)?.to_string()),
             "shuffle" => Ask::Shuffle,
             "repeat" => Ask::Repeat,
             "jump" => Ask::Jump(number("v")?, id()?),
@@ -489,6 +492,8 @@ pub struct Now {
     pub until: i64,
     /// After how many minutes that was to be.
     pub minutes: u16,
+    /// What the sound of the computer can come out of, if that may be seen: the name, "h" for headphones or "s" for a monitor, and whether it is this one.
+    pub outputs: Vec<(String, &'static str, bool)>,
 }
 /// The bars as they go to the page.
 pub fn bars(v: &[f32]) -> String {
@@ -533,6 +538,8 @@ mod tests {
         assert_eq!(ask(r#"{"c":"seek","v":12.5}"#), Some(Ask::Seek(12.5)));
         assert_eq!(ask(r#"{"c":"keep","url":"https://music.youtube.com/playlist?list=PLabcdefgh"}"#), Some(Ask::Keep("PLabcdefgh".into())));
         assert_eq!((ask(r#"{"c":"keep","url":"file:///c:/x"}"#), ask(r#"{"c":"start","id":"a b"}"#)), (Some(Ask::Keep(String::new())), None));
+        assert_eq!(ask(r#"{"c":"output","v":1,"name":"G27Q2"}"#), Some(Ask::Output(1, "G27Q2".into())));
+        assert_eq!((ask(r#"{"c":"output","name":"G27Q2"}"#), ask(r#"{"c":"output","v":1}"#), ask(r#"{"c":"output","v":-1,"name":""}"#)), (None, None, None));
         assert_eq!((ask(r#"{"c":"browsers","v":true}"#), ask(r#"{"c":"browsers"}"#), ask(r#"{"c":"wave","v":1}"#)), (Some(Ask::Browsers(true)), None, None));
         assert_eq!((ask(r#"{"c":"find","v":" a b "}"#), ask(r#"{"c":"find","v":" "}"#), ask(r#"{"c":"find"}"#)), (Some(Ask::Find("a b".into())), None, None));
         assert_eq!((ask(r#"{"c":"enqueue","id":"a"}"#), ask(r#"{"c":"enqueue","id":"a","v":true}"#)), (Some(Ask::Enqueue("a".into(), false)), Some(Ask::Enqueue("a".into(), true))));
