@@ -34,7 +34,7 @@ impl fmt::Display for Lan {
 pub struct Secret {
     pub key: String,
     pub print: [u8; 32],
-    /// Shared with the bridge for the quick way (`Area`). Who was introduced before 1.4.9 has none.
+    /// Shared with the bridge for the quick way (`Area`). Who was introduced before 2.0 has none.
     pub stream: Option<[u8; 16]>,
 }
 /// The key is for nobody's eyes, not even in a log.
