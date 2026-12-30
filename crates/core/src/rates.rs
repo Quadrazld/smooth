@@ -86,6 +86,8 @@ impl Source {
         let (day, last) = (0..4).filter_map(|n| lists(-n)).find(|d| d.1 <= now)?;
         let next = (0..4).filter_map(lists).find(|d| d.1 > now)?.1 - now;
         let wait = match () {
+            // Its arrows need the list before it, which older versions did not keep.
+            _ if !asked && have.base.is_none() => 0,
             _ if have.stamp.get(..10).and_then(Date::parse).is_some_and(|d| d >= day) => next,
             _ if !asked => 0,
             // Late, or a holiday.
@@ -121,6 +123,21 @@ impl Source {
             (_, Kind::CashSells) => "Efektif satış",
         }
     }
+    /// The same with prices of an earlier day to compare them to. `kept`: the last ones we had.
+    pub fn ask_since(self, get: impl Fn(&str) -> Option<String>, kept: Option<Rates>) -> Option<Rates> {
+        let mut new = self.ask(&get)?;
+        new.base = match self {
+            Source::Market => None,
+            Source::Tcmb => new.before_in(kept).or_else(|| {
+                let day = new.day()?;
+                // The longest holidays have nine days.
+                let days = (1..=11).map(|n| day.add(-n)).filter(|d| d.weekday() < 5);
+                days.filter_map(|d| read_tcmb(&get(&tcmb_of(d))?).filter(|r| r.day() == Some(d))).next().map(Box::new)
+            }),
+            Source::Altinkaynak => new.earlier(kept),
+        };
+        Some(new)
+    }
     /// All of its prices, or nothing. `get` reads an address.
     pub fn ask(self, get: impl Fn(&str) -> Option<String>) -> Option<Rates> {
         match self {
@@ -140,7 +157,8 @@ pub struct Price {
     pub sells: f64,
     pub cash_buys: Option<f64>,
     pub cash_sells: Option<f64>,
-    /// How far it has moved today, in percent, as the source works it out; 0 if it does not say.
+    /// How far it has moved today, in percent, as the source works it out; 0 if it does not say. Known from the first reading on, and also
+    /// while the markets are closed.
     pub today: f64,
 }
 impl Price {
@@ -155,10 +173,6 @@ impl Price {
     fn sound(&self) -> bool {
         self.today.is_finite() && [Some(self.sells), self.buys, self.cash_buys, self.cash_sells].into_iter().flatten().all(|p| p.is_finite() && p > 0.0)
     }
-    /// Which way the price has gone today. Known from the first reading on, and also while the markets are closed.
-    pub fn moved(&self) -> Ordering {
-        self.today.partial_cmp(&0.0).unwrap_or(Ordering::Equal)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -170,6 +184,18 @@ pub struct Rates {
     pub gram: Option<Price>,
     /// When the source worked these out: `2026-12-27 23:26:01`, or only the day.
     pub stamp: String,
+    /// Those of an earlier day, to tell how far each has moved since. The market says that itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Box<Rates>>,
+}
+/// One of the prices as it is shown.
+pub struct Shown {
+    /// Gold has a coin for a sign.
+    pub sign: &'static str,
+    pub name: &'static str,
+    pub value: Option<f64>,
+    /// In percent, since what [`Rates::since`] says; 0 if that is not known.
+    pub moved: f64,
 }
 
 /// How long to wait after so many tries in vain while there are no prices from this run: right after the start there may be no network yet.
@@ -194,7 +220,7 @@ pub fn read(json: &str) -> Option<Rates> {
         let of = |k: &str| p.get(k).and_then(number).filter(|p| *p > 0.0);
         Some(Price { buys: of("Buying"), sells: of("Selling")?, today: p.get("Change").and_then(number).unwrap_or(0.0), ..Default::default() })
     };
-    Some(Rates { dollar: price("USD")?, euro: price("EUR")?, gram: Some(price("GRA").or_else(|| price("gram-altin"))?), stamp: v.get("Update_Date")?.as_str()?.into() })
+    Some(Rates { dollar: price("USD")?, euro: price("EUR")?, gram: Some(price("GRA").or_else(|| price("gram-altin"))?), stamp: v.get("Update_Date")?.as_str()?.into(), base: None })
 }
 
 /// `28.12.2026` → `2026-12-28`
@@ -214,7 +240,7 @@ fn read_tcmb(xml: &str) -> Option<Rates> {
         let of = |k: &str| between(&part, &format!("<{k}>"), &format!("</{k}>"))?.trim().parse::<f64>().ok().filter(|p| p.is_finite() && *p > 0.0);
         Some(Price { buys: of("ForexBuying"), sells: of("ForexSelling")?, cash_buys: of("BanknoteBuying"), cash_sells: of("BanknoteSelling"), today: 0.0 })
     };
-    Some(Rates { dollar: price("USD")?, euro: price("EUR")?, gram: None, stamp: day(&between(xml, "Tarih=\"", "\"")?)? })
+    Some(Rates { dollar: price("USD")?, euro: price("EUR")?, gram: None, stamp: day(&between(xml, "Tarih=\"", "\"")?)?, base: None })
 }
 fn read_altinkaynak(money: &str, gold: &str) -> Option<Rates> {
     let list = |s: &str| serde_json::from_str::<Vec<Value>>(s.trim_start_matches('\u{feff}')).ok();
@@ -228,18 +254,59 @@ fn read_altinkaynak(money: &str, gold: &str) -> Option<Rates> {
     let (date, time) = dollar.get("GuncellenmeZamani")?.as_str()?.split_once(' ')?;
     let time = time.get(..5).filter(|t| t.bytes().enumerate().all(|(i, b)| if i == 2 { b == b':' } else { b.is_ascii_digit() }))?;
     // GA is a gram as it is sold over the counter.
-    Some(Rates { dollar: price(&dollar)?, euro: price(&find(&money, "EUR")?)?, gram: Some(price(&find(&gold, "GA")?)?), stamp: format!("{} {time}", day(date)?) })
+    Some(Rates { dollar: price(&dollar)?, euro: price(&find(&money, "EUR")?)?, gram: Some(price(&find(&gold, "GA")?)?), stamp: format!("{} {time}", day(date)?), base: None })
+}
+/// Which way a price has gone.
+pub fn way(moved: f64) -> Ordering {
+    // Less than what is shown of it is nothing.
+    if moved.abs() < 0.005 {
+        Ordering::Equal
+    } else {
+        moved.total_cmp(&0.0)
+    }
+}
+/// Where the central bank keeps its list of that day. There is none of a holiday.
+fn tcmb_of(d: Date) -> String {
+    format!("https://www.tcmb.gov.tr/kurlar/{:04}{:02}/{:02}{:02}{:04}.xml", d.y, d.m, d.d, d.m, d.y)
 }
 
 impl Rates {
-    /// What is shown, in its order: sign, name, price. Gold has a coin for a sign.
-    pub fn all(&self) -> Vec<(&'static str, &'static str, &Price)> {
-        let gram = self.gram.iter().map(|p| ("", "Gram altın", p));
-        [("$", "Dolar", &self.dollar), ("€", "Euro", &self.euro)].into_iter().chain(gram).collect()
+    fn day(&self) -> Option<Date> {
+        Date::parse(self.stamp.get(..10)?)
+    }
+    /// What the same list was compared to when it was read before.
+    fn before_in(&self, kept: Option<Rates>) -> Option<Box<Rates>> {
+        kept.filter(|k| k.stamp == self.stamp)?.base
+    }
+    /// The last prices we had from an earlier day, or, if there are none, the first ones of this day.
+    fn earlier(&self, kept: Option<Rates>) -> Option<Box<Rates>> {
+        let mut k = kept.filter(Rates::sound)?;
+        match k.base.take() {
+            Some(b) if k.day() == self.day() => Some(b),
+            _ if k.stamp < self.stamp => Some(Box::new(k)),
+            b => b,
+        }
+    }
+    /// What is shown, in its order.
+    pub fn all(&self, k: Kind) -> Vec<Shown> {
+        let shown = |sign, name, p: &Price, before: Option<&Price>| {
+            let value = p.of(k);
+            let since = value.zip(before.and_then(|b| b.of(k))).map(|(now, was)| (now - was) / was * 100.0);
+            Shown { sign, name, value, moved: since.unwrap_or(p.today) }
+        };
+        let b = self.base.as_deref();
+        let gram = self.gram.iter().map(|p| shown("", "Gram altın", p, b.and_then(|b| b.gram.as_ref())));
+        [shown("$", "Dolar", &self.dollar, b.map(|b| &b.dollar)), shown("€", "Euro", &self.euro, b.map(|b| &b.euro))].into_iter().chain(gram).collect()
+    }
+    /// Since when the prices have moved as far as it says: `29.12 17:58`. The market does not tell.
+    pub fn since(&self, today: Date) -> Option<String> {
+        let b = self.base.as_ref()?;
+        // The list of a day has no time, but it is always the same.
+        Some(if b.stamp.len() < 16 { format!("{}.{} 15:30", b.stamp.get(8..10)?, b.stamp.get(5..7)?) } else { b.time(today) })
     }
     /// All of them in a line.
     pub fn said(&self, k: Kind) -> String {
-        self.all().iter().map(|(_, name, p)| format!("{name} {}", p.of(k).map_or("–".into(), lira))).collect::<Vec<_>>().join(", ") + " TL"
+        self.all(k).iter().map(|s| format!("{} {}", s.name, s.value.map_or("–".into(), lira))).collect::<Vec<_>>().join(", ") + " TL"
     }
     /// Are these the prices of that day? Those kept on the disk may be older.
     pub fn of(&self, day: Date) -> bool {
@@ -258,7 +325,8 @@ impl Rates {
     }
     /// Could these have been read? What is kept on the disk may have been changed there.
     pub fn sound(&self) -> bool {
-        self.all().iter().all(|x| x.2.sound())
+        // What it is compared to has nothing of its own to be compared to.
+        [Some(&self.dollar), Some(&self.euro), self.gram.as_ref()].into_iter().flatten().all(Price::sound) && self.base.as_ref().is_none_or(|b| b.base.is_none() && b.sound())
     }
 }
 
@@ -309,6 +377,55 @@ mod tests {
         }
     }
     #[test]
+    fn the_list_of_the_bank_is_compared_to_the_one_before() {
+        let list = |d: &str, usd: f64| {
+            let one = |c: &str| format!(r#"<Currency Kod="{c}" CurrencyCode="{c}"><ForexBuying>{usd}</ForexBuying><ForexSelling>{usd}</ForexSelling><BanknoteBuying></BanknoteBuying></Currency>"#);
+            format!(r#"<Tarih_Date Tarih="{d}">{}{}</Tarih_Date>"#, one("USD"), one("EUR"))
+        };
+        // A Monday; the Friday before was a holiday.
+        let asked = std::cell::Cell::new(0);
+        let get = |u: &str| {
+            asked.set(asked.get() + 1);
+            match u {
+                TCMB => Some(list("28.12.2026", 51.0)),
+                "https://www.tcmb.gov.tr/kurlar/202612/24122026.xml" => Some(list("24.12.2026", 50.0)),
+                _ => None,
+            }
+        };
+        let today = Date::new(2026, 12, 28);
+        let r = Source::Tcmb.ask_since(get, None).unwrap();
+        assert_eq!((r.since(today).as_deref(), asked.get()), (Some("24.12 15:30"), 3));
+        let all = r.all(Kind::Sells);
+        assert!((all[0].moved - 2.0).abs() < 1e-9 && way(all[0].moved) == Ordering::Greater);
+        assert_eq!(way(r.all(Kind::CashBuys)[0].moved), Ordering::Equal, "there is no price of that");
+        assert!(r.sound());
+        // The same list again: the one before is known by now.
+        assert!(Source::Tcmb.ask_since(get, Some(r.clone())) == Some(r) && asked.get() == 4);
+        // Without any the prices are there all the same.
+        let none = Source::Tcmb.ask_since(|u| (u == TCMB).then(|| list("28.12.2026", 51.0)), None).unwrap();
+        assert!(none.base.is_none() && none.since(today).is_none());
+    }
+    #[test]
+    fn a_shop_is_compared_to_what_it_said_the_day_before() {
+        let at = |stamp: &str, usd: f64| Rates { stamp: stamp.into(), ..read(&answer("23:26:01", usd, 55.0, 6018.3)).unwrap() };
+        let then = |new: Rates, kept: Option<Rates>| Rates { base: new.earlier(kept), ..new };
+        let today = Date::new(2026, 12, 30);
+        let first = then(at("2026-12-29 09:00", 50.0), None);
+        assert!(first.base.is_none());
+        // The first day there is only what it said first.
+        let noon = then(at("2026-12-29 12:00", 51.0), Some(first));
+        let evening = then(at("2026-12-29 18:00", 52.0), Some(noon));
+        assert_eq!(evening.since(today).as_deref(), Some("29.12 09:00"));
+        // From then on the last word of the day before.
+        let next = then(at("2026-12-30 09:00", 52.0), Some(evening));
+        let later = then(at("2026-12-30 10:00", 51.48), Some(next));
+        assert_eq!(later.since(today).as_deref(), Some("29.12 18:00"));
+        assert!((later.all(Kind::Sells)[0].moved + 1.0).abs() < 1e-9);
+        assert!(later.sound() && later.base.as_ref().is_some_and(|b| b.base.is_none()));
+        // Asked again without anything new.
+        assert_eq!(then(at("2026-12-30 10:00", 51.48), Some(later.clone())), later);
+    }
+    #[test]
     fn the_last_prices_outlive_the_program() {
         let r = read(&answer("23:26:01", 51.6242, 55.2974, 6018.3)).unwrap();
         let back: Option<Rates> = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
@@ -340,7 +457,8 @@ mod tests {
     fn the_central_bank_is_asked_once_a_working_day() {
         // Monday the 28th; the clock is that of Turkey.
         let at = |d: u8, h: i64, m: i64| Date::new(2026, 12, d).at(h * 60 + m) - 3 * 3600;
-        let have = |d: u8| Rates { stamp: format!("2026-12-{d}"), ..read(&answer("23:26:01", 51.0, 55.0, 6018.3)).unwrap() };
+        let list = || read(&answer("23:26:01", 51.0, 55.0, 6018.3)).unwrap();
+        let have = |d: u8| Rates { stamp: format!("2026-12-{d}"), base: Some(Box::new(list())), ..read(&answer("23:26:01", 51.0, 55.0, 6018.3)).unwrap() };
         let rests = |d: u8, now, asked| Source::Tcmb.rests(&have(d), now, asked).unwrap().as_secs() / 60;
         // It has that of today: until tomorrow, however often it starts.
         assert_eq!([rests(28, at(28, 16, 35), true), rests(28, at(28, 16, 35), false), rests(28, at(29, 9, 35), false)], [23 * 60, 23 * 60, 6 * 60]);
@@ -388,10 +506,10 @@ mod tests {
     #[test]
     fn arrows_are_there_from_the_first_reading() {
         let text = answer("23:26:01", 51.0, 55.0, 6018.3);
-        let r = read(&text).unwrap();
-        assert_eq!((r.dollar.moved(), r.euro.moved(), r.gram.unwrap().moved()), (Ordering::Greater, Ordering::Less, Ordering::Less));
-        assert_eq!(read(&text.replace("0.01", "0")).unwrap().dollar.moved(), Ordering::Equal);
-        assert_eq!(read(&text.replace("\"Change\":0.01", "\"x\":1")).unwrap().dollar.moved(), Ordering::Equal, "a price without a change is still a price");
+        let ways = |text: &str| read(text).unwrap().all(Kind::Sells).iter().map(|s| way(s.moved)).collect::<Vec<_>>();
+        assert_eq!(ways(&text), [Ordering::Greater, Ordering::Less, Ordering::Less]);
+        assert_eq!(ways(&text.replace("0.01", "0"))[0], Ordering::Equal);
+        assert_eq!(ways(&text.replace("\"Change\":0.01", "\"x\":1"))[0], Ordering::Equal, "a price without a change is still a price");
     }
     #[test]
     fn writes_prices_the_turkish_way() {

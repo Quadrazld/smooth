@@ -9,6 +9,8 @@ those who use Smooth: what they will notice, in plain words.
 
 - Ses çıkışı adada: ses simgesini yukarı ya da aşağı çekince ses kulaklıktan monitöre, monitörden kulaklığa geçer. Hangi cihazların sırada olacağını sen seçersin. Simge, sesin nereden çıktığını gösterir: kulaklıkta ses dalgalı kulaklık, monitörde hoparlörlü ekran. Ayarlar > Adalar > Ayrıntılar'dan açılır, başlangıçta kapalıdır.
 - Kumandada ses çıkışı: telefondan bilgisayarın sesinin hangi cihazdan çıkacağını seçersin. Ayarlar > Telefon'dan açılır, başlangıçta kapalıdır.
+- Açılışta karşılama: oturum açınca müzik adasında bir kez, 4-5 saniye “İyi akşamlar” gibi adınla bir selam çıkar. Ayarlar > Genel > Temel'den açılır, başlangıçta kapalıdır.
+- Kur adasında yön okları TCMB ve Altınkaynak'ta da var. TCMB bir önceki iş gününün kuruyla, Altınkaynak önceki günün son fiyatıyla karşılaştırılır; panelin altında hangi güne ve saate göre olduğu yazar.
 - Smooth'u yeniden başlat: Ayarlar > Hakkında'da ve sağ tık menüsünde. Kapanıp hemen geri açılır, süren zamanlayıcı devam eder.
 
 ### Değişen
@@ -16,6 +18,9 @@ those who use Smooth: what they will notice, in plain words.
 - Windows açılınca Smooth öbür programların sırasını beklemez, oturum açılır açılmaz başlar. Görev Yöneticisi'nin başlangıç listesinde artık görünmez, Ayarlar > Genel'den açılıp kapatılır.
 - İndirme başlayınca saatin adasında 4-5 saniye görünüp kaybolur. İndirmeler zaten öndeyse yenisi yukarıdan adaya düşer.
 - İndirme adasını hızlıca yana çekmek biten dosyalarda da öncekine ve sonrakine geçer. Dosyayı adadan almak için önce kısa bir an basılı tut; tek indirme varsa beklemeden çekebilirsin.
+- Uygulama adasını daraltınca kapalı uygulamalar soldaki dört karenin içine uçar, genişletince oradan çıkar. Açılan ve kapanan uygulamalar yerinde, daha yumuşak gelip gider.
+- Tarayıcıda önceki ya da sonraki düğmesi yoksa müzik adasında yeri boş kalmaz.
+- Ses çıkışını çekip bıraktıktan sonra adanın eski hâline dönmesini beklemen gerekmez, üstüne tıklaman yeter.
 
 ## 1.4.6
 

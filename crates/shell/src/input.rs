@@ -1335,7 +1335,7 @@ impl App {
         self.st.cfg.bar.outputs
             && self.is_island(n, slot)
             && self.st.outlets().next().is_some()
-            && self.screens[n].spot(slot, place).is_some_and(|(s, _)| matches!(s.act, Act::Toggle(What::Quick(Quick::Main | Quick::Sound))))
+            && self.screens[n].spot(slot, place).is_some_and(|(s, _)| matches!(s.act, Act::Outlet | Act::Toggle(What::Quick(Quick::Main | Quick::Sound))))
     }
     /// Every pull is one output, and one back in the same pull leads to where it began. Nothing is switched before the hand lets go.
     fn pull_outlet(&mut self, up: f32) {

@@ -50,7 +50,7 @@ pub fn page(p: Page) -> (char, &'static str) {
 /// What else people may call a page, to find it by.
 fn also(p: Page) -> &'static str {
     match p {
-        Page::General => "dil language boyut ölçek açılış başlangıç günlük otomatik",
+        Page::General => "dil language boyut ölçek açılış başlangıç günlük otomatik karşılama selam günaydın iyi akşamlar",
         Page::Look => "tema renk karanlık koyu açık animasyon yazı tipi",
         Page::Bar => "görev çubuğu taskbar gizle ikon simge",
         Page::Islands => "ada saat ses çıkışı kulaklık hoparlör monitör şarj pil halka çubuk dolan simge kronometre zamanlayıcı ekran kartı gpu kurlar dolar altın işlemci bellek",
@@ -639,6 +639,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            l.toggle("Açılışta karşıla", "Oturum açınca adada bir kez “İyi akşamlar” gibi bir selam", cfg.general.greets, |c| c.general.greets ^= true);
             diary(l);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));

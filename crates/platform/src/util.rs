@@ -461,6 +461,22 @@ pub fn idle_seconds() -> u32 {
     }
 }
 
+/// When the user signed in, in seconds since 1970. Fast startup does not touch it, as it does the time the computer has been on.
+pub fn signed_in() -> Option<i64> {
+    use windows::Win32::System::RemoteDesktop::*;
+    unsafe {
+        let (mut p, mut n) = (PWSTR::null(), 0);
+        WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut p, &mut n).ok()?;
+        if p.is_null() {
+            return None;
+        }
+        // SAFETY: it is as long as Windows says, which is looked at first.
+        let at = (n as usize >= size_of::<WTSINFOEXW>()).then(|| std::ptr::read_unaligned(p.0 as *const WTSINFOEXW)).filter(|i| i.Level == 1);
+        WTSFreeMemory(p.0 as _);
+        let at = at?.Data.WTSInfoExLevel1.LogonTime;
+        (at > 0).then(|| at / 10_000_000 - 11_644_473_600)
+    }
+}
 pub fn user_name() -> String {
     use windows::Win32::Security::Authentication::Identity::*;
     unsafe {
@@ -538,6 +554,13 @@ pub fn utf16(b: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn signing_in_was_before_now() {
+        // A service, as on a build server, may have no time of it.
+        let at = super::signed_in();
+        println!("{at:?} {}", super::now());
+        assert!(at.is_none_or(|t| (1_500_000_000..=super::now()).contains(&t)));
+    }
     #[test]
     fn a_file_that_is_too_long_is_not_read() {
         let p = std::env::temp_dir().join(format!("smooth-read-{}", std::process::id()));

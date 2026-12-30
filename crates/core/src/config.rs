@@ -293,6 +293,8 @@ pub struct General {
     pub clips_key: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
+    /// A word in the pill after signing in, once.
+    pub greets: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions now and then, without anybody pressing the button. It is written under another name than in the original,
     /// where it is on from the start and so in the files of those who never chose it.
@@ -813,6 +815,7 @@ impl Default for General {
             clips_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
+            greets: false,
             welcomed: false,
             updates: false,
         }

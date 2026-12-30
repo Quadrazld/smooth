@@ -69,12 +69,13 @@ fn network_answers() {
     feed(&[r#"<td data-date="2026-12-24" id="c-1" data-level="2"></td><tool-tip for="c-1">13 contributions on December 24th.</tool-tip>"#], |t| drop(feeds::contributions(t)));
     use rates::Source;
     let read = |from: Source, t: &str| {
-        if let Some(r) = from.ask(|_| Some(t.into())) {
+        if let Some(r) = from.ask_since(|_| Some(t.into()), None) {
             let _ = (r.time(smooth_core::date::Date::new(2026, 12, 28)).len(), r.sound());
             for k in from.kinds() {
                 let _ = r.said(*k);
+                r.all(*k).iter().for_each(|x| drop(rates::percent(x.moved)));
             }
-            r.all().iter().for_each(|x| drop(rates::percent(x.2.today)));
+            let _ = r.since(smooth_core::date::Date::new(2026, 12, 28));
         }
     };
     let market =

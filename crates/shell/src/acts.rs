@@ -705,6 +705,10 @@ impl App {
             }
             Act::Quit => self.quit(),
             Act::Restart => self.restart(),
+            Act::Outlet => {
+                self.cancel(Tick::Outlet);
+                self.outlet_goes();
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();

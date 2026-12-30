@@ -525,10 +525,11 @@ pub fn pair(link: &Link, at: smooth_core::hue::Lan) {
 pub fn rates(link: &Link, from: rates::Source) {
     let link = link.clone();
     thread("rates", move || {
-        let new = from.ask(|u| os::web::get(Why::Rates, u).ok());
+        let file = os::util::data_dir().join(from.file());
+        let new = from.ask_since(|u| os::web::get(Why::Rates, u).ok(), smooth_core::store::load(&file));
         if new.is_some() {
-            // To have something to show after the next start, whether anybody answers by then or not.
-            let _ = smooth_core::store::save(&os::util::data_dir().join(from.file()), &new);
+            // To have something to show after the next start, whether anybody answers by then or not, and to compare the next ones to.
+            let _ = smooth_core::store::save(&file, &new);
         }
         link.send(Msg::Rates(from, new));
     });

@@ -416,6 +416,8 @@ pub enum Act {
     Quit,
     /// End, and begin anew.
     Restart,
+    /// The output that is shown is the right one.
+    Outlet,
     RestartExplorer,
     Diary(crate::diary::Dia),
 }
@@ -884,6 +886,8 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
+    /// Nowhere, it was only said.
+    Nobody,
     /// Our own panel.
     Home,
     /// There as well, at the day of the first one.

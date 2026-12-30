@@ -11,7 +11,7 @@ use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::lyrics;
-use smooth_core::rates::{lira, percent as change, Price};
+use smooth_core::rates::{lira, percent as change, Shown};
 use smooth_core::{rect, Rect};
 use smooth_platform::tray::Pace;
 use std::cmp::Ordering;
@@ -169,14 +169,18 @@ fn detail(st: &State, i: Island) -> String {
         }
         Island::Rates => st.rates.as_ref().map_or("Henüz fiyat yok".into(), |r| {
             let today = Date::of(st.now);
-            let day = if r.of(today) { "bugün".into() } else { format!("{} itibarıyla", r.time(today)) };
-            let way = |p: &Price| match p.moved() {
-                Ordering::Greater => format!(", {day} {} yükseldi", change(p.today)),
-                Ordering::Less => format!(", {day} {} düştü", change(p.today)),
+            let day = match r.since(today) {
+                Some(t) => format!("{t} fiyatına göre"),
+                None if r.of(today) => "bugün".into(),
+                None => format!("{} itibarıyla", r.time(today)),
+            };
+            let way = |s: &Shown| match smooth_core::rates::way(s.moved) {
+                Ordering::Greater => format!(", {day} {} yükseldi", change(s.moved)),
+                Ordering::Less => format!(", {day} {} düştü", change(s.moved)),
                 Ordering::Equal => String::new(),
             };
             let (from, kind) = (st.cfg.rates.source, st.cfg.rates.kind());
-            let all: Vec<_> = r.all().iter().map(|(_, name, p)| format!("{name} {} TL{}", p.of(kind).map_or("–".into(), lira), way(p))).collect();
+            let all: Vec<_> = r.all(kind).iter().map(|s| format!("{} {} TL{}", s.name, s.value.map_or("–".into(), lira), way(s))).collect();
             format!("{}, {}: {}", from.name(), from.kind_name(kind).to_lowercase(), all.join("; "))
         }),
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
@@ -201,6 +205,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
+                        To::Nobody => Act::NoteDismiss(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
                         To::Home => Act::Open(What::Home),
@@ -276,8 +281,8 @@ pub fn speed(v: f64) -> String {
 }
 
 /// The way a price has gone today; nothing if it has not moved.
-pub fn arrow(c: &Palette, p: &Price) -> (&'static str, Color) {
-    match p.moved() {
+pub fn arrow(c: &Palette, s: &Shown) -> (&'static str, Color) {
+    match smooth_core::rates::way(s.moved) {
         Ordering::Greater => ("▲", c.good),
         Ordering::Less => ("▼", c.bad),
         Ordering::Equal => ("", c.dim),
@@ -675,7 +680,7 @@ fn outlet(ui: &mut Ui, d: &smooth_platform::audio::Device) {
     let most = a.w - 2.0 * 12.0 - SIGN - 8.0;
     let w = ui.p.measure(name, 13.0, 600).max(ui.p.measure("Ses çıkışı", 10.5, 400)).ceil().min(most - 1.0) + 1.0;
     let r = a.center(SIGN + 8.0 + w, a.h);
-    ui.spot(a, name, a.h / 2.0, Act::Toggle(What::Quick(Quick::Sound))).alt = Act::Open(What::Menu(Menu::Island(Island::Status)));
+    ui.spot(a, name, a.h / 2.0, Act::Outlet).alt = Act::Open(What::Menu(Menu::Island(Island::Status)));
     ui.p.icon(glyph, rect(r.x, r.y, SIGN, r.h), 19.0, c.accent);
     let x = r.x + SIGN + 8.0;
     ui.text(name, rect(x, r.y + 4.0, w, 18.0), 13.0, 600, c.text);
@@ -1239,7 +1244,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Rates => {
-            let known = st.rates.as_ref().map(|r| r.all());
+            let known = st.rates.as_ref().map(|r| r.all(st.cfg.rates.kind()));
             let places = [("$", "88,88"), ("€", "88,88"), ("", "8.888")];
             for (n, (sign, like)) in places.into_iter().take(if st.cfg.rates.source.has_gold() { 3 } else { 2 }).enumerate() {
                 f.gap(if n > 0 { 9.0 } else { 0.0 });
@@ -1249,8 +1254,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(sign, 13.0, 600, c.dim);
                 }
                 f.gap(5.0);
-                let price = known.as_ref().and_then(|k| k.get(n)).map(|k| k.2);
-                let value = price.and_then(|p| p.of(st.cfg.rates.kind()));
+                let price = known.as_ref().and_then(|k| k.get(n));
+                let value = price.and_then(|p| p.value);
                 f.sized(&value.map_or("–".into(), lira), like, 13.0, 600, if value.is_some() { c.text } else { c.dim });
                 f.gap(2.0);
                 // The arrow keeps its place, so that the island stays as wide without one.
@@ -1626,15 +1631,19 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             });
             f.gap(6.0);
             use smooth_platform::media::Cmd;
-            // Close together: the words need the room more.
+            // Close together: the words need the room more. If only one of them works at the moment, the other keeps its place, but not in a
+            // browser: there most pages never have it, and what would be left is a hole.
+            let web = smooth_core::song::browser(&t.app);
             let mut key = |glyph, label, cmd, there| {
+                if web && !there {
+                    return;
+                }
                 f.add(26.0, |ui, r| {
                     if there {
                         ui.icon_button(r.center(26.0, 30.0), glyph, label, Act::Media(cmd));
                     }
                 })
             };
-            // If only one of them works at the moment, the other keeps its place.
             let turns = steady || t.can_prev || t.can_next;
             if turns {
                 key(g::PREV, tr("Previous"), Cmd::Prev, t.can_prev);

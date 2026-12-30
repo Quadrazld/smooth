@@ -479,6 +479,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Music
             }
         }
+        // What a browser plays with one of the two buttons, or none.
+        "pill-web" | "pill-web-next" | "pill-greets" => {
+            st.code = None;
+            if let Some(t) = &mut st.track {
+                (t.app, t.can_prev, t.can_next) = ("Brave".into(), false, name == "pill-web-next");
+            }
+            if name == "pill-greets" {
+                let note = os::notify::Note {
+                    app: smooth_core::APP.into(),
+                    title: crate::views::bar::greeting(st),
+                    body: smooth_core::i18n::long_date(st.today()),
+                    aumid: String::new(),
+                    ..st.notes.first()?.clone()
+                };
+                st.toast = Some(Toast { note: os::notify::Note { face: None, ..note }, until: Instant::now() + Duration::from_secs(60), to: To::Nobody });
+            }
+            What::Island(Island::Pill)
+        }
         "web-50" | "web-100" => {
             st.code = None;
             let win = st.wins.iter().find(|w| st.owner.contains_key(&w.hwnd)).map(|w| w.hwnd);
@@ -607,6 +625,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 if bank {
                     (r.gram, r.stamp) = (None, "2026-05-14".into());
                 }
+                let mut b = r.clone();
+                b.stamp = if bank { "2026-05-13" } else { "2026-05-13 17:58" }.into();
+                b.dollar.cash_sells = b.dollar.cash_sells.map(|p| p * 0.997);
+                b.euro.cash_sells = b.euro.cash_sells.map(|p| p * 1.002);
+                b.dollar.sells *= 0.997;
+                b.euro.sells *= 1.002;
+                r.base = Some(Box::new(b));
             }
             if name == "rates-tcmb-bar" {
                 What::Island(Island::Rates)
@@ -1423,7 +1448,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     use smooth_core::battery::Kind as Device;
     st.gauges = vec![gauge("Headphones", Device::Headset, 64, true, true), gauge("Mouse", Device::Mouse, 38, false, false), gauge("Phone", Device::Phone, 12, true, false)];
     let price = |sells: f64, today| smooth_core::rates::Price { buys: Some(sells * 0.995), sells, today, ..Default::default() };
-    st.rates = Some(smooth_core::rates::Rates { dollar: price(51.62, 0.08), euro: price(55.3, -0.2), gram: Some(price(6018.3, -0.4)), stamp: "2026-05-14 16:26:01".into() });
+    st.rates = Some(smooth_core::rates::Rates { dollar: price(51.62, 0.08), euro: price(55.3, -0.2), gram: Some(price(6018.3, -0.4)), stamp: "2026-05-14 16:26:01".into(), base: None });
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);

@@ -97,7 +97,7 @@ fn wanted(st: &State, ctx: Ctx, w: &What, max: f32) -> (f32, f32) {
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
-            Island::Rates => (380.0, PAD * 2.0 + 30.0 + 2.0 * 42.0 + if st.cfg.rates.source.has_gold() { 3.0 } else { 2.0 } * 54.0 + 20.0),
+            Island::Rates => (380.0, PAD * 2.0 + 30.0 + 2.0 * 42.0 + if st.cfg.rates.source.has_gold() { 3.0 } else { 2.0 } * 54.0 + 36.0),
             Island::Lights => (360.0, super::lights::height(st).min(max).min(640.0)),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -526,28 +526,40 @@ fn rates(ui: &mut Ui, mut a: Rect) {
         return;
     };
     let today = Date::of(st.now);
-    let day = if r.of(today) { "bugün" } else { "o gün" };
-    for (sign, name, p) in r.all() {
+    let since = r.since(today);
+    let day = match () {
+        // Below it says since when.
+        _ if since.is_some() => "",
+        _ if r.of(today) => "bugün ",
+        _ => "o gün ",
+    };
+    for s in r.all(kind) {
         let row = a.cut_top(54.0).inset(0.0, 3.0);
         ui.card(row);
         let mut q = row.inset(14.0, 0.0);
         let at = q.cut_left(18.0);
-        if sign.is_empty() {
+        if s.sign.is_empty() {
             coin(ui, at);
         } else {
-            ui.center(sign, at, 15.0, 600, c.dim);
+            ui.center(s.sign, at, 15.0, 600, c.dim);
         }
         q.cut_left(10.0);
-        let (way, col) = arrow(&c, p);
+        let (way, col) = arrow(&c, &s);
         ui.right(way, q.cut_right(16.0), 10.0, 400, col);
         let mut price = q.cut_right(110.0);
         if !way.is_empty() {
-            ui.right(&format!("{day} {}", change(p.today)), rect(price.x, price.y + 26.0, price.w, 16.0), 11.5, 400, c.faint);
+            ui.right(&format!("{day}{}", change(s.moved)), rect(price.x, price.y + 26.0, price.w, 16.0), 11.5, 400, c.faint);
             price = rect(price.x, price.y + 6.0, price.w, 20.0);
         }
-        ui.right(&p.of(kind).map_or("–".into(), lira), price, 15.0, 600, c.text);
-        ui.text(name, q, 13.0, 400, c.text);
+        ui.right(&s.value.map_or("–".into(), lira), price, 15.0, 600, c.text);
+        ui.text(s.name, q, 13.0, 400, c.text);
     }
+    let than = match &since {
+        Some(t) => format!("Oklar {t} {} göre", if from == Source::Tcmb { "kuruna" } else { "fiyatına" }),
+        None if from == Source::Market => "Oklar sitenin günlük değişimi".into(),
+        None => "Oklar, karşılaştıracak eski bir fiyat olunca çıkar".into(),
+    };
+    ui.text(&than, a.cut_bottom(16.0), 11.5, 400, c.faint);
     let late = if st.rates_failed { ". Site şu an yanıt vermiyor" } else { "" };
     let more = if from.has_gold() { "" } else { " kuru. Altın fiyatı yayınlamaz" };
     ui.text(&format!("{}, {}{more}{late}", from.site(), r.time(today)), a.cut_bottom(16.0), 11.5, 400, c.faint);

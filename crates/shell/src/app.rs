@@ -53,6 +53,8 @@ pub enum Tick {
     Caught,
     /// The volume is back where the output was shown.
     Outlet,
+    /// A word after signing in.
+    Greet,
     /// A group of downloads folds away a little further.
     Fold,
     /// Nobody pulls at the button of the lights any more.
@@ -2119,6 +2121,7 @@ impl App {
             }
             Tick::Caught => self.catch_fetch(false),
             Tick::Outlet => self.outlet_goes(),
+            Tick::Greet => self.greet(),
             Tick::Fold => {
                 self.dirty |= topic::VIEW;
                 if self.st.fetch_folds.as_ref().is_some_and(|f| f.1.settled(Instant::now())) {
@@ -4239,11 +4242,34 @@ impl App {
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
+        // By then the bar has come out and the pill has settled.
+        if self.st.cfg.general.greets && !self.run.hands_off {
+            self.after(Tick::Greet, 3000);
+        }
         let own = own.to_string();
         match news {
             Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
             Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
+        }
+    }
+    /// Once for every time somebody signs in, and not when Smooth itself starts again.
+    fn greet(&mut self) {
+        let (at, kept) = (util::signed_in().unwrap_or(0), file("greeted.json"));
+        if !smooth_core::logon::greets(at, util::now(), store::load(&kept)) {
+            return;
+        }
+        // What has something to tell goes first.
+        if self.st.toast.is_some() || self.st.code.is_some() {
+            return self.after(Tick::Greet, 2000);
+        }
+        let _ = store::save(&kept, &at);
+        if self.quiet() {
+            return;
+        }
+        self.say(&crate::views::bar::greeting(&self.st), &smooth_core::i18n::long_date(self.st.today()));
+        if let Some(t) = &mut self.st.toast {
+            (t.to, t.until) = (To::Nobody, Instant::now() + Duration::from_millis(4500));
         }
     }
     /// A word about a version; a click on it shows more.

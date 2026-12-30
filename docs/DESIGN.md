@@ -66,6 +66,7 @@ Three things move on layers of their own, so that they never have to know about 
   pointer is. A carrier that is called back halfway turns around where it is.
 - An app icon is two visuals. The outer one glides along the bar and grows under the pointer, by an expression; the inner one is squashed by a click
   and hops.
+- Apps that are left out by the arrow go into the mark of Start and come out of it (`Page::sprites`, `few`). One that is opened or closed stays where it stands: only what is put away has a place to go to.
 - One song in the pill follows another as if they lay side by side on a belt (`Surface::pass`). The belt has one spring, so turning again before it rests goes on from there.
 - Pulled aside and held for half a second, the player winds the song (`song::Wind`). Only what is shown moves meanwhile; the player is told once, on letting go.
 - The bars of the wave wear the two colours of the cover (`color::colors`; shades if there is one hue, greys if there is none, and deeper ones if it is dark), two bars in the main one for every bar in the other. These pass from bar to bar in steps that come with the levels, so they rest when the music does, and with reduced motion.
@@ -548,7 +549,8 @@ Every five minutes is enough, and only while the island is on a screen that is o
 `core/rates.rs` knows three sources, chosen in the panel of the island together with the price to show: the market (Truncgil), the list of the central bank (TCMB) and Altınkaynak. Only the chosen one is asked, and only
 while the island is on a screen that is on: every quarter of an hour. TCMB settles its list once a working day at 15:30, so it is
 asked from 15:35 on and only if that list is not there yet, half-hourly for three hours at most; then not before the next working day, also after a restart. TCMB tells apart what is paid for banknotes and has no gold; the others have two prices.
-Only the market says how far a price has moved today, so only there are arrows. The last prices of each are kept in a file of their own. An answer that lacks one of the prices counts as none.
+Only the market says how far a price has moved today. The others are compared to prices of an earlier day (`Rates::base`), and the panel says of when they are: the list of the bank to the one before
+it, which is asked for by its date once, and Altınkaynak to the last ones Smooth had on an earlier day, or on the first day to the first ones. The last prices of each are kept in a file of their own. An answer that lacks one of the prices counts as none.
 
 ## Switching the computer off
 
@@ -608,6 +610,7 @@ The phone gets names and places, never the ids of Windows.
 A task of the user (`platform/logon.rs`), since the programs in the `Run` list are started one after another: Smooth came up to three minutes after signing in.
 No administrator is needed for it. A task has a priority of 7 unless told otherwise, which slows down the program and all it starts. The entry in the list goes
 once there is a task, and is used again where none can be made.
+The greeting goes by the time of signing in (`util::signed_in`), not by how long the computer has been on: with fast startup that goes on over night.
 
 ## Uninstalling
 

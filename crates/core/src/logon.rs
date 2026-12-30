@@ -22,6 +22,13 @@ fn plain(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+/// So long after signing in it is still the beginning, in seconds.
+const EARLY: i64 = 10 * 60;
+/// Has somebody just signed in who was not greeted yet? `last` is when the one who was greeted last had signed in.
+pub fn greets(signed_in: i64, now: i64, last: i64) -> bool {
+    signed_in != last && (0..EARLY).contains(&(now - signed_in))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -34,5 +41,13 @@ mod tests {
         for must in ["<Priority>4<", "<ExecutionTimeLimit>PT0S<", "LeastPrivilege", "<StopIfGoingOnBatteries>false<", "<DisallowStartIfOnBatteries>false<"] {
             assert!(t.contains(must), "{must}");
         }
+    }
+    #[test]
+    fn one_greeting_for_every_time_somebody_signs_in() {
+        let at = 1_800_000_000;
+        assert!(greets(at, at + 20, 0) && greets(at, at + 20, at - 86_400));
+        assert!(!greets(at, at + 60, at), "it started again");
+        assert!(!greets(at, at + 3600, 0), "in the middle of the day");
+        assert!(!greets(at, at - 60, 0), "the clock was turned back");
     }
 }

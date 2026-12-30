@@ -392,6 +392,8 @@ pub struct Page {
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Sung, Verse)>,
     sprites: HashMap<String, Live>,
+    /// Whether only the apps that run were wanted when they were last painted.
+    few: bool,
     gone: Gone,
     turned: bool,
     /// The last thing that swung here.
@@ -423,6 +425,7 @@ impl Page {
             marquee: None,
             verse: None,
             sprites: HashMap::new(),
+            few: cx.st.cfg.bar.only_open,
             gone: vec![],
             turned: false,
             swung: 0,
@@ -642,6 +645,13 @@ impl Page {
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
+        // The apps that are left out go into the mark of Start and come out of it again. One that is opened or closed stays where it is.
+        let few = cx.st.cfg.bar.only_open;
+        let turned = std::mem::replace(&mut self.few, few) != few;
+        let mark = list.iter().find(|s| s.draw == Drawn::Mark).filter(|_| turned && !cx.motion.flight().is_zero()).map(|s| px(s.r, k));
+        const SMALL: f32 = 0.2;
+        // Where a picture has to be to lie in the middle of the mark once it is that small. It shrinks towards the ground.
+        let inside = |m: Rect, r: Rect, ground: f32| (m.cx() - r.w / 2.0, m.cy() - ground - (r.h / 2.0 - ground) * SMALL);
         for s in &list {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
@@ -697,7 +707,13 @@ impl Page {
                     }
                     if fresh && !first {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-                        scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                        let on = cx.motion.panel();
+                        if let Some(m) = mark {
+                            let (x, y) = inside(m, r, self.ground(cx, r.h));
+                            go(holder, h!("Offset.X"), Some(x), r.x, on, Duration::ZERO)?;
+                            go(holder, h!("Offset.Y"), Some(y), r.y, on, Duration::ZERO)?;
+                        }
+                        scale(&l.visual, Some(if mark.is_some() { SMALL } else { 0.4 }), 1.0, on, Duration::ZERO)?;
                     }
                 }
             }
@@ -705,18 +721,33 @@ impl Page {
             live.sprite = s.clone();
             self.sprites.insert(s.key.clone(), live);
         }
-        let out = cx.motion.popover();
+        let (short, long) = (cx.motion.popover(), cx.motion.turn());
         for (_, l) in old {
-            let v: Visual = match (&l.pic, &l.dot) {
-                (Some((holder, l)), _) => {
-                    zoom(&l.visual, None, 0.4, out)?;
-                    holder.cast()?
+            // How long it takes, and how much of that it can still be seen in full.
+            let (v, time, full): (Visual, _, _) = match (&l.pic, &l.dot) {
+                (Some((holder, pic)), _) => {
+                    let full = if let Some(m) = mark {
+                        let r = px(l.sprite.r, k);
+                        let (x, y) = inside(m, r, self.ground(cx, r.h));
+                        kids.Remove(holder)?;
+                        kids.InsertAtBottom(holder)?;
+                        glide(holder, x, y, cx.motion.retreat())?;
+                        zoom(&pic.visual, None, SMALL, long)?;
+                        long.saturating_sub(short)
+                    } else {
+                        // Down to the edge it stands on.
+                        let down = if cx.st.cfg.bar.edge == Edge::Bottom { 8.0 } else { -8.0 } * k;
+                        go(&pic.visual, h!("Offset.Y"), None, down, cx.motion.retreat(), Duration::ZERO)?;
+                        zoom(&pic.visual, None, 0.3, long)?;
+                        Duration::ZERO
+                    };
+                    (holder.cast()?, long, full)
                 }
-                (_, Some(d)) => d.visual.cast()?,
+                (_, Some(d)) => (d.visual.cast()?, short, Duration::ZERO),
                 _ => continue,
             };
-            fade(&v, None, 0.0, out, Duration::ZERO)?;
-            self.gone.push((self.above.clone(), v, Instant::now() + out));
+            fade(&v, None, 0.0, time - full, full)?;
+            self.gone.push((self.above.clone(), v, Instant::now() + time));
         }
         self.out.sprites = list;
         Ok(())

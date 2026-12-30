@@ -237,7 +237,7 @@ function loud() {
   const n = now, v = n.muted ? 0 : n.volume ?? 0, off = n.muted
   $('volume').querySelector('i').style.width = v + '%'; $('volume').querySelector('b').textContent = off ? 'Sessiz' : n.volume == null ? '' : '%' + n.volume
   $('volume').ariaValueNow = v
-  $('mute').innerHTML = svg(28, SOUND + (off ? '<path d="M16 9.5l5 5M21 9.5l-5 5"/>' : '<path d="M15.500 9.500a4 4 0 0 1 0 5M18 7a7.500 7.500 0 0 1 0 10"/>'))
+  $('mute').innerHTML = svg(28, SOUND + (off ? '<path d="M15 9.5l5 5M20 9.5l-5 5"/>' : '<path d="M15.500 9.500a4 4 0 0 1 0 5M18 7a7.500 7.500 0 0 1 0 10"/>'))
   $('mute').classList.toggle('on', off); $('mute').ariaLabel = off ? 'Sesi aç' : 'Sustur'
 }
 function tick() {
@@ -798,13 +798,14 @@ $('card').onclick = e => {
   card()
 }
 $('web').onclick = () => { if (!now) return; touch('browsers'); now.browsers = !now.browsers; paint(); ask({ c: 'browsers', v: now.browsers }) }
-// What the computer is heard through. It is only told if the settings there say so.
-const HEARD = { h: '<path d="M4 15v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4.500" height="6.500" rx="1.800"/><rect x="16.500" y="14" width="4.500" height="6.500" rx="1.800"/>', s: '<rect x="3" y="4" width="18" height="12.500" rx="2.200"/><path d="M9 20.500h6M12 16.500v4"/>', '': '<rect x="6" y="3" width="12" height="18" rx="2.500"/><circle cx="12" cy="14.500" r="3"/><path d="M12 7.500h0"/>' }
+// What the computer is heard through. It is only told if the settings there say so. The signs reach as far from the middle on every side, and
+// are 28 wide as the one across from them: 27 would stand half a pixel off in its button.
+const HEARD = { h: '<path d="M5 13.500v-2a7 7 0 0 1 14 0v2"/><rect x="3" y="13.500" width="4" height="6" rx="1.600"/><rect x="17" y="13.500" width="4" height="6" rx="1.600"/>', s: '<rect x="3" y="4" width="18" height="12" rx="2.200"/><path d="M9 20h6M12 16v4"/>', '': '<rect x="6" y="3" width="12" height="18" rx="2.500"/><circle cx="12" cy="14.500" r="3"/><path d="M12 7.500h0"/>' }
 let choosing = false
 function outlet() {
   const all = now.outputs || [], me = all.find(o => o[2]), b = $('out'), is = me ? me[1] : ''
   b.hidden = !all.length
-  if (b.dataset.is != is) { b.dataset.is = is; b.innerHTML = svg(27, HEARD[is]) }
+  if (b.dataset.is != is) { b.dataset.is = is; b.innerHTML = svg(28, HEARD[is]) }
   b.ariaLabel = 'Ses çıkışı' + (me ? ': ' + me[0] : '')
   if (choosing && $('menu').classList.contains('up') && $('menu-name').textContent == 'Bilgisayarın sesi nereden çıksın?') outlets()
   else choosing = false
