@@ -471,6 +471,11 @@ them equally bright and lights those that are off. Zones are left out, as their 
 Lights can be put together under a name (`hue::Merged` in `LightsCfg`), whoever made them. That too is no group anywhere: it is worked out from the lights each time (`Merged::group`), and every light is told by itself, never its room,
 because a level still waiting for one lamp could otherwise light it again after the room was switched off. A room that is all in it has no card of its own.
 
+Lights can go with a screen (`core/ambient.rs`, `platform/ambient.rs`), those of the button on the bar, and only while somebody has switched that on; it is never on after a start. Windows hands over each new picture of the desktop (desktop duplication),
+the graphics card makes it at most 64 dots wide, and one colour and one level are all that is left of it. A screen that stands still wakes nobody. The lights hear of it at most as often as the bridge can bear for so many lamps (`ambient::pace`),
+over the same line as everything else, with 300 ms for a lamp of Hue to get there. That is enough for films, not for fast games; the quick way of Hue (Entertainment) wants DTLS with a shared key, which Windows does not offer to programs.
+The level each lamp had is the most it gets. What it had before is given back at the end, also when Smooth is closed.
+
 A lamp that can change its colour has a dot in its row, and a click on it opens one line of eight (`core::tint::CHOICE`): four whites of a home and four colours. Only what the lamp can show is there. The bridge is told lamp by
 lamp (`hue::spread`), as not every bridge takes a colour for a room; Govee gets `colorwc`. Lamps of different colours have a dot of three.
 

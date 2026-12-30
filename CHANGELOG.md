@@ -8,6 +8,7 @@ those who use Smooth: what they will notice, in plain words.
 ### Yeni
 
 - Farklı marka ışıkları birleştirme: Işıklar panelinin altındaki “Işıkları birleştir”e bas, ışıkları seç, bir ad ver. Hue ve Govee ışıkları tek kart olur; birlikte açılır, kısılır ve renk değiştirir, içinde her biri tek tek de ayarlanır. Çubuktaki ışık düğmesi de bu kartı ayarlayabilir. “Ayır” ile eski hâline döner.
+- Ekranla senkron: Işıklar panelindeki “Senkronu başlat” ile Hue ve Govee ışıkları birlikte ekrandaki renklere uyar. Hangi ışıkların uyacağını karttaki küçük lambayla, hangi ekranın izleneceğini Ayarlar > Işıklar'dan seçersin. Işıklar kendi parlaklığını aşmaz, durdurunca eski rengine döner. Görüntü bilgisayardan çıkmaz.
 
 ## 1.4.7
 

@@ -82,6 +82,8 @@ pub enum Msg {
     /// From the line to the bridge with that number.
     Hue(u32, os::hue::Heard),
     Govee(u32, os::govee::Heard),
+    /// What the screen looks like that lights go with.
+    Shade(u32, Option<smooth_core::ambient::Shade>),
     /// From the door for the phone with that number.
     /// This window has what plays, and is to be minimised.
     PutDown(isize),

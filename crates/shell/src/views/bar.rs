@@ -1047,7 +1047,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Lights => {
             let level = st.lamps.last.percent;
+            let synced = st.lamps.sync.is_some();
             return f.add(H, |ui, r| {
+                if synced {
+                    ui.p.ring(r.cx(), r.cy(), r.h / 2.0 - 1.5, 2.0, 1.0, c.accent, c.accent);
+                }
                 let Some(level) = level else { return ui.p.icon(g::LAMP, r, 18.0, c.text) };
                 // It fills up like a glass, with the night of the button next to it.
                 let high = r.h * level as f32 / 100.0;

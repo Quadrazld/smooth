@@ -22,6 +22,10 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
+    /// The screen that lights go with.
+    LitBy { Main, Other }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -717,6 +721,7 @@ pub struct LightsCfg {
     pub dial: String,
     pub cards: Vec<Card>,
     pub merged: Vec<crate::hue::Merged>,
+    pub screen: LitBy,
 }
 /// A room, a zone or a light of Govee; `hue::ALL` is the card for all of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

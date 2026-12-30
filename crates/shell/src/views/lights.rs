@@ -101,11 +101,37 @@ fn choosing(st: &State) -> Option<&(String, Vec<String>)> {
 fn several(st: &State) -> bool {
     singles(st.lamps.groups()).len() > 1
 }
+fn foot(st: &State) -> bool {
+    several(st) || syncs(st)
+}
+fn syncs(st: &State) -> bool {
+    st.lamps.sync.is_some() || !st.colourful().is_empty()
+}
+fn feet(ui: &mut Ui, r: Rect) {
+    let st = ui.st;
+    let mut all = r.columns(usize::from(syncs(st)) + usize::from(several(st)), 8.0).into_iter();
+    if let Some(r) = all.next().filter(|_| syncs(st)) {
+        let on = st.lamps.sync.is_some();
+        let id = st.lamps.sync.as_deref().unwrap_or(st.cfg.lights.dialled());
+        let name = st.cfg.lights.cards.iter().find(|c| c.id == id).map_or("Tüm ışıklar", |c| c.name.as_str());
+        let s = ui.button(r, None, if on { "Senkronu durdur" } else { "Senkronu başlat" }, if on { Kind::Primary } else { Kind::Normal }, Act::LightSync);
+        s.tip = Some(if on { format!("{name} ekrandaki renklere uyuyor") } else { format!("{name} ekrandaki renklere uysun") });
+        s.detail = name.into();
+        if let Some(r) = all.next() {
+            merge(ui, r);
+        }
+        return;
+    }
+    merge(ui, r);
+}
+fn merge(ui: &mut Ui, r: Rect) {
+    ui.button(r, None, "Işıkları birleştir", Kind::Normal, Act::LightMerge(String::new()));
+}
 pub fn height(st: &State) -> f32 {
     if choosing(st).is_some() {
         return 2.0 * PAD + HEAD + NAME + choice(st) + FOOT;
     }
-    2.0 * PAD + HEAD + if cards(st).is_empty() { 150.0 } else { list(st) - GAP + if several(st) { FOOT } else { 0.0 } }
+    2.0 * PAD + HEAD + if cards(st).is_empty() { 150.0 } else { list(st) - GAP + if foot(st) { FOOT } else { 0.0 } }
 }
 
 pub fn draw(ui: &mut Ui, mut a: Rect) {
@@ -142,9 +168,9 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
     title(ui, &mut a, "Işıklar", if some { lost } else { "" });
     if some {
         if !cards(ui.st).is_empty() {
-            if several(ui.st) {
+            if foot(ui.st) {
                 let r = a.cut_bottom(FOOT);
-                ui.button(rect(r.x, r.bottom() - 36.0, r.w, 36.0), Some(g::ADD), "Işıkları birleştir", Kind::Normal, Act::LightMerge(String::new()));
+                feet(ui, rect(r.x, r.bottom() - 36.0, r.w, 36.0));
             }
             ui.out.body = Some((a, list(ui.st) - GAP));
             return;
@@ -198,7 +224,7 @@ pub fn body(ui: &mut Ui) {
             let mut r = a.cut_top(all.height(st) + GAP);
             r.cut_bottom(GAP);
             ui.card(r);
-            lamp(ui, r, "Tüm ışıklar", "Hepsini birlikte ayarlar", &all);
+            lamp(ui, r, "Tüm ışıklar", if st.lamps.sync.as_deref() == Some(ALL) { "Ekranla senkron" } else { "Hepsini birlikte ayarlar" }, &all);
             continue;
         };
         let x = x.as_ref();
@@ -218,10 +244,12 @@ pub fn body(ui: &mut Ui) {
             },
             x.lights.len()
         );
+        let synced = st.lamps.sync.as_ref() == Some(&x.id);
+        let about = if synced { "Ekranla senkron".into() } else { about };
         let all = Lamp::group(x);
         let head = r.cut_top(all.height(st));
         if x.lights.is_empty() {
-            lamp(ui, head, &x.name, "Govee", &all);
+            lamp(ui, head, &x.name, if synced { "Ekranla senkron" } else { "Govee" }, &all);
             continue;
         }
         let name = rect(head.x, head.y, head.w - 66.0, ROW);

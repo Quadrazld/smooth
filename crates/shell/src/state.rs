@@ -385,6 +385,8 @@ pub enum Act {
     /// Done with choosing; `true` to keep it.
     LightMerged(bool),
     LightSplit(String),
+    /// The lights of the button on the bar go with the screen, or not any more.
+    LightSync,
     LightTints(smooth_core::hue::Target),
     LightTint(smooth_core::hue::Target, smooth_core::tint::Tint),
     HuePair,
@@ -480,6 +482,8 @@ pub struct Lamps {
     pub open: Option<String>,
     /// Lights are being chosen to be one: its id if there is one already, and those chosen.
     pub merging: Option<(String, Vec<String>)>,
+    /// The card whose lights go with the screen.
+    pub sync: Option<String>,
     /// Their button on the bar is being pulled up or down, or was a moment ago.
     pub dial: Option<smooth_core::hue::Dial>,
     pub last: smooth_core::hue::Last,
@@ -501,6 +505,17 @@ impl State {
     /// The lights the user put together that are there now.
     pub fn merged(&self) -> impl Iterator<Item = smooth_core::hue::Group> + '_ {
         self.cfg.lights.merged.iter().filter_map(|m| m.group(self.lamps.groups()))
+    }
+    /// Those the button on the bar turns that can show a colour, and whom to tell: they can go with the screen.
+    pub fn colourful(&self) -> Vec<(smooth_core::hue::Target, smooth_core::hue::Light)> {
+        use smooth_core::hue::{singles, target, ALL};
+        let (id, all) = (self.cfg.lights.dialled(), || self.lamps.groups());
+        let lights: Vec<_> = match self.cfg.lights.merged.iter().find(|m| m.id == id) {
+            Some(m) => m.group(all()).map_or(vec![], |g| g.lights),
+            None if id == ALL => singles(all()).into_iter().map(|s| s.1).collect(),
+            None => singles(all().filter(|g| g.id == id)).into_iter().map(|s| s.1).collect(),
+        };
+        lights.into_iter().filter(|l| l.there && l.can.color).map(|l| (target(all(), &l.id), l)).collect()
     }
     /// The same as `Lamps::state`, also for those.
     pub fn lamp_state(&self, t: &smooth_core::hue::Target) -> Option<(bool, Option<f32>)> {

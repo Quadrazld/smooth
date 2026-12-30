@@ -4,6 +4,7 @@
 //! Nothing here knows about the interface.
 pub mod aeri;
 pub mod agents;
+pub mod ambient;
 pub mod apps;
 pub mod audio;
 pub mod badges;

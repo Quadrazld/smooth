@@ -38,6 +38,19 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Lights that go with the screen.
+struct Sync {
+    lamps: Vec<Synced>,
+    _eye: os::ambient::Eye,
+}
+struct Synced {
+    to: smooth_core::hue::Target,
+    was: smooth_core::hue::Light,
+    /// As bright as it may become.
+    top: f32,
+    lit: bool,
+}
+
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
@@ -60,6 +73,8 @@ pub enum Tick {
     Fold,
     /// Nobody pulls at the button of the lights any more.
     Dial,
+    /// Lights that were off before they went with the screen go off again.
+    Unlit,
     /// Keep how bright they are.
     Lamps,
     /// The one that shows the desktop does not say any more when the night ends.
@@ -332,6 +347,10 @@ pub struct App {
     hue_number: u32,
     govee: Option<os::govee::Line>,
     govee_number: u32,
+    sync: Option<Sync>,
+    sync_number: u32,
+    /// They were off before, and are to be off again in a moment.
+    unlit: Vec<smooth_core::hue::Target>,
     /// The page for the phone.
     pub page: crate::remote::Page,
     /// The door for the phone, and its number.
@@ -578,6 +597,9 @@ impl App {
             hue_number: 0,
             govee: None,
             govee_number: 0,
+            sync: None,
+            sync_number: 0,
+            unlit: vec![],
             door: None,
             page: Default::default(),
             door_number: 0,
@@ -727,7 +749,7 @@ impl App {
     }
     /// The bridge is asked only while the panel of the lights is open.
     fn follow_hue(&mut self) {
-        let open = self.visible && (self.st.lamps.dial.is_some() || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights)));
+        let open = self.sync.is_some() || !self.unlit.is_empty() || self.visible && (self.st.lamps.dial.is_some() || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights)));
         if !open {
             self.st.lamps.tints = None;
             // What was asked for last is still sent.
@@ -1034,7 +1056,7 @@ impl App {
     }
     /// The same for the lights of Govee, which are looked for each time.
     fn follow_govee(&mut self) {
-        let open = self.visible && (self.st.lamps.dial.is_some() || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights)));
+        let open = self.sync.is_some() || !self.unlit.is_empty() || self.visible && (self.st.lamps.dial.is_some() || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights)));
         if !open || !self.st.cfg.govee.on {
             if self.govee.take().is_some() {
                 (self.st.lamps.govee, self.st.lamps.govee_taken, self.st.lamps.govee_stopped) = (None, false, false);
@@ -1072,8 +1094,9 @@ impl App {
             crate::input::Grab::Slide(Slide::Light(t), ..) => Some(t.clone()),
             _ => None,
         };
+        let synced = self.sync.iter().flat_map(|s| &s.lamps).map(|l| &l.to);
         if let Some(old) = old {
-            for t in self.hue_turned.iter().map(|t| &t.0).chain(&grabbed) {
+            for t in self.hue_turned.iter().map(|t| &t.0).chain(&grabbed).chain(synced) {
                 new.keep(&old, t);
             }
         }
@@ -1104,6 +1127,7 @@ impl App {
             }
             Heard::Trouble(t) => {
                 if matches!(t, Trouble::Stranger | Trouble::Refused) {
+                    self.sync_ends();
                     self.st.lamps.home = None;
                 }
                 self.st.lamps.trouble = Some(t);
@@ -1149,6 +1173,12 @@ impl App {
         if let Some(all) = smooth_core::hue::spread(self.st.lamps.groups(), &t, c) {
             return all.into_iter().for_each(|(t, c)| self.light(t, c));
         }
+        if !self.stays_synced(&t, c) {
+            self.sync_ends();
+        }
+        self.tell_lamp(t, c);
+    }
+    fn tell_lamp(&mut self, t: smooth_core::hue::Target, c: smooth_core::hue::Change) {
         let k = &mut self.st.lamps;
         match (&self.hue, &mut k.home, &self.govee, &mut k.govee) {
             (_, _, Some(line), Some(home)) if home.state(&t).is_some() => {
@@ -1163,7 +1193,80 @@ impl App {
         }
         self.hue_turned.retain(|x| x.0 != t);
         self.hue_turned.push((t, Instant::now()));
+        if !matches!(c, smooth_core::hue::Change::Show(..)) {
+            self.dirty |= topic::LAMPS;
+        }
+    }
+    pub fn sync(&mut self) {
+        use smooth_core::hue::{Change, Target};
+        if self.sync.is_some() {
+            return self.sync_ends();
+        }
+        let lamps = self.st.colourful();
+        if lamps.is_empty() {
+            return;
+        }
+        // Some may still be on their way off from the last time.
+        self.cancel(Tick::Unlit);
+        self.unlit.clear();
+        let hue = lamps.iter().filter(|l| matches!(l.0, Target::Light(_))).count();
+        self.sync_number = self.sync_number.wrapping_add(1);
+        let (n, link) = (self.sync_number, self.link.clone());
+        let main = self.st.cfg.lights.screen == smooth_core::config::LitBy::Main;
+        let eye = os::ambient::open(main, smooth_core::ambient::pace(hue), move |s| link.send(Msg::Shade(n, s)));
+        for home in self.st.lamps.home.iter_mut().chain(&mut self.st.lamps.govee) {
+            lamps.iter().filter(|l| !l.1.on).for_each(|l| home.apply(&l.0, Change::On(true)));
+        }
+        self.sync = Some(Sync { lamps: lamps.into_iter().map(|(to, was)| Synced { to, top: was.level.unwrap_or(1.0).max(0.05), lit: was.on, was }).collect(), _eye: eye });
+        self.st.lamps.sync = Some(self.st.cfg.lights.dialled().into());
         self.dirty |= topic::LAMPS;
+    }
+    fn shaded(&mut self, s: Option<smooth_core::ambient::Shade>) {
+        let Some(sync) = &mut self.sync else { return };
+        let Some(s) = s else {
+            self.sync_ends();
+            return self.say("Senkron başlamadı", "Windows bu ekranın rengini vermedi");
+        };
+        let all: Vec<_> = sync.lamps.iter_mut().map(|l| (l.to.clone(), smooth_core::hue::Change::Show(s.bytes(), (s.level * l.top).max(0.01), !std::mem::replace(&mut l.lit, true)))).collect();
+        all.into_iter().for_each(|(t, c)| self.tell_lamp(t, c));
+    }
+    /// Whoever turns a light by hand while it goes with the screen sets how bright it may become. Anything else takes it out.
+    /// `false` when none is left.
+    fn stays_synced(&mut self, t: &smooth_core::hue::Target, c: smooth_core::hue::Change) -> bool {
+        use smooth_core::hue::{Change, Target};
+        let Some(sync) = &mut self.sync else { return true };
+        let room: Vec<String> = self.st.lamps.groups().filter(|g| matches!(t, Target::Group(id) if *id == g.id)).flat_map(|g| &g.lights).map(|l| l.id.clone()).collect();
+        let meant = |l: &Synced| l.to == *t || matches!(&l.to, Target::Light(id) if room.contains(id));
+        match c {
+            Change::Level(v, _) => sync.lamps.iter_mut().filter(|l| meant(l)).for_each(|l| l.top = v),
+            _ => sync.lamps.retain(|l| !meant(l)),
+        }
+        !sync.lamps.is_empty()
+    }
+    /// They get back what they had.
+    fn sync_ends(&mut self) {
+        use smooth_core::hue::Change;
+        let Some(sync) = self.sync.take() else { return };
+        self.st.lamps.sync = None;
+        self.dirty |= topic::LAMPS;
+        for l in sync.lamps {
+            if let Some(t) = l.was.tint {
+                self.tell_lamp(l.to.clone(), Change::Tint(t, false));
+            }
+            if l.was.level.is_some() {
+                self.tell_lamp(l.to.clone(), Change::Level(l.top, false));
+            }
+            if !l.was.on {
+                self.unlit.push(l.to);
+            }
+        }
+        // An order to go off would take the place of the others if it came at once.
+        if !self.unlit.is_empty() {
+            self.after(Tick::Unlit, 900);
+        }
+    }
+    fn unlit(&mut self) {
+        std::mem::take(&mut self.unlit).into_iter().for_each(|t| self.tell_lamp(t, smooth_core::hue::Change::On(false)));
     }
     pub fn pair_hue(&mut self) {
         if self.st.lamps.pairing {
@@ -1199,6 +1302,7 @@ impl App {
     }
     /// The key and the certificate; the address can stay.
     pub fn forget_hue(&mut self) {
+        self.sync_ends();
         let gone = match std::fs::remove_file(file(HUE_KEY)) {
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
             Ok(()) => true,
@@ -2158,6 +2262,7 @@ impl App {
                 self.sky_goes();
             }
             Tick::Lamps => _ = store::save(&file("lamps.json"), &self.st.lamps.last),
+            Tick::Unlit => self.unlit(),
             Tick::Dial => {
                 self.st.lamps.dial = None;
                 self.dirty |= topic::LAMPS;
@@ -2516,6 +2621,8 @@ impl App {
                     self.hue_said(h);
                 }
             }
+            Msg::Shade(n, s) if n == self.sync_number => self.shaded(s),
+            Msg::Shade(..) => {}
             Msg::Govee(n, h) => {
                 if self.govee.is_some() && n == self.govee_number {
                     self.govee_said(h);
@@ -4638,6 +4745,14 @@ impl App {
         (self.quit, self.anew) = (true, true);
     }
     fn leave(&mut self) {
+        // The lights do not stay as the screen was. Their lines need a moment to say so.
+        let synced = self.sync.as_ref().map_or(0, |s| s.lamps.len() as u64) + self.unlit.len() as u64;
+        if synced > 0 {
+            self.sync_ends();
+            self.unlit();
+            (self.hue, self.govee) = (None, None);
+            std::thread::sleep(Duration::from_millis((synced * 250).min(1200)));
+        }
         self.screen_time();
         self.save();
         // After an update the next copy is on its way already.

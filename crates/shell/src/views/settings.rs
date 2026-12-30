@@ -62,7 +62,7 @@ fn also(p: Page) -> &'static str {
         Page::Ai => "claude codex limit",
         Page::Phone => "iphone kumanda kestirme shortcut anahtar",
         Page::Discord => "ses kanalı mikrofon yayın oda",
-        Page::Lights => "lamba ampul philips hue govee birleştir grup merge",
+        Page::Lights => "lamba ampul philips hue govee birleştir grup merge senkron ekran renk ambilight sync",
         Page::Guides => "yardım kurulum nasıl txt rehber",
         Page::Privacy => "gizlilik internet ağ pano",
         Page::About => "sürüm güncelleme çıkış kapat yeniden başlat restart",
@@ -1003,6 +1003,10 @@ fn rows(l: &mut List, p: Page) {
             let odd = st.lamps.govee_odd;
             l.field("Işıkların IP adresleri", if odd { "Böyle olmalı: 192.168.1.23, 192.168.1.24" } else { "Boş kalabilir. Işık bulunamazsa yaz, virgülle ayır" }, Field::Govee, "192.168.1.23");
             l.note("İnternete çıkılmaz. Govee'nin yerel bağlantısı şifresizdir: ağdaki her cihaz bu ışıkları yönetebilir.");
+            l.section("Ekranla senkron");
+            l.row("Işıklar ekrandaki renklere uyar", "Işıklar panelindeki Senkronu başlat ile. Karttaki küçük lamba hangi ışıklar olduğunu seçer", 0.0);
+            l.pick("Hangi ekran", "Değişiklik senkronu yeniden başlatınca geçerli olur", picks!(cfg.lights.screen, lights.screen; "Ana ekran" => LitBy::Main, "Öbür ekran" => LitBy::Other));
+            l.note("Ekranın görüntüsü bu bilgisayardan çıkmaz ve saklanmaz. Işıklara yalnızca tek bir renk ve parlaklık gider.");
             l.section("Birleştirilmiş ışıklar");
             l.row("Farklı marka ışıkları birleştir", "Işıklar panelinin altındaki düğmeden ışıkları seç, bir ad ver", 0.0);
             for m in &cfg.lights.merged {

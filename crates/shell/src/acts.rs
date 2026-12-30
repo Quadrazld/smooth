@@ -449,6 +449,7 @@ impl App {
                 }
                 self.dirty |= topic::LAMPS;
             }
+            Act::LightSync => self.sync(),
             Act::LightSplit(id) => {
                 self.set(|c| c.lights.split(&id));
                 self.dirty |= topic::LAMPS;
