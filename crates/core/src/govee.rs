@@ -33,7 +33,12 @@ pub fn orders(c: Change) -> Vec<String> {
         Change::Level(v, true) => vec![turn(true), level(v)],
         Change::Tint(t, false) => vec![order("colorwc", t.govee())],
         Change::Tint(t, true) => vec![turn(true), order("colorwc", t.govee())],
-        Change::Show(c, v, lit) => lit.then(|| turn(true)).into_iter().chain([order("colorwc", Tint::Color(c).govee()), level(v)]).collect(),
+        // One order instead of two, or it flickers. Black would be off.
+        Change::Show(c, v, lit) => {
+            let c = c.map(|x| (x as f32 * v.clamp(0.0, 1.0)).round() as u8);
+            let c = if c.iter().all(|x| *x < 3) { [3; 3] } else { c };
+            lit.then(|| turn(true)).into_iter().chain([order("colorwc", Tint::Color(c).govee())]).collect()
+        }
     }
 }
 

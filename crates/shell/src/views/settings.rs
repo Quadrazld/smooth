@@ -1006,6 +1006,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Ekranla senkron");
             l.row("Işıklar ekrandaki renklere uyar", "Işıklar panelindeki Senkronu başlat ile. Karttaki küçük lamba hangi ışıklar olduğunu seçer", 0.0);
             l.pick("Hangi ekran", "Değişiklik senkronu yeniden başlatınca geçerli olur", picks!(cfg.lights.screen, lights.screen; "Ana ekran" => LitBy::Main, "Öbür ekran" => LitBy::Other));
+            l.note("Hue en hızlı eğlence alanıyla uyar: Hue uygulamasında bir alan olsun, köprüyü 1.4.9'dan önce eşleştirdiysen bağlantıyı kaldırıp yeniden eşleştir. Yoksa senkron yine çalışır, daha yavaş.");
             l.note("Ekranın görüntüsü bu bilgisayardan çıkmaz ve saklanmaz. Işıklara yalnızca tek bir renk ve parlaklık gider.");
             l.section("Birleştirilmiş ışıklar");
             l.row("Farklı marka ışıkları birleştir", "Işıklar panelinin altındaki düğmeden ışıkları seç, bir ad ver", 0.0);

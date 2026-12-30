@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.4.9
+
+### Değişen
+
+- Ekranla senkron çok daha hızlı: Hue ışıkları, Hue Sync'in de kullandığı eğlence alanı üzerinden saniyede 25 renk alır ve her ışık kendi yerindeki ekran parçasına uyar. Bunun için Hue uygulamasında bir eğlence alanı olmalı ve köprü bir kez yeniden eşleştirilmeli (Ayarlar > Işıklar > Bağlantıyı kaldır, sonra Eşleştir). Yapmazsan senkron eskisi gibi çalışır.
+- Govee ışıkları senkronda daha sık renk alır ve daha az titrer.
+
 ## 1.4.8
 
 ### Yeni

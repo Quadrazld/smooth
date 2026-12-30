@@ -138,6 +138,7 @@ The user runs Smooth from this checkout while you work, so its `.exe` is locked,
 - `--render <view> out.png spots` lights every place that can be pressed and names those that overlap; run it after adding a button. (later)
 - A live copy of your own needs its own `SMOOTH_HOME` and `SMOOTH_TEST=1`, and still sees the real players, volume and lights: do not press or turn those. Stop only what you started.
 - **Never send clicks, keys or drags to the user's running Smooth** (one joined a Discord channel). Looking at the screen is allowed; the rest the user tries. (later)
+- The `computer-use` screenshot minimises every window it was not granted, Smooth's bars too, and the user is left without a taskbar: do not use it. (later)
 - Never kill the user's Smooth. A trial start is `smooth.exe --quit` on the running one, then the new build; tell the user that and when you did it.
   Start the new build from the app's Terminal panel (`run_in_terminal`), never from your own shell: Windows does not see what that writes to the registry (the night light fails). (later)
 - After changes to polling, files or notifications: `scripts/measure.ps1`. A notification that arrives meanwhile makes Windows write about 18 MB by itself; measure again when it is quiet.

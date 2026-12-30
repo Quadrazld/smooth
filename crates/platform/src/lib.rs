@@ -15,6 +15,7 @@ pub mod discord;
 pub mod door;
 pub mod downloads;
 pub mod drives;
+mod dtls;
 pub mod files;
 pub mod ghub;
 pub mod govee;

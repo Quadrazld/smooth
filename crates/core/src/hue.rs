@@ -34,6 +34,8 @@ impl fmt::Display for Lan {
 pub struct Secret {
     pub key: String,
     pub print: [u8; 32],
+    /// Shared with the bridge for the quick way (`Area`). Who was introduced before 1.4.9 has none.
+    pub stream: Option<[u8; 16]>,
 }
 /// The key is for nobody's eyes, not even in a log.
 impl fmt::Debug for Secret {
@@ -43,18 +45,23 @@ impl fmt::Debug for Secret {
 }
 impl Secret {
     pub fn write(&self) -> Vec<u8> {
-        let print: String = self.print.iter().map(|b| format!("{b:02x}")).collect();
-        json!({ "key": self.key, "print": print }).to_string().into_bytes()
+        let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        json!({ "key": self.key, "print": hex(&self.print), "stream": self.stream.map(|s| hex(&s)) }).to_string().into_bytes()
     }
     pub fn read(b: &[u8]) -> Option<Secret> {
         let v: Value = serde_json::from_slice(b).ok()?;
-        let hex = v.get("print")?.as_str().filter(|p| p.len() == 64 && p.is_ascii())?;
-        let mut print = [0; 32];
-        for (i, b) in print.iter_mut().enumerate() {
-            *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
-        }
-        Some(Secret { key: key(v.get("key")?.as_str()?)?, print })
+        Some(Secret { key: key(v.get("key")?.as_str()?)?, print: bytes(v.get("print")?.as_str()?)?, stream: v.get("stream").and_then(Value::as_str).and_then(bytes) })
     }
+}
+fn bytes<const N: usize>(hex: &str) -> Option<[u8; N]> {
+    let mut out = [0; N];
+    if hex.len() != 2 * N || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
 }
 /// It goes into a header, so it must not be able to end one.
 fn key(s: &str) -> Option<String> {
@@ -68,7 +75,8 @@ pub fn introduction() -> String {
 }
 #[derive(Clone, PartialEq)]
 pub enum Welcome {
-    Key(String),
+    /// The key, and the one for the quick way.
+    Key(String, Option<[u8; 16]>),
     /// Nobody has pressed the button yet.
     Press,
     No,
@@ -77,7 +85,7 @@ pub fn welcome(text: &str) -> Welcome {
     let v: Value = serde_json::from_str(text).unwrap_or_default();
     let first = v.get(0).unwrap_or(&Value::Null);
     if let Some(k) = first.pointer("/success/username").and_then(Value::as_str).and_then(key) {
-        return Welcome::Key(k);
+        return Welcome::Key(k, first.pointer("/success/clientkey").and_then(Value::as_str).and_then(bytes));
     }
     match first.pointer("/error/type").and_then(Value::as_i64) {
         Some(101) => Welcome::Press,
@@ -188,8 +196,17 @@ impl Queue {
         self.waiting.is_empty()
     }
     fn left(&self, t: &Target, c: &Change, now: Instant) -> Duration {
-        let last = self.sent.iter().find(|s| s.0 == *t).filter(|_| matches!(c, Change::Level(..) | Change::Show(..)));
-        last.map_or(Duration::ZERO, |s| (s.1 + t.gap()).saturating_duration_since(now))
+        let gap = match c {
+            Change::Level(..) => t.gap(),
+            // The bridge takes about ten orders a second, for all lamps together. A lamp of Govee, which is a group here, is spoken to directly.
+            Change::Show(..) if matches!(t, Target::Light(_)) => {
+                let busy = self.sent.iter().filter(|s| now.saturating_duration_since(s.1) < Duration::from_secs(2)).count() as u64;
+                Duration::from_millis((busy * 110).clamp(150, 1500))
+            }
+            Change::Show(..) => Duration::from_millis(80),
+            _ => return Duration::ZERO,
+        };
+        self.sent.iter().find(|s| s.0 == *t).map_or(Duration::ZERO, |s| (s.1 + gap).saturating_duration_since(now))
     }
     /// How long until something may be sent.
     pub fn wait(&self, now: Instant) -> Option<Duration> {
@@ -405,6 +422,72 @@ pub fn spread<'a>(mut groups: impl Iterator<Item = &'a Group>, t: &Target, c: Ch
         _ => None,
     }
 }
+
+/// An entertainment area of the Hue app. For lights in one the bridge takes colours many times a second, over a line of its own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Area {
+    pub id: String,
+    /// Another program has it.
+    pub busy: bool,
+    pub channels: Vec<Channel>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Channel {
+    pub id: u8,
+    /// From -1, left of the screen, to 1.
+    pub x: f32,
+    pub lights: Vec<String>,
+}
+/// What the areas are read from.
+pub const AREAS: [&str; 3] = ["entertainment_configuration", "entertainment", "light"];
+impl Area {
+    pub fn read([areas, services, lights]: &[Vec<Value>; 3]) -> Vec<Area> {
+        let owner = |v: &Value| text(v, "/owner/rid").map(str::to_string);
+        let of = |service: &str| {
+            let device = services.iter().find(|s| text(s, "/id") == Some(service)).and_then(owner);
+            lights.iter().filter(|l| device.is_some() && owner(l) == device).filter_map(id).collect::<Vec<_>>()
+        };
+        let channel = |c: &Value| {
+            let members = c.get("members").and_then(Value::as_array).into_iter().flatten().filter_map(|m| text(m, "/service/rid"));
+            let x = c.pointer("/position/x").and_then(Value::as_f64).unwrap_or(0.0).clamp(-1.0, 1.0) as f32;
+            let mut lights: Vec<String> = members.flat_map(of).collect();
+            lights.dedup();
+            Some(Channel { id: c.get("channel_id")?.as_u64()?.try_into().ok()?, x, lights })
+        };
+        areas
+            .iter()
+            .filter_map(|a| {
+                let channels = a.get("channels")?.as_array()?.iter().filter_map(channel).take(CHANNELS).collect();
+                Some(Area { id: id(a).filter(|i| i.len() == 36)?, busy: text(a, "/status") == Some("active"), channels })
+            })
+            .collect()
+    }
+    fn has(&self, light: &str) -> bool {
+        self.channels.iter().any(|c| c.lights.iter().any(|l| l == light))
+    }
+    /// The one with the most of these lights, and of those the one with the fewest others.
+    pub fn best(all: Vec<Area>, wanted: &[String]) -> Option<Area> {
+        let score = |a: &Area| {
+            let others: std::collections::HashSet<_> = a.channels.iter().flat_map(|c| &c.lights).filter(|l| !wanted.contains(l)).collect();
+            (wanted.iter().filter(|w| a.has(w)).count(), std::cmp::Reverse(others.len()))
+        };
+        all.into_iter().filter(|a| score(a).0 > 0).max_by_key(score)
+    }
+    /// One message of the stream: a colour for each of these channels.
+    pub fn frame(&self, n: u8, colours: &[(u8, [f32; 3])]) -> Vec<u8> {
+        let mut out = b"HueStream".to_vec();
+        // Version 2.0, the number, two that mean nothing, colours in RGB, one more.
+        out.extend([2, 0, n, 0, 0, 0, 0]);
+        out.extend(self.id.as_bytes());
+        for (channel, c) in colours.iter().take(CHANNELS) {
+            out.push(*channel);
+            c.iter().for_each(|v| out.extend(((v.clamp(0.0, 1.0) * 65535.0) as u16).to_be_bytes()));
+        }
+        out
+    }
+}
+/// More than that the bridge does not take in one message.
+const CHANNELS: usize = 20;
 
 /// Lights the user put together under a name, of whatever maker. Neither the bridge nor Govee knows of it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -655,14 +738,14 @@ mod tests {
     fn a_bridge_lets_us_in_or_not() {
         assert_eq!(introduction(), r#"{"devicetype":"smooth#pc","generateclientkey":true}"#);
         assert!(welcome(r#"[{"error":{"type":101,"address":"","description":"link button not pressed"}}]"#) == Welcome::Press);
-        assert!(welcome(r#"[{"success":{"username":"a4e08834-0893-4013-b646-738582ec15c9","clientkey":"8C7F"}}]"#) == Welcome::Key("a4e08834-0893-4013-b646-738582ec15c9".into()));
+        assert!(welcome(r#"[{"success":{"username":"a4e08834-0893-4013-b646-738582ec15c9","clientkey":"8C7F"}}]"#) == Welcome::Key("a4e08834-0893-4013-b646-738582ec15c9".into(), None));
         for no in ["", "[]", "{}", r#"[{"error":{"type":7}}]"#, r#"[{"success":{"username":"a\r\nHost: evil"}}]"#, r#"[{"success":{"username":""}}]"#] {
             assert!(welcome(no) == Welcome::No, "{no}");
         }
     }
     #[test]
     fn a_secret_is_kept_and_not_told() {
-        let s = Secret { key: "abcdefgh-1234".into(), print: std::array::from_fn(|i| i as u8 * 7) };
+        let s = Secret { key: "abcdefgh-1234".into(), print: std::array::from_fn(|i| i as u8 * 7), stream: Some([9; 16]) };
         assert_eq!(Secret::read(&s.write()), Some(s.clone()));
         assert!(!format!("{s:?}").contains("abcd"));
         for bad in [&b""[..], b"{}", br#"{"key":"abcdefgh","print":"00"}"#, &s.write()[1..]] {
@@ -841,6 +924,29 @@ mod tests {
         late.keep(&h, &Target::Group("g4".into()));
         assert_eq!(late.state(&Target::Group("g4".into())), Some((true, Some(0.1))));
         assert_eq!(late.state(&Target::Light("l3".into())), Some((true, None)));
+    }
+    #[test]
+    fn an_area_knows_its_lights_and_where_they_are() {
+        let list = |s: &str| serde_json::from_str::<Vec<Value>>(s).unwrap();
+        let id = "1a8d99cc-967b-44f2-9202-43f976c0fa6b";
+        let areas = list(&format!(
+            r#"[{{"id":"{id}","status":"active","channels":[{{"channel_id":0,"position":{{"x":-0.8,"y":1,"z":0}},"members":[{{"service":{{"rid":"e1"}}}}]}},{{"channel_id":1,"position":{{"x":7}},"members":[{{"service":{{"rid":"e2"}}}},{{"service":{{"rid":"gone"}}}}]}}]}},{{"id":"short","channels":[]}},{{"id":"{id}"}}]"#
+        ));
+        let services = list(r#"[{"id":"e1","owner":{"rid":"d1"}},{"id":"e2","owner":{"rid":"d2"}}]"#);
+        let lights = list(r#"[{"id":"l1","owner":{"rid":"d1"}},{"id":"l2","owner":{"rid":"d2"}},{"id":"l3"}]"#);
+        let all = Area::read(&[areas, services, lights]);
+        let channel = |id, x, l: &str| Channel { id, x, lights: vec![l.into()] };
+        assert_eq!(all, [Area { id: id.into(), busy: true, channels: vec![channel(0, -0.8, "l1"), channel(1, 1.0, "l2")] }]);
+        let of = |name: &str, ids: &[&str]| Area { id: name.into(), channels: ids.iter().map(|i| channel(0, 0.0, i)).collect(), ..Default::default() };
+        let best = |wanted: &[&str]| Area::best(vec![of("wide", &["l1", "l2", "l3"]), of("two", &["l1", "l2"])], &wanted.iter().map(|w| w.to_string()).collect::<Vec<_>>()).map(|a| a.id);
+        assert_eq!([best(&["l1"]), best(&["l1", "l3"]), best(&["x"])], [Some("two".into()), Some("wide".into()), None]);
+        let f = all[0].frame(5, &[(1, [1.0, 0.0, 0.5])]);
+        assert_eq!((f.len(), &f[..16], &f[52..]), (16 + 36 + 7, &b"HueStream\x02\x00\x05\x00\x00\x00\x00"[..], &[1, 255, 255, 0, 0, 127, 255][..]));
+    }
+    #[test]
+    fn an_older_key_still_opens() {
+        let old = format!(r#"{{"key":"abcdefgh-1234","print":"{}"}}"#, "07".repeat(32));
+        assert_eq!(Secret::read(old.as_bytes()), Some(Secret { key: "abcdefgh-1234".into(), print: [7; 32], stream: None }));
     }
     #[test]
     fn a_lamp_that_goes_with_the_screen_hears_only_the_last() {

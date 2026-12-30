@@ -472,8 +472,10 @@ Lights can be put together under a name (`hue::Merged` in `LightsCfg`), whoever 
 because a level still waiting for one lamp could otherwise light it again after the room was switched off. A room that is all in it has no card of its own.
 
 Lights can go with a screen (`core/ambient.rs`, `platform/ambient.rs`), those of the button on the bar, and only while somebody has switched that on; it is never on after a start. Windows hands over each new picture of the desktop (desktop duplication),
-the graphics card makes it at most 64 dots wide, and one colour and one level are all that is left of it. A screen that stands still wakes nobody. The lights hear of it at most as often as the bridge can bear for so many lamps (`ambient::pace`),
-over the same line as everything else, with 300 ms for a lamp of Hue to get there. That is enough for films, not for fast games; the quick way of Hue (Entertainment) wants DTLS with a shared key, which Windows does not offer to programs.
+the graphics card makes it at most 64 dots wide, and one colour and one level for each light are all that is left of it. A screen that stands still wakes nobody.
+Lights of Hue in an entertainment area of the Hue app take 25 colours a second (`hue::Stream`), each from the part of the picture where the area says it is. That line is DTLS with a shared key, which Windows does not offer to programs, so `platform/dtls.rs` does the
+little that is needed out of the ciphers Windows has; it was tried against OpenSSL. The key for it comes with being introduced, and was thrown away before 1.4.9. The bridge listens to nobody else for these lights until they are let go, so what they had comes back only after `Seen::Over`.
+Without that key or an area they go the way of everything else, ten orders a second for all lamps together (`Queue::left`). Govee gets ten colours a second for each lamp, in one order, as colour and brightness apart make it flicker.
 The level each lamp had is the most it gets. What it had before is given back at the end, also when Smooth is closed.
 
 A lamp that can change its colour has a dot in its row, and a click on it opens one line of eight (`core::tint::CHOICE`): four whites of a home and four colours. Only what the lamp can show is there. The bridge is told lamp by

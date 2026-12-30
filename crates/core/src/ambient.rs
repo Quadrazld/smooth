@@ -7,6 +7,10 @@ pub struct Shade {
     pub level: f32,
 }
 impl Shade {
+    /// As one colour, no brighter than `top`.
+    pub fn dimmed(&self, top: f32) -> [f32; 3] {
+        self.rgb.map(|v| v * self.level * top)
+    }
     pub fn bytes(&self) -> [u8; 3] {
         self.rgb.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
     }
@@ -19,10 +23,20 @@ impl Shade {
 }
 
 /// Out of a small picture, four bytes a dot: blue, green, red and one that means nothing. What is colourful counts most, and black
-/// bars above and below a film only make it darker. `None` for no picture.
-pub fn shade(dots: &[u8]) -> Option<Shade> {
+/// bars above and below a film only make it darker. `None` for no picture. `at`: only the part around there, from -1 at the left to 1, of a
+/// picture so many dots `wide`.
+pub fn shade(dots: &[u8], wide: usize, at: Option<f32>) -> Option<Shade> {
+    let part = at.map(|x| {
+        let (middle, half) = ((x.clamp(-1.0, 1.0) + 1.0) / 2.0 * wide as f32, wide as f32 * 0.2);
+        // At the edge as much as in the middle.
+        let from = (middle - half).clamp(0.0, wide as f32 - 2.0 * half);
+        (from as usize, (from + 2.0 * half).ceil() as usize)
+    });
     let (mut sum, mut weight, mut light, mut n) = ([0.0f32; 3], 0.0, 0.0, 0.0);
-    for d in dots.as_chunks::<4>().0 {
+    for (i, d) in dots.as_chunks::<4>().0.iter().enumerate() {
+        if part.is_some_and(|(from, to)| !(from..to).contains(&(i % wide.max(1)))) {
+            continue;
+        }
         // Light adds up, and the numbers of a screen are roughly its root.
         let c = [d[2], d[1], d[0]].map(|v| (v as f32 / 255.0).powi(2));
         let (max, min) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
@@ -53,14 +67,17 @@ impl Follow {
             _ => goal,
         }
     }
-    /// One step towards it; `Some` when the lights should hear of it.
-    pub fn step(&mut self, goal: Shade) -> Option<Shade> {
+    pub fn now(&self) -> Option<Shade> {
+        self.now
+    }
+    /// One step towards it after so much time; `Some` when the lights should hear of it.
+    pub fn step(&mut self, goal: Shade, after: std::time::Duration) -> Option<Shade> {
         let goal = self.aim(goal);
         let next = match self.now {
             None => goal,
             Some(now) => {
                 let far = now.apart(&goal);
-                let k = if far > 0.4 { 0.85 } else { 0.4 };
+                let k = 1.0 - (-after.as_secs_f32() / if far > 0.4 { 0.03 } else { 0.14 }).exp();
                 let mix = |a: f32, b: f32| if far < 0.02 { b } else { a + (b - a) * k };
                 Shade { rgb: [0, 1, 2].map(|i| mix(now.rgb[i], goal.rgb[i])), level: mix(now.level, goal.level) }
             }
@@ -78,21 +95,17 @@ impl Follow {
     }
 }
 
-/// How long to wait from one colour to the next: the bridge of Hue takes about ten orders a second, for all lamps together.
-pub fn pace(hue: usize) -> std::time::Duration {
-    std::time::Duration::from_millis((hue as u64 * 110).clamp(150, 1500))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    const STEP: std::time::Duration = std::time::Duration::from_millis(70);
     fn picture(parts: &[([u8; 3], usize)]) -> Vec<u8> {
         parts.iter().flat_map(|(c, n)| [c[2], c[1], c[0], 0].repeat(*n)).collect()
     }
     #[test]
     fn what_is_colourful_counts() {
-        assert_eq!(shade(&[]), None);
-        let of = |p: &[([u8; 3], usize)]| shade(&picture(p)).unwrap();
+        assert_eq!(shade(&[], 0, None), None);
+        let of = |p: &[([u8; 3], usize)]| shade(&picture(p), 1, None).unwrap();
         assert_eq!(of(&[([255, 0, 0], 10)]), Shade { rgb: [1.0, 0.0, 0.0], level: 1.0 });
         // A blue thing on a grey page, and the same with the bars of a film.
         let (page, film) = (of(&[([90, 90, 90], 60), ([20, 40, 230], 40)]), of(&[([0, 0, 0], 100), ([90, 90, 90], 60), ([20, 40, 230], 40)]));
@@ -107,20 +120,25 @@ mod tests {
         let (red, dark) = (Shade { rgb: [1.0, 0.0, 0.0], level: 0.8 }, Shade { rgb: [1.0, 0.0, 0.0], level: 0.5 });
         let blue = Shade { rgb: [0.0, 0.0, 1.0], level: 0.8 };
         let mut f = Follow::default();
-        assert_eq!((f.step(red), f.step(red)), (Some(red), None));
+        assert_eq!((f.step(red, STEP), f.step(red, STEP)), (Some(red), None));
         assert!(f.rests(Some(red)) && !f.rests(Some(dark)));
-        let first = f.step(dark).unwrap();
+        let first = f.step(dark, STEP).unwrap();
         assert!(first.level > 0.6 && first.level < 0.8, "within a scene it goes slowly");
-        let told = (0..30).filter(|_| f.step(dark).is_some()).count();
+        let told = (0..30).filter(|_| f.step(dark, STEP).is_some()).count();
         assert!(told < 10 && f.rests(Some(dark)));
-        assert!(f.step(blue).unwrap().rgb[2] > 0.8, "another scene is there at once");
-        (0..30).for_each(|_| _ = f.step(blue));
+        assert!(f.step(blue, STEP).unwrap().rgb[2] > 0.8, "another scene is there at once");
+        (0..30).for_each(|_| _ = f.step(blue, STEP));
         let black = Shade { rgb: [1.0; 3], level: 0.0 };
-        (0..30).for_each(|_| _ = f.step(black));
+        (0..30).for_each(|_| _ = f.step(black, STEP));
         assert!(f.rests(Some(black)) && f.now == Some(Shade { level: 0.0, ..blue }), "it gets dark, not white");
     }
     #[test]
-    fn the_bridge_is_not_asked_too_much() {
-        assert_eq!([0, 1, 2, 5, 50].map(|n| pace(n).as_millis()), [150, 150, 220, 550, 1500]);
+    fn each_light_has_its_part_of_the_picture() {
+        // Ten dots wide: red at the left, blue at the right.
+        let row = picture(&[([255, 0, 0], 5), ([0, 0, 255], 5)]).repeat(3);
+        let at = |x| shade(&row, 10, Some(x)).unwrap().bytes();
+        assert_eq!([at(-1.0), at(1.0), at(0.0)], [[255, 0, 0], [0, 0, 255], [255, 0, 255]]);
+        assert_eq!(shade(&row, 10, None).unwrap().bytes(), [255, 0, 255]);
+        assert_eq!(Shade { rgb: [1.0, 0.5, 0.0], level: 0.5 }.dimmed(0.5), [0.25, 0.125, 0.0]);
     }
 }

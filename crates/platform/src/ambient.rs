@@ -1,9 +1,13 @@
 //! Looks at a screen now and then, for lights that go with it. Only the colour of the whole leaves this file; the picture is made tiny on
 //! the graphics card and is never kept.
+use crate::hue::{NoStream, Stream};
 use smooth_core::ambient::{shade, Follow, Shade};
+use smooth_core::hue::{Lan, Secret};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use windows::core::{Interface, Result};
 use windows::Win32::Foundation::{E_FAIL, HMODULE};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
@@ -12,46 +16,124 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::*;
 
 /// Nothing is looked at once it is gone.
-pub struct Eye(Arc<AtomicBool>);
-impl Drop for Eye {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
+pub struct Eye {
+    over: Arc<AtomicBool>,
+    tops: Tops,
+    thread: Option<JoinHandle<()>>,
+}
+/// How bright each light may become, by its id.
+type Tops = Arc<Mutex<HashMap<String, f32>>>;
+impl Eye {
+    pub fn top(&self, light: &str, v: f32) {
+        if let Some(t) = self.tops.lock().unwrap().get_mut(light) {
+            *t = v;
+        }
+    }
+    /// Until the lights have been let go.
+    pub fn finish(mut self) {
+        self.over.store(true, Ordering::Relaxed);
+        let _ = self.thread.take().map(JoinHandle::join);
     }
 }
+impl Drop for Eye {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::Relaxed);
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Seen {
+    /// The colour of the whole screen, for lights that somebody else tells.
+    Shade(Shade),
+    /// These lights of Hue are told from here, or why none is.
+    Quick(std::result::Result<Vec<String>, NoStream>),
+    /// This screen cannot be looked at.
+    Blind,
+    /// The lights belong to nobody any more. Always the last.
+    Over,
+}
+/// Lights of Hue that would go the quick way.
+pub struct Quick {
+    pub at: Lan,
+    pub secret: Secret,
+    pub lights: HashMap<String, f32>,
+}
 
-/// Says a colour whenever it is another one, at most once in `every`; `None` if this screen cannot be looked at, and then nothing more.
+/// The quick way takes 25 colours a second. The others are told ten times, and take from that what they can.
+const QUICK: Duration = Duration::from_millis(40);
+const OTHERS: Duration = Duration::from_millis(100);
+
 /// `main`: the main screen, or else the first of the others, if there is one.
-pub fn open(main: bool, every: Duration, post: impl Fn(Option<Shade>) + Send + 'static) -> Eye {
+pub fn open(main: bool, quick: Option<Quick>, post: impl Fn(Seen) + Send + 'static) -> Eye {
     let over = Arc::new(AtomicBool::new(false));
-    let eye = Eye(over.clone());
-    std::thread::spawn(move || {
-        let gone = || over.load(Ordering::Relaxed);
-        let (mut follow, mut goal, mut seen, mut failed) = (Follow::default(), None, false, 0);
-        while !gone() {
-            let Ok(mut screen) = Screen::open(main) else {
-                failed += 1;
-                // While Windows is locked or asks for a password nobody may look. That passes.
-                if !seen && failed > 3 {
-                    return post(None);
-                }
-                std::thread::sleep(Duration::from_secs(2));
-                continue;
-            };
-            while !gone() {
-                // Windows wakes us when something has changed, so a screen that stands still costs nothing.
-                match screen.look(if follow.rests(goal) { 500 } else { 0 }) {
-                    Ok(Some(dots)) => (goal, seen) = (shade(&dots), true),
-                    Ok(None) => {}
-                    Err(_) => break,
-                }
-                if let Some(s) = goal.and_then(|g| follow.step(g)) {
-                    post(Some(s));
-                }
-                std::thread::sleep(every);
-            }
-        }
+    let tops: Tops = Arc::new(Mutex::new(quick.as_ref().map(|q| q.lights.clone()).unwrap_or_default()));
+    let (o, t) = (over.clone(), tops.clone());
+    let thread = std::thread::spawn(move || {
+        let mut stream = quick.and_then(|q| {
+            let wanted: Vec<String> = q.lights.keys().cloned().collect();
+            let s = Stream::open(q.at, &q.secret, &wanted);
+            let there = |s: &Stream| wanted.iter().filter(|w| s.area.channels.iter().any(|c| c.lights.contains(w))).cloned().collect();
+            post(Seen::Quick(s.as_ref().map(there).map_err(|e| *e)));
+            s.ok()
+        });
+        watch(main, &o, &t, stream.as_mut(), &post);
+        drop(stream);
+        post(Seen::Over);
     });
-    eye
+    Eye { over, tops, thread: Some(thread) }
+}
+fn watch(main: bool, over: &AtomicBool, tops: &Tops, mut stream: Option<&mut Stream>, post: &impl Fn(Seen)) {
+    let gone = || over.load(Ordering::Relaxed);
+    let places: Vec<(u8, f32, Vec<String>)> = stream.iter().flat_map(|s| &s.area.channels).map(|c| (c.id, c.x, c.lights.clone())).collect();
+    let every = if stream.is_some() { QUICK } else { OTHERS };
+    // The whole first, then each place.
+    let mut all: Vec<(Option<f32>, Follow, Option<Shade>)> = std::iter::once(None).chain(places.iter().map(|p| Some(p.1))).map(|x| (x, Follow::default(), None)).collect();
+    let (mut seen, mut failed, mut told, mut last) = (false, 0, Instant::now(), Instant::now());
+    while !gone() {
+        let Ok(mut screen) = Screen::open(main) else {
+            failed += 1;
+            // While Windows is locked or asks for a password nobody may look. That passes.
+            if !seen && failed > 3 {
+                return post(Seen::Blind);
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        };
+        while !gone() {
+            // Windows wakes us when something has changed, so a screen that stands still costs next to nothing.
+            let rests = all.iter().all(|(_, f, goal)| f.rests(*goal));
+            match screen.look(if rests { 250 } else { 0 }) {
+                Ok(Some(dots)) => {
+                    seen = true;
+                    all.iter_mut().for_each(|(x, _, goal)| *goal = shade(&dots, screen.width, *x));
+                }
+                Ok(None) => {}
+                Err(_) => break,
+            }
+            let now = Instant::now();
+            // What is new after a rest is no older than one turn.
+            let after = now.duration_since(std::mem::replace(&mut last, now)).min(Duration::from_millis(120));
+            for (_, f, goal) in all.iter_mut().skip(1) {
+                goal.and_then(|g| f.step(g, after));
+            }
+            if let Some(s) = &mut stream {
+                let tops = tops.lock().unwrap();
+                let top = |lights: &[String]| lights.iter().find_map(|l| tops.get(l)).copied();
+                let colours: Vec<_> = places.iter().zip(&all[1..]).filter_map(|(p, a)| Some((p.0, a.1.now()?.dimmed(top(&p.2)?)))).collect();
+                drop(tops);
+                if !colours.is_empty() {
+                    s.show(&colours);
+                }
+            }
+            if now.duration_since(told) >= OTHERS {
+                let (_, f, goal) = &mut all[0];
+                if let Some(s) = goal.and_then(|g| f.step(g, now.duration_since(told).min(Duration::from_millis(200)))) {
+                    post(Seen::Shade(s));
+                }
+                told = now;
+            }
+            std::thread::sleep(every);
+        }
+    }
 }
 
 struct Screen {
@@ -156,14 +238,17 @@ mod tests {
     #[ignore]
     fn the_screen_has_a_colour() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let eye = open(true, Duration::from_millis(150), move |s| _ = tx.send(s));
-        let first = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-        println!("{first:?} {:?}", first.bytes());
-        let until = std::time::Instant::now() + Duration::from_secs(12);
-        let mut last = first;
-        let told = std::iter::from_fn(|| rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())).ok()).flatten().inspect(|s| last = *s).count();
-        println!("{told} more in 12 s, the last {last:?}");
-        drop(eye);
-        while rx.recv_timeout(Duration::from_secs(2)).is_ok() {}
+        let eye = open(true, None, move |s| _ = tx.send(s));
+        println!("{:?}", rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        let until = Instant::now() + Duration::from_secs(12);
+        let told = std::iter::from_fn(|| rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok())
+            .inspect(|s| {
+                let Seen::Shade(s) = s else { panic!("{s:?}") };
+                println!("{} {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(), s.bytes());
+            })
+            .count();
+        println!("{told} more in 12 s");
+        eye.finish();
+        assert_eq!(rx.iter().last(), Some(Seen::Over));
     }
 }

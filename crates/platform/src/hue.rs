@@ -219,9 +219,9 @@ fn introduce(b: Bridge, patience: Duration, pause: Duration) -> std::result::Res
     let until = Instant::now() + patience;
     loop {
         match b.ask(w!("POST"), "/api", &introduction(), false).map(|a| welcome(&a)) {
-            Ok(Welcome::Key(key)) => {
+            Ok(Welcome::Key(key, stream)) => {
                 let print = b.known.get().ok_or(NoPair::Trouble(Trouble::Odd))?;
-                return Ok(Secret { key, print });
+                return Ok(Secret { key, print, stream });
             }
             Ok(Welcome::Press) | Err(Trouble::Busy) => {}
             Ok(Welcome::No) => return Err(NoPair::Trouble(Trouble::Odd)),
@@ -231,6 +231,61 @@ fn introduce(b: Bridge, patience: Duration, pause: Duration) -> std::result::Res
             return Err(NoPair::Late);
         }
         std::thread::sleep(pause);
+    }
+}
+
+// The quick way.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoStream {
+    /// We were introduced before there was a key for it.
+    NoKey,
+    /// None of these lights is in an entertainment area.
+    NoArea,
+    /// Another program has the area.
+    Busy,
+    Trouble,
+}
+/// While somebody holds it, the lights of an area of the Hue app take their colours from us alone.
+pub struct Stream {
+    bridge: Bridge,
+    line: Option<crate::dtls::Line>,
+    pub area: Area,
+    n: u8,
+}
+impl Stream {
+    pub fn open(at: Lan, secret: &Secret, wanted: &[String]) -> std::result::Result<Stream, NoStream> {
+        let psk = secret.stream.ok_or(NoStream::NoKey)?;
+        let bad = |_| NoStream::Trouble;
+        let bridge = Bridge::open(at, Some(secret.clone())).map_err(bad)?;
+        bridge.greet().map_err(bad)?;
+        let area = Area::best(Area::read(&bridge.list(AREAS).map_err(bad)?), wanted).ok_or(NoStream::NoArea)?;
+        if area.busy {
+            return Err(NoStream::Busy);
+        }
+        // From here on it is let go when `s` goes.
+        let mut s = Stream { bridge, line: None, area, n: 0 };
+        s.turn(true).map_err(bad)?;
+        s.line = Some(crate::dtls::Line::open(at.ip(), 2100, &secret.key, &psk).map_err(|_| NoStream::Trouble)?);
+        Ok(s)
+    }
+    fn turn(&self, on: bool) -> Outcome<()> {
+        let path = format!("{}/{}", resource(AREAS[0]), self.area.id);
+        self.bridge.ask(w!("PUT"), &path, if on { r#"{"action":"start"}"# } else { r#"{"action":"stop"}"# }, true).map(|_| ())
+    }
+    /// It has to hear something every few seconds, or it lets go of the lights.
+    pub fn show(&mut self, colours: &[(u8, [f32; 3])]) {
+        self.n = self.n.wrapping_add(1);
+        let frame = self.area.frame(self.n, colours);
+        if let Some(l) = &mut self.line {
+            let _ = l.send(&frame);
+        }
+    }
+}
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.line = None;
+        let _ = self.turn(false);
     }
 }
 
@@ -354,10 +409,23 @@ mod tests {
     use super::*;
     #[test]
     fn the_key_is_kept_encrypted() {
-        let s = Secret { key: "a4e08834-0893-4013-b646-738582ec15c9".into(), print: [7; 32] };
+        let s = Secret { key: "a4e08834-0893-4013-b646-738582ec15c9".into(), print: [7; 32], stream: None };
         let kept = lock(&s).unwrap();
         assert!(!String::from_utf8_lossy(&kept).contains("a4e08834"));
         assert_eq!(unlock(&kept), Some(s));
         assert_eq!((unlock(b""), unlock(b"nonsense"), unlock(&kept[..kept.len() - 1])), (None, None, None));
+    }
+    /// What the bridge says of its areas, without changing anything: `SMOOTH_HUE=<address>`, and Smooth paired on this PC.
+    #[test]
+    #[ignore]
+    fn the_areas_of_a_real_bridge() {
+        let at = Lan::read(&std::env::var("SMOOTH_HUE").unwrap()).unwrap();
+        let secret = unlock(&std::fs::read(crate::util::data_dir().join("hue.bin")).unwrap()).unwrap();
+        println!("key for the quick way: {}", secret.stream.is_some());
+        let bridge = Bridge::open(at, Some(secret)).ok().unwrap();
+        assert!(bridge.greet().is_ok());
+        for a in Area::read(&bridge.list(AREAS).ok().unwrap()) {
+            println!("busy {}, channels {:?}", a.busy, a.channels.iter().map(|c| (c.id, c.x, c.lights.len())).collect::<Vec<_>>());
+        }
     }
 }
