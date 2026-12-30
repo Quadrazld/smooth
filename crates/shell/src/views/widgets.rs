@@ -37,14 +37,25 @@ fn group_key(source: smooth_core::clients::Source, from: Option<&str>) -> String
     format!("{source:?}/{}", from.unwrap_or_default())
 }
 fn group_shown(st: &State, g: &(smooth_core::clients::Source, Option<String>, Vec<&Fetch>)) -> usize {
-    if st.fetch_shut.contains(&group_key(g.0, g.1.as_deref())) {
+    let key = group_key(g.0, g.1.as_deref());
+    if st.fetch_shut.contains(&key) && !folding(st, &key) {
         0
     } else {
         g.2.len().min(LISTED)
     }
 }
+fn folding(st: &State, key: &str) -> bool {
+    st.fetch_folds.as_ref().is_some_and(|f| f.0 == key)
+}
+/// How much of a group's height there is, while it folds away.
+fn group_now(st: &State, g: &(smooth_core::clients::Source, Option<String>, Vec<&Fetch>), whole: f32) -> f32 {
+    match &st.fetch_folds {
+        Some((key, left)) if *key == group_key(g.0, g.1.as_deref()) => GROUP + (whole - GROUP) * left.value(std::time::Instant::now()).clamp(0.0, 1.0),
+        _ => whole,
+    }
+}
 fn downloads_height(st: &State) -> f32 {
-    st.fetch_groups().iter().map(|g| group_height(&g.2, group_shown(st, g)) + APART).sum::<f32>() - APART
+    st.fetch_groups().iter().map(|g| group_now(st, g, group_height(&g.2, group_shown(st, g))) + APART).sum::<f32>() - APART
 }
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -54,6 +65,16 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let (w, h) = wanted(st, ctx, w, max);
     // Whatever there is to list, it stays on the screen.
     (w, h.min(max))
+}
+/// Narrower than this it would have to leave something out.
+pub fn least(w: &What) -> f32 {
+    match w {
+        What::Weather => 360.0,
+        What::Widget(Island::Timer) => 260.0,
+        What::Widget(Island::Downloads | Island::Memory | Island::Cpu | Island::Gpu | Island::Network) => 300.0,
+        What::Widget(Island::ScreenTime) => 320.0,
+        _ => f32::MAX,
+    }
 }
 fn wanted(st: &State, ctx: Ctx, w: &What, max: f32) -> (f32, f32) {
     match w {
@@ -70,7 +91,7 @@ fn wanted(st: &State, ctx: Ctx, w: &What, max: f32) -> (f32, f32) {
                 300.0,
                 PAD * 2.0 + 30.0 + 56.0 + 36.0 + st.timer.as_ref().map_or(0, |t| t.laps.len().min(LAPS)) as f32 * 28.0 + if st.timer.as_ref().is_some_and(|t| !t.laps.is_empty()) { 10.0 } else { 0.0 },
             ),
-            Island::Downloads => (380.0, (PAD * 2.0 + 30.0 + downloads_height(st)).min(max)),
+            Island::Downloads => (400.0, (PAD * 2.0 + 30.0 + downloads_height(st)).min(max)),
             Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 80.0 + st.stats.gpus.len().saturating_sub(1) as f32 * 26.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
@@ -168,11 +189,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
             title(ui, &mut a, "İndirmeler", &said);
             for g in st.fetch_groups() {
                 let mut shown = group_shown(st, &g);
-                while shown > 0 && group_height(&g.2, shown) > a.h {
+                while shown > 0 && group_now(st, &g, group_height(&g.2, shown)) > a.h + 1.0 {
                     shown -= 1;
                 }
-                let high = group_height(&g.2, shown);
-                if high > a.h {
+                let high = group_now(st, &g, group_height(&g.2, shown));
+                if high > a.h + 1.0 {
                     break;
                 }
                 group(ui, &g, shown, a.cut_top(high));
@@ -735,7 +756,7 @@ fn group(ui: &mut Ui, (source, from, all): &(smooth_core::clients::Source, Optio
     };
     let many = format!("{} {thing}", so_many(all.len()));
     let key = group_key(*source, from.as_deref());
-    let open = !st.fetch_shut.contains(&key);
+    let (open, folds) = (!st.fetch_shut.contains(&key), folding(st, &key));
     ui.spot(head, &name, 16.0, Act::FetchFold(key)).detail = format!("{many}, {}", if open { "açık" } else { "kapalı" });
     let mut q = head.inset(14.0, 0.0);
     super::bar::fetch_logo(ui, st, *source, from.as_deref(), q.cut_left(20.0).center(20.0, 20.0));
@@ -744,6 +765,18 @@ fn group(ui: &mut Ui, (source, from, all): &(smooth_core::clients::Source, Optio
     q.cut_right(8.0);
     ui.right(&many, q.cut_right(80.0), 11.5, 400, c.dim);
     ui.text(&name, q, 13.5, 600, c.text);
+    if folds {
+        // Going away, it can only be looked at.
+        let spots = ui.out.spots.len();
+        ui.p.clip(r);
+        rows(ui, all, shown, a);
+        ui.p.unclip();
+        return ui.out.spots.truncate(spots);
+    }
+    rows(ui, all, shown, a);
+}
+fn rows(ui: &mut Ui, all: &[&Fetch], shown: usize, mut a: Rect) {
+    let c = ui.c;
     for x in all.iter().take(shown) {
         ui.p.fill(rect(a.x + 14.0, a.y, a.w - 28.0, 1.0), 0.0, c.line);
         download(ui, x, a.cut_top(line_height(x)));
@@ -781,7 +814,9 @@ fn download(ui: &mut Ui, x: &Fetch, r: Rect) {
     }
     inner.cut_right(6.0);
     ui.text(&name, inner.cut_top(20.0), 13.0, 600, if x.waits { c.dim } else { c.text });
-    ui.text(&fetched_fully(st, x), inner, 11.0, 400, c.dim);
+    let full = fetched_fully(st, x, true);
+    let fits = ui.p.measure(&full, 11.0, 400) <= inner.w;
+    ui.text(&if fits { full } else { fetched_fully(st, x, false) }, inner, 11.0, 400, c.dim);
 }
 
 #[cfg(test)]

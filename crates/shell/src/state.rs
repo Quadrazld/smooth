@@ -700,6 +700,30 @@ impl State {
         let chosen = self.fetch_chosen.as_ref();
         self.fetched().find(|f| chosen.is_some_and(|c| *c == f.key())).or_else(|| self.fetched().min_by_key(|f| f.rank()))
     }
+    /// The island whose place they share on a screen, if they have none of their own there.
+    pub fn fetch_host(&self, monitor: isize) -> Option<Island> {
+        let screen = self.screen_of(monitor);
+        let with = self.cfg.alerts.downloads_with_clock && self.cfg.bar.seat(screen, Island::Downloads) != smooth_core::config::Seated::Off;
+        with.then(|| crate::overlay::clock_on(self, monitor)).filter(|i| *i != Island::Pill)
+    }
+    /// What the place of an island is about on a screen: itself, or the downloads.
+    pub fn face(&self, monitor: isize, i: Island) -> Island {
+        if self.fetch_face && matches!(i, Island::Clock | Island::Status) && self.fetched().next().is_some() && self.fetch_host(monitor) == Some(i) {
+            Island::Downloads
+        } else {
+            i
+        }
+    }
+    /// How many programs are fetching something right now.
+    pub fn fetching_apps(&self) -> usize {
+        self.fetched().filter(|f| f.runs()).map(|f| (f.source, &f.from)).collect::<HashSet<_>>().len()
+    }
+    /// The other side of the island they share with the clock.
+    pub fn turn_face(&mut self, by: i32) {
+        self.fetch_face = !self.fetch_face;
+        self.fetch_aside = false;
+        self.fetch_turn.turn(by);
+    }
     /// No list grows for ever, whatever goes wrong with what fills it: this is looked at before every picture. What people have written
     /// themselves is not among it, that is only not taken in any more.
     pub fn within_limits(&mut self) {
@@ -929,7 +953,9 @@ pub struct State {
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     /// `None` while one is on its way, or if there is none.
     /// What programs put on their taskbar buttons, by window.
-    pub badges: HashMap<isize, Rc<Bitmap>>,
+    pub badges: HashMap<isize, Badge>,
+    /// As the programs painted them, for when the colours change.
+    pub painted_badges: os::tray::Badges,
     pub progress: HashMap<isize, os::tray::Progress>,
     /// The numbers of apps from the Store, by their ids in small letters.
     pub numbers: os::badges::Numbers,
@@ -1036,6 +1062,12 @@ pub struct State {
     /// The download the island was last turned to.
     /// It was turned aside and not up or down.
     pub fetch_aside: bool,
+    /// The island they share with the clock is about them just now.
+    pub fetch_face: bool,
+    /// Those that have run while anybody looked, so that each one shows itself only once.
+    pub fetch_seen: Vec<(smooth_core::clients::Source, String)>,
+    /// A group that is being folded away: how much of it is still there.
+    pub fetch_folds: Option<(String, smooth_motion::Animated)>,
     /// How the island was turned to it: it goes up and down like the songs that are looked at.
     pub fetch_turn: smooth_core::queue::Peek,
     pub fetch_chosen: Option<(smooth_core::clients::Source, String)>,
@@ -1183,6 +1215,7 @@ impl State {
             todos: vec![],
             stash: Default::default(),
             badges: Default::default(),
+            painted_badges: Default::default(),
             progress: Default::default(),
             numbers: Default::default(),
             screen: Default::default(),
@@ -1205,6 +1238,9 @@ impl State {
             fetch_shut: Default::default(),
             fetches_hidden: false,
             fetch_aside: false,
+            fetch_face: false,
+            fetch_seen: vec![],
+            fetch_folds: None,
             fetch_turn: Default::default(),
             fetch_chosen: None,
             tab: Tab::Stash,
@@ -1394,7 +1430,16 @@ impl State {
         let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
         let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
         let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
-        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+        picture.or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+    }
+    /// Put the badges that programs have painted into the colours of the bar.
+    pub fn dress_badges(&mut self) {
+        let dress = |p: &os::image::Pixels| match smooth_core::badge::sign(&p.bgra, p.w, p.h) {
+            Some(s) if s.w == 0 => Badge::Number(String::new()),
+            Some(s) => Badge::Sign(Bitmap::new(s.w, s.h, s.mask.iter().flat_map(|m| [*m; 4]).collect())),
+            None => Badge::Picture(Bitmap::new(p.w, p.h, p.bgra.clone())),
+        };
+        self.badges = self.painted_badges.iter().map(|(w, p)| (*w, dress(p))).collect();
     }
     /// How far an app is with something; of several windows the one that will take longest.
     pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {

@@ -63,7 +63,11 @@ pub fn panel_owner(st: &State, w: &What) -> Option<Island> {
     match w {
         What::Home => Some(clock_on(st, st.monitor)),
         What::Music | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
-        What::Quick(_) => Some(Island::Status),
+        What::Quick(_) | What::Weather => Some(Island::Status),
+        What::Widget(Island::Downloads) => Some(st.fetch_host(st.monitor).unwrap_or(Island::Downloads)),
+        // The apps that did not fit open above their arrow: the others are still wanted.
+        What::Widget(Island::Apps) => None,
+        What::Widget(i) => Some(*i),
         _ => None,
     }
 }
@@ -379,8 +383,8 @@ impl Overlay {
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let number = shown.numbers.then(|| What::Number(st.screen_of(self.m.id).number));
         let tip = number.map(|what| Panel { what, monitor: self.m.id, from: rect(0.0, 0.0, 0.0, 0.0) }).or(tip);
-        // Not every screen has the island a panel grows out of. Then it floats.
-        let owner = panel.as_ref().and_then(|p| grows_from(st, &p.what)).filter(|i| st.cfg.bar.order_for(st.screen_of(self.m.id)).contains(i));
+        // Not every screen has the island a panel grows out of, and some come and go by themselves. Without it the panel floats.
+        let owner = panel.as_ref().and_then(|p| grows_from(st, &p.what)).filter(|i| layout::islands(st, &sh, &mut self.ctx, None).iter().any(|p| p.0 == *i));
         let grown = panel.as_ref().and_then(|p| Some((owner?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
@@ -434,6 +438,8 @@ impl Overlay {
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen || st.stretching || (pulled.is_some() || st.towing) && *i == Island::Pill => None,
+                        // What folds away brings its own movement along.
+                        _ if st.fetch_folds.is_some() && s.what == what && what == What::Widget(Island::Downloads) => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -533,7 +539,7 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    note(s.update(&cx, &p.what, r, dirty, if jump || st.stretching { None } else { motion.follow().filter(|_| quick).or(motion.panel()) }));
+                    note(s.update(&cx, &p.what, r, dirty, if jump || st.stretching || st.fetch_folds.is_some() { None } else { motion.follow().filter(|_| quick).or(motion.panel()) }));
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
@@ -1183,7 +1189,10 @@ mod tests {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
-            assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
+            for i in [Island::Github, Island::Timer, Island::Lights] {
+                assert_eq!(grows_from(&st, &What::Widget(i)), (!floating).then_some(i));
+            }
+            assert_eq!(grows_from(&st, &What::Widget(Island::Apps)), None);
         }
     }
     #[test]

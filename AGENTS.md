@@ -7,7 +7,16 @@ configured differently from everything around it.
 Where this file and `CONTRIBUTING.md` disagree, this file wins. `docs/DESIGN.md` has the reasons; read the section of what you touch, not all of it.
 Names below are symbols: `grep` for them, line numbers move.
 
-## 0. The way to work
+## This file is binding
+
+The user demands it of every agent: **do exactly what is written here, nothing on your own authority.** These are orders, not advice; "only a test" is no excuse.
+If a rule is in the way, or something not covered could touch the user's programs, accounts, music, lights or files: **stop and ask.** Only the user lifts a rule, for that one time.
+If you broke one, say so at once.
+
+**★ Golden rules:** everything in the sections marked ★, as the first agent wrote it (`git show 918835c:AGENTS.md`). Never delete, shorten or reword them.
+Lines ending in "(later)" were added afterwards and may be tidied. If a new rule or wish conflicts with a golden one, **ask the user whether to change it**; until they say so, the golden rule holds.
+
+## ★ 0. The way to work
 
 1. **Find the nearest thing that exists** (table in 2) and read its whole path: config, state, input, view, settings, render. Copy its structure.
 2. **"Like X" means X's code**, not something that resembles it. If X's mechanism is too narrow, widen it so both use it. Never write a second one.
@@ -18,7 +27,7 @@ Names below are symbols: `grep` for them, line numbers move.
 Do obvious details without asking (hover, tooltip, right-click menu, haptics on the phone page, symmetry). Ask **before** building when something is
 a real choice, seems illogical, or has a security or privacy cost. The user speaks Turkish: answer in short, plain Turkish, without code names.
 
-## 1. Mistakes that were made. Do not repeat them
+## ★ 1. Mistakes that were made. Do not repeat them
 
 | What went wrong | Why | Instead |
 |---|---|---|
@@ -28,10 +37,12 @@ a real choice, seems illogical, or has a security or privacy cost. The user spea
 | An island that comes by itself had no way to be switched off | Added to the layout outside the settings | `Island::visits()` and `Own::without` (section 3) |
 | Two topics shared one bit, so two features redrew each other | A bit was picked without looking | All 32 bits of `views::topic` are taken. Reuse a fitting topic, or widen the type everywhere |
 | Notifications made Windows write gigabytes to the disk | A costly call in a loop, which itself caused the next change | Look at the cheap mark first (`core::looks::Looks`, `Asks`); run `scripts/measure.ps1` after touching notifications, polling or files |
+| Files were read every second although everything was paused | Only "is there anything" was asked, not "does anything move" | Look often only while something moves, and at folders only after a cheap mark has changed (`core::looks::Looks`) (later) |
+| The whole phone page shrank for a moment | One class name for the page and a small picture | Look for a class in all of `kumanda.css` before using it again (later) |
 | The phone page was cut off at the bottom | Screen height corrected twice | Measure at 393x852 with standalone mode; bottom 46 px hold nothing that can be pressed |
 | A feature worked but nobody could find it | No settings entry, no line in the changelog | Section 7 |
 
-## 2. What already exists. Reuse it
+## ★ 2. What already exists. Reuse it
 
 | You need | Use | Where |
 |---|---|---|
@@ -43,7 +54,10 @@ a real choice, seems illogical, or has a security or privacy cost. The user spea
 | Content of an island | `Flow`: `add`, `gap`, `text`, `sized`, `icon`. The same code measures and paints (`ui` is `None` while measuring) | `shell/src/views/bar.rs` |
 | Width that does not twitch with changing figures | `f.sized(text, widest_text, ..)` or a fixed measured width | `views/bar.rs` |
 | An island that fills as something goes on | `fill(ui, area, radius, part)` as in `downloads` | `views/bar.rs` |
+| Figures in the middle of a round spot | `ui::number`; `center` leaves them a little too low | `shell/src/ui.rs` (later) |
+| Two islands in one place | `State::face` and `fetch_host`, as downloads behind the clock; the island in front gives the width | `shell/src/state.rs` (later) |
 | Panel of an island | `What::Widget(Island::X)`: size and painting | `views/widgets.rs` |
+| Opening of a panel | It grows out of its island by itself: `panel_owner`; as wide as the island, at least `widgets::least` | `shell/src/overlay.rs` (later) |
 | Right-click menus | `Menu`, with "Bu ekranda gösterme" already on every island | `views/menu.rs` |
 | Rows of the settings | `l.section`, `l.toggle`, `l.pick(.., picks!(..))`, `l.choose`, `l.button`, `l.note` | `views/settings.rs` |
 | Springs and durations | `cx.motion.*`; they know the user's speed and reduced motion. No own durations | `motion/src/lib.rs` |
@@ -59,7 +73,7 @@ Measures: islands are `H` = 40 high, the pill `PILL_H` = 46, `GAP` and `MARGIN` 
 `dim` at `y+21` (14 high). Buttons in an island: 28x28, glyph 15, `dim`. Outer gap about 8. Radii: half the height for islands and round buttons,
 16 for cards, 12 for segments. What belongs together stands closer than what does not.
 
-## 3. Islands and screens
+## ★ 3. Islands and screens
 
 - Which islands a screen has is kept **per monitor**: `Bar.screens` (`Own { order, left, right, without }`), by the monitor's name. `Bar.order` and `Bar.other`
   are only what older settings had.
@@ -81,7 +95,7 @@ Measures: islands are `H` = 40 high, the pill `PILL_H` = 46, `GAP` and `MARGIN` 
 6. `render.rs`: a view for every state (`x`, `x-done`, `x-widget`).
 7. Data is only fetched while the island or its panel is on some screen.
 
-## 4. Swiping and dragging
+## ★ 4. Swiping and dragging
 
 The user's reference for feel is the **music pill**. It has: one pull = one step however far, a threshold, an end, reversal in mid-way, a spring that can be
 interrupted. To give that to another island:
@@ -97,13 +111,14 @@ interrupted. To give that to another island:
 
 Wheel on the pill and the status is volume (Ctrl: only the song). Do not take gestures that are in use.
 
-## 5. Rules that always hold
+## ★ 5. Rules that always hold
 
 - **Crates:** `core` decides and is tested, no Windows in it. `platform` only wraps Windows. `shell` ties together. `unsafe` only in `platform`, `compose` and the few window files of `shell`.
 - **Nothing runs when nothing happens.** A feature that is off has no thread, no socket, no timer. Poll only what is on screen, and rarely.
 - **No new crates**, no change to `Cargo.toml`/`Cargo.lock` (feature flags of `windows` are fine; the version only at a release).
 - New texts of the interface: plain Turkish strings, **no `tr()`**. Existing `tr()` stays. Comments and docs in English in the prose style around them; `CHANGELOG.md` in Turkish.
 - Every list, cache and network answer has an upper limit. Broken data means "nothing there", never a crash.
+- Lists in `State` go into `State::within_limits`. (later)
 - Do not touch the rules around `--restore` and `--try`. The taskbar must come back after a kill at any moment.
 - **Music island and pill:** the user's favourite. Do not change how it looks or cover the words of a song unless asked to.
 - **Security:** nothing to the internet without the user knowing; keys, codes and tokens never in config, log, tooltip, error text or a reply; no user text to a shell; the remote only in the
@@ -112,7 +127,7 @@ Wheel on the pill and the status is volume (Ctrl: only the song). Do not take ge
 - The updater only knows this fork (`release::REPO`), never the original project.
 - **This repository is public.** No names, addresses, home paths, room, bank or payment details in code, tests, texts or commits.
 
-## 6. Building and looking
+## ★ 6. Building and looking
 
 The user runs Smooth from this checkout while you work, so its `.exe` is locked, and other agents may be editing too.
 
@@ -121,13 +136,15 @@ The user runs Smooth from this checkout while you work, so its `.exe` is locked,
 - Before handing over: `cargo fmt --all`, `cargo clippy --workspace --all-targets --target-dir target/lyrics-clippy -- -D warnings`, `cargo test --workspace --target-dir target/lyrics`.
 - Picture without touching the screen (bash): `SMOOTH_TEST=1 SMOOTH_HOME=<empty folder> target/lyrics-dene2/fast/smooth.exe --render <view> out.png [light] [scale=1.5]`. Views are the arms in `render.rs`. Look at dark, `light` and 1.5.
 - A live copy of your own needs its own `SMOOTH_HOME` and `SMOOTH_TEST=1`, and still sees the real players, volume and lights: do not press or turn those. Stop only what you started.
+- **Never send clicks, keys or drags to the user's running Smooth** (one joined a Discord channel). Looking at the screen is allowed; the rest the user tries. (later)
 - Never kill the user's Smooth. A trial start is `smooth.exe --quit` on the running one, then the new build; tell the user that and when you did it.
+  Start the new build from the app's Terminal panel (`run_in_terminal`), never from your own shell: Windows does not see what that writes to the registry (the night light fails). (later)
 - After changes to polling, files or notifications: `scripts/measure.ps1`. A notification that arrives meanwhile makes Windows write about 18 MB by itself; measure again when it is quiet.
 
 What the user's words mean: "kapat ve dene" = trial start as above. "commitle" = local commit. "commit + push" = no install. "commit + kur" = commit, push, install, no release.
 "kur ve yayınla" = all of it with a release. Without such words: none of these. Never install what the user has not tried.
 
-## 7. Checklist before you say it is done
+## ★ 7. Checklist before you say it is done
 
 - [ ] Uses the existing helpers and mechanisms; no second version of anything.
 - [ ] Rendered and looked at: symmetric, centred, same sizes and gaps as its neighbours, dark and light, long Turkish text not cut.
@@ -139,3 +156,4 @@ What the user's words mean: "kapat ve dene" = trial start as above. "commitle" =
 - [ ] Costs nothing while off or out of sight.
 - [ ] A line in the newest section of `CHANGELOG.md`, for users, in plain Turkish. `docs/DESIGN.md` if there is a reason worth knowing.
 - [ ] If you made a mistake that another agent could repeat, or a new part others should reuse: add it to section 1 or 2 here, in one line.
+- [ ] This file is read in every session, so keep it short: add only what another agent would surely get wrong or build twice, in one short line, and drop what no longer matters, but never a golden rule. Tell the user every addition to an md file in a few words, however small. (later)

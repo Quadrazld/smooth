@@ -30,9 +30,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     if st.cfg.bar.batteries_beside(screen) {
         order.retain(|i| *i != Island::Battery);
     }
+    // Downloads that share the place of the clock have none of their own.
+    let shared = st.fetch_host(ctx.monitor).is_some();
+    order.retain(|i| !shared || *i != Island::Downloads);
     // It is there only while it runs, so nobody has to choose it before. Its place is beside the pill.
     // Downloads are like that too.
-    let guests: Vec<Island> = [Island::Timer, Island::Downloads].into_iter().filter(|g| st.cfg.bar.visits(screen, *g)).collect();
+    let guests: Vec<Island> = [Island::Timer, Island::Downloads].into_iter().filter(|g| st.cfg.bar.visits(screen, *g) && !(shared && *g == Island::Downloads)).collect();
     if let Some(n) = order.iter().position(|i| *i == Island::Pill) {
         for (at, g) in guests.iter().enumerate() {
             order.insert(n + 1 + at, *g);
@@ -300,6 +303,7 @@ mod tests {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
         st.cfg.bar.order.extend([Island::ShowDesktop, Island::Downloads]);
+        st.cfg.alerts.downloads_with_clock = false;
         let button = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).into_iter().find(|i| i.0 == Island::ShowDesktop).unwrap().1;
         let before = button(&st, &mut ctx);
         let source = smooth_core::clients::Source::Folder;
@@ -324,6 +328,30 @@ mod tests {
         });
         let all = islands(&st, &sh, &mut ctx, None);
         assert!(all.iter().any(|i| i.0 == Island::Downloads));
+        // In the place of the clock they need none of their own, and nothing changes its size.
+        st.cfg.alerts.downloads_with_clock = true;
+        let host = st.fetch_host(ctx.monitor).unwrap();
+        let wide = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).into_iter().map(|i| (i.0, i.1.w)).collect::<Vec<_>>();
+        let clock = wide(&st, &mut ctx);
+        assert!(!clock.iter().any(|i| i.0 == Island::Downloads) && clock.iter().any(|i| i.0 == host));
+        st.turn_face(1);
+        assert_eq!((st.face(ctx.monitor, host), wide(&st, &mut ctx)), (Island::Downloads, clock));
+        // Their panel grows out of that island: over it, no wider unless it could not be read, and standing on the same edge.
+        let what = crate::state::What::Widget(Island::Downloads);
+        assert_eq!(crate::overlay::grows_from(&st, &what), Some(host));
+        let find = |all: Vec<(Island, Rect)>| all.into_iter().find(|i| i.0 == host).unwrap().1;
+        let shut = find(islands(&st, &sh, &mut ctx, None));
+        let size = crate::views::size(&st, &sh, ctx, &what);
+        let open = find(islands(&st, &sh, &mut ctx, Some((host, size))));
+        assert_eq!(size.0, shut.w.max(crate::views::widgets::least(&what)));
+        assert!(open.x <= shut.x && open.right() >= shut.right() && open.bottom() == shut.bottom() && open.h > shut.h);
+        // Taken off this screen, they are not behind the clock either.
+        let s = st.screen_of(ctx.monitor);
+        let mut bar = st.cfg.bar.clone();
+        bar.put(s, Island::Downloads, smooth_core::config::Seated::Off);
+        st.cfg.bar = bar;
+        assert_eq!((st.fetch_host(ctx.monitor), st.face(ctx.monitor, host)), (None, host));
+        st.cfg.alerts.downloads_with_clock = false;
         assert_eq!(button(&st, &mut ctx), before);
     }
     #[test]

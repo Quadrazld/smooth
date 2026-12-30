@@ -101,7 +101,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::Battery) => BATTERIES,
-        What::Island(I::Timer | I::Downloads) | What::Widget(I::Timer | I::Downloads) => TIMER,
+        What::Widget(I::Downloads) => TIMER | VIEW,
+        What::Island(I::Timer | I::Downloads) | What::Widget(I::Timer) => TIMER,
         What::Island(I::Discord) => VOICE | ICONS,
         What::Island(I::Rates) | What::Widget(I::Rates) => RATES,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
@@ -181,8 +182,9 @@ pub fn peeks(old: &Key, new: &Key) -> Option<(i32, i32)> {
     (a.1 == b.1 && a.0 != b.0).then(|| (0, b.0 - a.0))
 }
 
-pub fn key(st: &State, w: &What) -> Key {
+pub fn key(st: &State, monitor: isize, w: &What) -> Key {
     use smooth_core::config::Island as I;
+    let turns = |what: &dyn std::fmt::Debug| format!("f\n{}\n{}\n{what:?}", st.fetch_turn.by, if st.fetch_aside { "aside" } else { "" });
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
@@ -193,7 +195,9 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
-        What::Island(I::Downloads) => (format!("f\n{}\n{}\n{:?}", st.fetch_turn.by, if st.fetch_aside { "aside" } else { "" }, st.fetch().map(Fetch::key)), String::new()),
+        What::Island(i) if st.face(monitor, *i) == I::Downloads => (turns(&st.fetch().map(Fetch::key)), String::new()),
+        // The other side of the same island: from one to the other they pass by.
+        What::Island(i @ (I::Clock | I::Status)) if st.fetch_host(monitor) == Some(*i) => (turns(i), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         // Another song begins at the top of its words again.
@@ -231,7 +235,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
-        What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
+        What::Widget(_) | What::Weather => {
+            let (wide, high) = widgets::size(st, ctx, w);
+            // As wide as the island it grows out of, as far as what is in it can be read then.
+            let island = crate::overlay::panel_owner(st, w).map_or(wide, |i| bar::size(st, sh, ctx, i).0);
+            (island.clamp(widgets::least(w).min(wide), wide), high)
+        }
+        What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
@@ -345,30 +355,30 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let w = What::Island(smooth_core::config::Island::Downloads);
-        let was = key(&st, &w);
+        let was = key(&st, 0, &w);
         st.fetch_turn.turn(1);
-        let next = key(&st, &w);
+        let next = key(&st, 0, &w);
         assert!(passes(&was, &next) && change(&was, &next) == Change::Page);
         assert_eq!((peeks(&was, &next), peeks(&next, &was)), (Some((0, 1)), Some((0, -1))));
         (st.fetch_aside, st.fetch_turn) = (true, Default::default());
-        assert_eq!(peeks(&next, &key(&st, &w)), Some((-1, 0)));
+        assert_eq!(peeks(&next, &key(&st, 0, &w)), Some((-1, 0)));
     }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
-        let home = key(&st, &What::Home);
+        let home = key(&st, 0, &What::Home);
         st.tab = Tab::Todo;
-        let todo = key(&st, &What::Home);
+        let todo = key(&st, 0, &What::Home);
         assert_eq!(change(&home, &todo), Change::Content);
         st.month = true;
-        assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
-        assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
-        let clips = key(&st, &What::Clips);
+        assert_eq!(change(&todo, &key(&st, 0, &What::Home)), Change::InPlace);
+        assert_eq!(change(&key(&st, 0, &What::Settings(Page::General)), &key(&st, 0, &What::Settings(Page::Look))), Change::Content);
+        let clips = key(&st, 0, &What::Clips);
         st.sort = smooth_core::stash::Sort::Pictures;
-        assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content);
-        assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
-        assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
-        assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
+        assert_eq!(change(&clips, &key(&st, 0, &What::Clips)), Change::Content);
+        assert_eq!(change(&key(&st, 0, &What::Quick(Quick::Main)), &key(&st, 0, &What::Quick(Quick::Wifi))), Change::Page);
+        assert_eq!(change(&key(&st, 0, &What::Welcome(0)), &key(&st, 0, &What::Welcome(1))), Change::Page);
+        assert_eq!(change(&home, &key(&st, 0, &What::Settings(Page::General))), Change::Page);
     }
 }

@@ -607,8 +607,16 @@ impl App {
                 Err(_) => self.say("Talimat dosyası yazılamadı", "Diskte yer olup olmadığına bak"),
             },
             Act::FetchFold(group) => {
+                self.st.fetch_folds = None;
                 if !self.st.fetch_shut.remove(&group) {
-                    self.st.fetch_shut.insert(group);
+                    self.st.fetch_shut.insert(group.clone());
+                    // What goes away does so at the pace of the glass, not at once.
+                    if let Some(spring) = self.motion.retreat() {
+                        let mut left = smooth_motion::Animated::new(1.0);
+                        left.go(std::time::Instant::now(), 0.0, Some(spring));
+                        self.st.fetch_folds = Some((group, left));
+                        self.after(crate::app::Tick::Fold, 8);
+                    }
                 }
                 self.dirty |= topic::TIMER;
             }

@@ -468,7 +468,7 @@ function flies(line) {
   to.animate([{ transform: 'none' }, { transform: 'scale(1.14)', color: 'var(--a)' }, { transform: 'none' }], { duration: 420, delay: calm.matches ? 0 : 380, easing: 'ease-out' })
   if (calm.matches || !p || !p.isConnected) return
   const a = p.getBoundingClientRect(), b = to.getBoundingClientRect(), c = p.cloneNode(), s = c.style
-  c.onerror = c.onload = null; c.className = 'flies'; s.left = a.x + 'px'; s.top = a.y + 'px'; document.body.append(c)
+  c.onerror = c.onload = null; c.className = 'flown'; s.left = a.x + 'px'; s.top = a.y + 'px'; document.body.append(c)
   const x = b.x + b.width / 2 - a.x - a.width / 2, y = b.y + b.height / 2 - a.y - a.height / 2
   c.animate([{ transform: 'none' }, { transform: `translate(${x * .25}px,${y * .55 - 26}px) scale(.9)`, offset: .5 }, { transform: `translate(${x}px,${y}px) scale(.2)`, opacity: .3 }], { duration: 480, easing: 'cubic-bezier(.4,0,.3,1)' }).onfinish = () => c.remove()
   setTimeout(() => c.remove(), 700)

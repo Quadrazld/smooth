@@ -55,7 +55,7 @@ choice!(
 );
 choice!(
     /// How the batteries stand beside the time, if they do. They have no island of their own then.
-    Beside { Off, Rings, Cells }
+    Beside { Off, Lines, Fill, Rings, Cells }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
@@ -578,6 +578,8 @@ pub struct Alerts {
     pub quiet_shared: bool,
     /// Downloads have an island of their own, while they run and until the file is opened.
     pub downloads: bool,
+    /// They share the place of the clock instead, on every screen where both are.
+    pub downloads_with_clock: bool,
     pub muted: Vec<String>,
 }
 
@@ -866,7 +868,19 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, battery: true, quiet_shared: true, downloads: true, muted: vec![] }
+        Self {
+            do_not_disturb: false,
+            in_pill: true,
+            codes: true,
+            seconds: 6,
+            agents: Agents::Off,
+            shots: true,
+            battery: true,
+            quiet_shared: true,
+            downloads: true,
+            downloads_with_clock: true,
+            muted: vec![],
+        }
     }
 }
 impl Default for Games {
@@ -1050,6 +1064,9 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        for (said, meant) in [("rings", Beside::Rings), ("cells", Beside::Cells), ("lines", Beside::Lines), ("fill", Beside::Fill)] {
+            assert_eq!(Config::parse(&format!("[bar]\nbatteries = \"{said}\"")).bar.batteries, meant);
+        }
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);

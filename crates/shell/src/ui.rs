@@ -160,13 +160,15 @@ pub struct Sprite {
 pub enum Badge {
     /// Painted by the program.
     Picture(Rc<Bitmap>),
+    /// The number that it painted, taken off its own spot.
+    Sign(Rc<Bitmap>),
     /// To be painted by us; empty for a plain dot.
     Number(String),
 }
 impl PartialEq for Badge {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
-            (Badge::Picture(a), Badge::Picture(b)) => Rc::ptr_eq(a, b),
+            (Badge::Picture(a), Badge::Picture(b)) | (Badge::Sign(a), Badge::Sign(b)) => Rc::ptr_eq(a, b),
             (Badge::Number(a), Badge::Number(b)) => a == b,
             _ => false,
         }
@@ -176,26 +178,40 @@ impl Badge {
     /// Where it goes on an icon: over the upper right corner and a little beyond, large enough to read a number, small
     /// enough to leave the icon recognisable.
     pub fn place(&self, icon: Rect) -> Rect {
-        let n = (icon.w * 0.62).round();
+        let n = (icon.w * 0.5).round();
         let (w, h) = match self {
-            Badge::Number(t) if t.is_empty() => (n * 0.65, n * 0.65),
+            Badge::Number(t) if t.is_empty() => (n * 0.7, n * 0.7),
             Badge::Number(t) => (n * [1.0, 1.0, 1.25, 1.6][t.len().min(3)], n),
-            Badge::Picture(_) => (n, n),
+            Badge::Sign(b) if b.w > b.h => (n * 1.25, n),
+            Badge::Picture(_) | Badge::Sign(_) => (n, n),
         };
         rect((icon.right() + icon.w * 0.2 - w).round(), (icon.y - icon.w * 0.16).round(), w.round(), h.round())
     }
-    pub fn draw(&self, p: &Painter, r: Rect) {
+    /// White on the colour of the bar, as dark as that has to be to read it.
+    pub fn draw(&self, p: &Painter, r: Rect, c: &Palette) {
+        if let Badge::Picture(b) = self {
+            return p.image_fit(b, r, 1.0);
+        }
+        let ((hue, full, mut light), mut spot) = (c.accent.hsl(), c.accent);
+        while spot.contrast(Color::WHITE) < 4.5 && light > 0.0 {
+            light -= 0.02;
+            spot = Color::from_hsl(hue, full, light);
+        }
+        p.fill(r, r.h / 2.0, spot);
         match self {
-            Badge::Picture(b) => p.image_fit(b, r, 1.0),
-            Badge::Number(t) => {
-                p.fill(r, r.h / 2.0, BADGE);
-                p.text(t, r, Ui::style(r.h * 0.68, 700, Color::WHITE, Align::Center));
+            Badge::Sign(b) => {
+                let high = r.h * 0.54;
+                p.image_fit(b, r.center((high * b.w as f32 / b.h.max(1) as f32).min(r.w - 4.0), high), 1.0);
             }
+            Badge::Number(t) => number(p, t, r, r.h * 0.72, Color::WHITE),
+            Badge::Picture(_) => {}
         }
     }
 }
-/// The red that programs use for theirs, dark enough for white letters.
-const BADGE: Color = smooth_core::color::rgb(0xd92d3a);
+/// Figures in the very middle of a spot. A line of text leaves more room above them than below, so they would sit too low.
+pub fn number(p: &Painter, t: &str, r: Rect, size: f32, col: Color) {
+    p.text(t, r.offset(0.0, -0.064 * size), Ui::style(size, 700, col, Align::Center));
+}
 
 #[derive(Clone)]
 pub enum Drawn {

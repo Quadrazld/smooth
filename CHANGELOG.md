@@ -21,14 +21,19 @@ those who use Smooth: what they will notice, in plain words.
 - İstersen kumanda tarayıcıdaki medyayı da yönetir. Kumandanın üç nokta menüsünden ya da ayarlardan açılır, başlangıçta kapalıdır.
 - İstersen Smooth açıldığından beri Aeri'de çalan şarkılar da kumandada görünür. Başlangıçta kapalıdır.
 - Bir bildirime basınca uygulamanın kendisi değil, bildirimin geldiği sohbet ya da sayfa açılır (uygulama destekliyorsa).
+- Uygulama simgelerindeki sayılar çubuğun renginde ve tam ortada; programların kendi çizdiği kırmızı sayılar da öyle.
+- Saatin yanındaki piller için iki yeni görünüm: "Çubuk" simgenin yanında dik bir çubuk gösterir, "Dolan"da simgenin kendisi şarj kadar dolar. Ayarlar > Adalar'dan seçilir. Halkalar adanın yuvarlak ucuna oturuyor, "Pil" görünümü de diğer simgelerin boyuna indi. Pil adasının adı artık Şarj.
+- Adaların pencereleri artık müzikteki gibi adanın içinden büyüyerek açılıyor ve adaya geri kapanıyor. Pencere, içindekiler okunabildiği sürece ada kadar geniş.
 - Uygulama simgelerinde okunmamış sayısı ve kopyalama ya da indirme ilerlemesi görünür. Ayarlardan kapatılır.
-- İndirme adası: İndirme başlayınca müzik adasının yanında çıkar; yüzde ilerledikçe içi dolar, hız ve süren indirme sayısı görünür. Yukarı aşağı çekerek (ya da tekerlekle) indirmeler arasında geçilir, seçtiğin orada kalır. Tarayıcıların yanında Steam ve qBittorrent indirmeleri de gelir; ikisi için de bir ayar açman gerekmez. Biten dosya orada bekler: tıklayınca açılır, adadan çekip başka bir pencereye bırakabilirsin.
-- Açılan indirme listesinde her kaynağın kendi kartı var: başlığına tıklayınca katlanır. Steam oyunlarında yüzde, hız, kalan süre ve ne kadarının kurulduğu da görünür. Yana hızlıca çekmek de indirmeler arasında geçer.
+- İndirme adası: İndirme başlayınca saatin adasında görünür, ada büyüyüp küçülmez; yüzde ilerledikçe içi dolar. Yukarı ya da aşağı çekince saate, bir daha çekince indirmeye dönersin; saat öndeyken altındaki ince çizgi indirmenin nerede olduğunu gösterir. İndirme bitince saat kendiliğinden geri gelir. Yana hızlıca çekmek indirmeler arasında geçer. Aynı anda birden fazla programdan iniyorsa sayısı yazar. Kendi adası olsun istersen Ayarlar > Bildirimler'den ayır. Tarayıcıların yanında Steam ve qBittorrent indirmeleri de gelir; ikisi için de bir ayar açman gerekmez. Biten dosya orada bekler: tıklayınca açılır, adadan çekip başka bir pencereye bırakabilirsin.
+- Açılan indirme listesinde her kaynağın kendi kartı var: başlığına tıklayınca katlanır. Steam oyunlarında yüzde, hız, kalan süre ve ne kadarının kurulduğu da görünür.
 - qBittorrent indirmeleri adadan durdurulup sürdürülebilir. Bunun için qBittorrent'in web arayüzü yalnızca bu bilgisayara açık ve API anahtarlı olmalı; adımlar ayarlarda yazar.
 - Her adanın sağ tık menüsünde "Bu ekranda gösterme" var, indirme ve kronometre adalarında da.
 - Adaya sağ tıklayıp Ayarlar deyince o adanın ayarları açılır.
 - Tarayıcıda durdurulmuş ve Smooth açılmadan önce başlamış indirmeler de adada görünür.
 - Listelerin hepsinin bir sınırı var, hiçbiri arka planda sonsuza kadar uzamaz.
+- Kumandada müzik programı ile tarayıcı arasında geçerken ve sayfa açılırken düğmeler artık bir an üst üste yığılmaz.
+- İndirmeler dururken ya da ada hiçbir ekranda yokken Smooth, Steam ve qBittorrent'in dosyalarına boşuna bakmaz.
 - Steam bildirimleri artık adaların altında kalmaz, üstlerinde açılır.
 - Steam'i "Görevi sonlandır" ile kapatınca kendiliğinden geri açılmaz.
 - Ekran kartı adası: yük, bellek ya da sıcaklık. Ayarlar > Adalar'dan eklenir.

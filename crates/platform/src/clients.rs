@@ -2,6 +2,7 @@
 //! only through a door that needs a key and is closed to every other computer.
 use crate::Post;
 use smooth_core::clients::*;
+use smooth_core::looks::Looks;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -33,12 +34,13 @@ pub fn watch(post: Post<Vec<Item>>) {
             all.retain(|i| !i.done || under_way.contains(&(i.source == Source::Steam, i.id.clone())));
             few(&mut all);
             under_way = all.iter().filter(|i| !i.done).map(|i| (i.source == Source::Steam, i.id.clone())).collect();
-            let busy = !all.is_empty();
+            // What is stopped or waits is not looked at every second: it only changes when somebody does something.
+            let (busy, moves) = (!all.is_empty(), all.iter().any(|i| !i.done && !i.paused && !i.waits));
             if busy || told {
                 post(all);
             }
             told = busy;
-            std::thread::sleep(Duration::from_secs(if busy { 1 } else { 4 }));
+            std::thread::sleep(Duration::from_secs(if moves { 1 } else { 4 }));
         }
     });
 }
@@ -76,7 +78,6 @@ fn qbit(seen: &mut HashMap<String, Seen>) -> Vec<Item> {
         seen.clear();
         return vec![];
     };
-    let stops = door_here().is_some();
     let mut there = HashSet::new();
     let mut out = vec![];
     for e in files.flatten() {
@@ -90,7 +91,7 @@ fn qbit(seen: &mut HashMap<String, Seen>) -> Vec<Item> {
         if s.changed != changed {
             s.changed = changed;
             // One that is being written just now is read when it is done.
-            let read = |p| std::fs::read(p).ok();
+            let read = |p| crate::util::read_bytes(p, 32 << 20);
             s.torrent = read(e.path()).zip(read(about)).and_then(|(r, a)| torrent(&r, &a));
             if s.torrent.as_ref().is_some_and(|t| t.paused) {
                 s.speed = 0.0;
@@ -128,18 +129,20 @@ fn qbit(seen: &mut HashMap<String, Seen>) -> Vec<Item> {
             speed,
             paused,
             done: t.done,
-            stops,
             path: t.path.clone(),
             ..Default::default()
         });
     }
     seen.retain(|id, _| there.contains(id));
+    if !out.is_empty() && door_here().is_some() {
+        out.iter_mut().for_each(|i| i.stops = true);
+    }
     out
 }
 
 fn door_here() -> Option<Door> {
     let ini = PathBuf::from(std::env::var_os("APPDATA")?).join(r"qBittorrent\qBittorrent.ini");
-    door(&std::fs::read_to_string(ini).ok()?)
+    door(&crate::util::read(ini)?)
 }
 /// Stop a torrent, or let it go on.
 pub fn pause(id: String, pause: bool) {
@@ -173,6 +176,9 @@ struct Games {
     log: SteamLog,
     /// So much of the log has been read.
     read: u64,
+    /// Each game once, as it was when the libraries were gone through last.
+    games: Vec<Item>,
+    looks: Looks<u64>,
     /// For the job that began then: what Steam had written to the disk, and how much was in place.
     written: Option<(i64, u64, u64)>,
 }
@@ -190,28 +196,12 @@ fn steam(g: &mut Games) -> Vec<Item> {
     };
     let root = root.replace('/', r"\");
     g.listen(&format!(r"{root}\logs\content_log.txt"));
-    let Ok(libraries) = std::fs::read_to_string(format!(r"{root}\steamapps\libraryfolders.vdf")) else { return vec![] };
-    let mut out: Vec<Item> = vec![];
-    let mut there = HashSet::new();
-    for library in vdf(&libraries, "path") {
-        let Ok(dir) = std::fs::read_dir(format!(r"{library}\steamapps")) else { continue };
-        for e in dir.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("appmanifest_") || !name.ends_with(".acf") {
-                continue;
-            }
-            let Ok(changed) = e.metadata().and_then(|m| m.modified()) else { continue };
-            there.insert(e.path());
-            let held = g.manifests.entry(e.path()).or_insert((SystemTime::UNIX_EPOCH, None));
-            if held.0 != changed {
-                *held = (changed, std::fs::read_to_string(e.path()).ok().and_then(|t| game(&t, &library)));
-            }
-            out.extend(held.1.clone());
-        }
+    // The folders of the libraries are only gone through when Steam has written down that something happened: they may be on disks that
+    // sleep.
+    if g.looks.due(Some(g.read)) {
+        g.list(&root);
     }
-    once_each(&mut out);
-    // Games that were taken off.
-    g.manifests.retain(|p, _| there.contains(p));
+    let mut out = g.games.clone();
     let now = crate::util::local_now();
     for i in out.iter_mut().filter(|i| !i.done) {
         match (&g.log.job, g.log.rest(&i.id)) {
@@ -236,6 +226,31 @@ fn steam(g: &mut Games) -> Vec<Item> {
     out
 }
 impl Games {
+    fn list(&mut self, root: &str) {
+        let Some(libraries) = crate::util::read(format!(r"{root}\steamapps\libraryfolders.vdf")) else { return };
+        let mut out: Vec<Item> = vec![];
+        let mut there = HashSet::new();
+        for library in vdf(&libraries, "path").take(32) {
+            let Ok(dir) = std::fs::read_dir(format!(r"{library}\steamapps")) else { continue };
+            for e in dir.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !name.starts_with("appmanifest_") || !name.ends_with(".acf") {
+                    continue;
+                }
+                let Ok(changed) = e.metadata().and_then(|m| m.modified()) else { continue };
+                there.insert(e.path());
+                let held = self.manifests.entry(e.path()).or_insert((SystemTime::UNIX_EPOCH, None));
+                if held.0 != changed {
+                    *held = (changed, crate::util::read(e.path()).and_then(|t| game(&t, &library)));
+                }
+                out.extend(held.1.clone());
+            }
+        }
+        once_each(&mut out);
+        // Games that were taken off.
+        self.manifests.retain(|p, _| there.contains(p));
+        self.games = out;
+    }
     /// Read what has been added to the log. The first time only the end of it.
     fn listen(&mut self, path: &str) {
         const FIRST: u64 = 1 << 20;

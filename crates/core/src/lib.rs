@@ -2,6 +2,7 @@
 pub mod aeri;
 pub mod again;
 pub mod agents;
+pub mod badge;
 pub mod battery;
 pub mod bubble;
 pub mod cache;

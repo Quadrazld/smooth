@@ -94,6 +94,7 @@ pub fn pill_height(st: &State) -> f32 {
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
+    let (own, i) = (i, st.face(ctx.monitor, i));
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
@@ -111,10 +112,30 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
             Island::ShowDesktop | Island::Lights | Island::Diary => Some(s.label.clone()),
+            Island::Downloads if own != i => st.fetch().map(|x| format!("{} · {}", s.label, fetched(st, x))),
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    let wide = ui.p.area().w;
+    let mut f = Flow { ui: Some(ui), sh, c, x: 0.0, h };
+    if own != i {
+        return downloads(&mut f, st, Some(wide));
+    }
+    island(&mut f, st, ctx, i);
+    // The clock is in front, and a line below it says that there is something behind.
+    let behind = st.fetch().filter(|_| matches!(i, Island::Clock | Island::Status) && st.fetch_host(ctx.monitor) == Some(i));
+    if let (Some(x), Some(ui)) = (behind, &mut f.ui) {
+        let col = if x.runs() {
+            c.accent
+        } else if x.done {
+            c.good
+        } else {
+            c.faint
+        };
+        let line = rect(h / 2.0, h - 3.5, wide - h, 2.0);
+        ui.p.fill(line, 1.0, c.track);
+        ui.p.fill(rect(line.x, line.y, line.w * if x.done { 1.0 } else { st.fetched_part(x).unwrap_or(0.0) }, line.h), 1.0, col);
+    }
 }
 
 /// The meters that need no new picture while what they say stays the same.
@@ -307,11 +328,15 @@ pub fn fetched(st: &State, x: &Fetch) -> String {
     all.join(" · ")
 }
 /// The same with more room for it: of how much, and how long it still takes.
-pub fn fetched_fully(st: &State, x: &Fetch) -> String {
+/// `sizes`: how much of how much, where there is room for it.
+pub fn fetched_fully(st: &State, x: &Fetch, sizes: bool) -> String {
     if !x.runs() || x.total == 0 || x.bytes == 0 {
         return fetched(st, x);
     }
     let mut all = vec![smooth_core::i18n::percent((st.fetched_part(x).unwrap_or(0.0) * 100.0) as u32), format!("{} / {}", bytes(x.bytes), bytes(x.total))];
+    if !sizes && x.speed > 0 {
+        all.pop();
+    }
     if x.speed > 0 {
         all.push(speed(x.speed as f64));
         all.push(format!("{} kaldı", span(((x.total.saturating_sub(x.bytes)) / x.speed).max(60) as i64)));
@@ -349,8 +374,8 @@ pub fn fetch_buttons(x: &Fetch) -> Vec<(char, &'static str, Act)> {
         Source::Folder => vec![],
     }
 }
-/// Without a download the island has no width and is not there.
-fn downloads(f: &mut Flow, st: &State) {
+/// Without a download the island has no width and is not there. `room`: in the place of another island, which keeps its width.
+fn downloads(f: &mut Flow, st: &State, room: Option<f32>) {
     let Some(x) = st.fetch() else { return };
     let c = f.c;
     if let Some(p) = st.fetched_part(x) {
@@ -360,7 +385,7 @@ fn downloads(f: &mut Flow, st: &State) {
         });
     }
     f.gap(9.0);
-    f.add(24.0, |ui, r| {
+    f.add(22.0, |ui, r| {
         let r = r.center(22.0, 22.0);
         fetch_logo(ui, st, x.source, x.from.as_deref(), r);
         // How it stands with it, in the corner of the picture.
@@ -372,35 +397,68 @@ fn downloads(f: &mut Flow, st: &State) {
         }
     });
     f.gap(8.0);
-    let wide = |s: &str, size, weight| f.sh.measure(s, size, weight, None).0.ceil() + 1.0;
-    // Wide enough for the figures, so that the island does not twitch with every one, and for all it can be turned to.
-    let w = st.fetched().map(|x| wide(&x.name(), 13.0, 600).min(170.0).max(wide(&fetched(st, x), 10.5, 400))).fold(150.0, f32::max);
-    let (name, below) = (x.name(), fetched(st, x));
-    f.add(w, |ui, r| {
-        ui.text(&name, rect(r.x, r.y + 4.0, r.w, 18.0), 13.0, 600, c.text);
-        ui.text(&below, rect(r.x, r.y + 21.0, r.w, 14.0), 10.5, 400, c.dim);
-    });
-    f.gap(8.0);
+    let sh = f.sh;
+    let wide = |s: &str, size, weight| sh.measure(s, size, weight, None).0.ceil() + 1.0;
+    // From how many programs something comes just now, without opening anything.
+    let apps = Some(st.fetching_apps()).filter(|n| *n > 1).map(|n| n.min(9).to_string());
+    const SPOT: f32 = 20.0;
+    let mut buttons = fetch_buttons(x);
     // Whatever it is turned to, it keeps its width.
     let most = st.fetched().map(|x| fetch_buttons(x).len()).max().unwrap_or(0);
-    let buttons = fetch_buttons(x);
-    f.gap((most - buttons.len()) as f32 * 28.0);
-    // How many are under way, without opening anything: one button with the others, as quiet as they are.
-    let running = st.fetched().filter(|f| f.runs()).count();
-    if running > 1 || running == 1 && !x.runs() {
-        let count = so_many(running);
-        let w = (wide(&count, 12.0, 600) + 14.0).max(24.0);
+    let mut apps = apps;
+    let w = match room {
+        None => {
+            // Wide enough for the figures, so that the island does not twitch with every one, and for all it can be turned to.
+            st.fetched().map(|x| wide(&x.name(), 13.0, 600).max(wide(&fetched(st, x), 10.5, 400)).min(130.0)).fold(110.0, f32::max)
+        }
+        Some(all) => {
+            let left = |buttons: usize, spot: bool| all - f.x - if buttons > 0 { 14.0 + buttons as f32 * 28.0 } else { 14.0 } - if spot { SPOT + 6.0 } else { 0.0 };
+            // What it is and how far it is matter more than what can be done with it: that is in the panel as well.
+            while !buttons.is_empty() && left(buttons.len(), apps.is_some()) < 84.0 {
+                buttons.pop();
+            }
+            if left(buttons.len(), apps.is_some()) < 34.0 {
+                apps = None;
+            }
+            left(buttons.len(), apps.is_some())
+        }
+    };
+    let part = st.fetched_part(x).map(|p| smooth_core::i18n::percent((p * 100.0) as u32));
+    if room.is_some() && w < 60.0 {
+        // Beside a clock alone there is only room for how far it is.
+        let said = part.unwrap_or_default();
+        f.add(w, |ui, r| ui.center(&said, r, 13.0, 600, c.text));
+    } else {
+        // As much of it as there is room for, whole parts only.
+        let mut below = fetched(st, x);
+        while wide(&below, 10.5, 400) > w {
+            let Some(cut) = below.rfind(" · ") else { break };
+            below.truncate(cut);
+        }
+        let name = x.name();
         f.add(w, |ui, r| {
-            let r = r.center(w, 24.0);
-            ui.p.fill(r, 12.0, c.track);
-            ui.center(&count, r, 12.0, 600, c.text);
+            ui.text(&name, rect(r.x, r.y + 4.0, r.w, 18.0), 13.0, 600, c.text);
+            ui.text(&below, rect(r.x, r.y + 21.0, r.w, 14.0), 10.5, 400, c.dim);
         });
-        f.gap(4.0);
     }
-    for (glyph, label, act) in buttons.iter().rev() {
-        f.add(28.0, |ui, r| ui.icon_button(r.center(28.0, 28.0), *glyph, label, act.clone()).tip = Some((*label).into()));
+    if let Some(n) = apps {
+        f.gap(6.0);
+        f.add(SPOT, |ui, r| {
+            let r = r.center(SPOT, SPOT);
+            ui.p.fill(r, SPOT / 2.0, c.track);
+            crate::ui::number(ui.p, &n, r, 12.0, c.text);
+        });
     }
-    f.gap(8.0);
+    if room.is_none() {
+        f.gap((most - buttons.len()) as f32 * 28.0);
+    }
+    f.gap(if buttons.is_empty() { 14.0 } else { 6.0 });
+    if !buttons.is_empty() {
+        for (glyph, label, act) in buttons.iter().rev() {
+            f.add(28.0, |ui, r| ui.icon_button(r.center(28.0, 28.0), *glyph, label, act.clone()).tip = Some((*label).into()));
+        }
+        f.gap(8.0);
+    }
 }
 /// What runs: how far it is, the time, and what can be done with it. Without a timer the island has no width and is not there.
 fn timer(f: &mut Flow, st: &State) {
@@ -447,21 +505,80 @@ fn beside(f: &mut Flow, st: &State, i: Island) {
         Beside::Off => {}
         Beside::Cells => batteries(f, st, i),
         Beside::Rings => rings(f, st, i),
+        Beside::Lines | Beside::Fill => signs(f, st, i),
+    }
+}
+/// So wide is a ring. The last one lies in the round end of the island like a ring in a ring, as far from the side as from above.
+const RING: f32 = 22.0;
+fn after_batteries(st: &State, or: f32) -> f32 {
+    match st.cfg.bar.batteries {
+        _ if st.gauges.is_empty() => or,
+        Beside::Rings => (H - RING) / 2.0,
+        Beside::Lines | Beside::Fill => 14.0,
+        _ => or,
+    }
+}
+/// So wide is the sign of a device in a size; an even width has its middle between two pixels, like the signs.
+fn sign_width(k: Device, size: f32) -> f32 {
+    (device_width(k) * size / 17.0 / 2.0).round() * 2.0
+}
+/// Only the signs. How full they are is told by a bar that stands beside each, or by the sign itself, which fills from below.
+fn signs(f: &mut Flow, st: &State, i: Island) {
+    const SIZE: f32 = 16.0;
+    const BAR: (f32, f32) = (3.0, 14.0);
+    let bars = st.cfg.bar.batteries == Beside::Lines;
+    f.gap(2.0);
+    for d in &st.gauges {
+        f.gap(10.0);
+        let wide = sign_width(d.kind, SIZE);
+        let more = if bars { 4.0 + BAR.0 } else { 0.0 } + if d.power.charging { 10.0 } else { 0.0 };
+        f.add(wide + more, |ui, r| {
+            let c = ui.c;
+            let part = (d.power.percent as f32 / 100.0).clamp(0.0, 1.0);
+            let col = charge_color(&c, d);
+            let glyph = if d.muted { g::MIC_OFF } else { device_glyph(d.kind) };
+            let mut q = r;
+            let at = q.cut_left(wide);
+            let sign = |ui: &Ui, col| ui.p.icon(glyph, rect(at.cx() - 10.0, at.cy() - 10.0, 20.0, 20.0), SIZE, col);
+            if bars {
+                sign(ui, if d.muted { c.bad } else { c.text });
+                q.cut_left(4.0);
+                let bar = q.cut_left(BAR.0).center(BAR.0, BAR.1);
+                ui.p.fill(bar, BAR.0 / 2.0, c.track);
+                let full = (bar.h * part).max(BAR.0);
+                ui.p.fill(rect(bar.x, bar.bottom() - full, bar.w, full), BAR.0 / 2.0, col);
+            } else if d.muted {
+                sign(ui, c.bad);
+            } else {
+                sign(ui, c.faint);
+                let top = at.cy() + SIZE / 2.0 - SIZE * part;
+                ui.p.clip(rect(at.x - 4.0, top, at.w + 8.0, at.bottom() - top));
+                sign(ui, col);
+                ui.p.unclip();
+            }
+            if d.power.charging {
+                q.cut_left(1.0);
+                ui.p.icon(g::BOLT, q, 9.0, c.good);
+            }
+            let s = ui.spot(r.inset(-4.0, 7.0), &d.said(), 10.0, Act::None);
+            s.alt = Act::Open(What::Menu(Menu::Island(i)));
+            s.tip = Some(d.said());
+        });
     }
 }
 fn rings(f: &mut Flow, st: &State, i: Island) {
     for d in &st.gauges {
         f.gap(5.0);
-        f.add(if d.power.charging { 35.0 } else { 24.0 }, |ui, all| {
+        f.add(if d.power.charging { RING + 10.0 } else { RING }, |ui, all| {
             let c = ui.c;
-            let r = rect(all.x, all.y, 24.0, all.h);
-            ui.p.ring(r.cx(), r.cy(), 11.0, 2.2, d.power.percent as f32 / 100.0, charge_color(&c, d), c.track);
+            let r = rect(all.x, all.y, RING, all.h);
+            ui.p.ring(r.cx(), r.cy(), RING / 2.0 - 1.0, 2.0, d.power.percent as f32 / 100.0, charge_color(&c, d), c.track);
             let (sign, col) = if d.muted { (g::MIC_OFF, c.bad) } else { (device_glyph(d.kind), c.text) };
-            ui.p.icon(sign, r, 12.5, col);
+            ui.p.icon(sign, r, 9.0, col);
             if d.power.charging {
-                ui.p.icon(g::BOLT, rect(r.right() + 1.0, r.y, 10.0, r.h), 10.0, c.good);
+                ui.p.icon(g::BOLT, rect(r.right() + 1.0, r.y, 9.0, r.h), 9.0, c.good);
             }
-            let s = ui.spot(all.inset(-2.0, 6.0), &d.said(), 12.0, Act::None);
+            let s = ui.spot(all.inset(-2.0, 8.0), &d.said(), 12.0, Act::None);
             s.alt = Act::Open(What::Menu(Menu::Island(i)));
             s.tip = Some(d.said());
         });
@@ -572,23 +689,25 @@ fn batteries(f: &mut Flow, st: &State, i: Island) {
     }
     // Between a sign and its battery, and on either side of the two, so that what belongs together is closest.
     const GAP: f32 = 5.0;
+    const NEAR: f32 = 4.0;
+    const SIGN: f32 = 13.0;
     f.gap(7.0);
     for d in &st.gauges {
-        let wide = device_width(d.kind);
-        let bolt = if d.power.charging { 11.0 } else { 0.0 };
-        f.add(GAP + wide + GAP + 11.0 + bolt + GAP, |ui, r| {
+        let wide = sign_width(d.kind, SIGN);
+        let bolt = if d.power.charging { 10.0 } else { 0.0 };
+        f.add(GAP + wide + NEAR + CELL.0 + bolt + GAP, |ui, r| {
             let s = ui.spot(r.inset(0.0, 4.0), &d.said(), 16.0, Act::None);
             s.alt = Act::Open(What::Menu(Menu::Island(i)));
             s.tip = Some(d.said());
             let mut q = r.inset(GAP, 0.0);
             // In place of the headset, so that nothing moves. A line through that would mean that one hears nothing.
-            let (sign, size, col) = if d.muted { (g::MIC_OFF, 15.0, ui.c.bad) } else { (device_glyph(d.kind), 17.0, ui.c.text) };
+            let (sign, size, col) = if d.muted { (g::MIC_OFF, 12.0, ui.c.bad) } else { (device_glyph(d.kind), SIGN, ui.c.text) };
             ui.p.icon(sign, q.cut_left(wide), size, col);
-            q.cut_left(GAP);
-            five_bars(ui, q.cut_left(11.0), d);
+            q.cut_left(NEAR);
+            five_bars(ui, q.cut_left(CELL.0), d);
             if d.power.charging {
                 q.cut_left(3.0);
-                ui.p.icon(g::BOLT, q, 11.0, ui.c.good);
+                ui.p.icon(g::BOLT, q, 9.0, ui.c.good);
             }
         });
     }
@@ -807,14 +926,15 @@ fn device_glyph(k: Device) -> char {
     }
 }
 /// Upright, as that takes half the room, and as high as the sign of the device next to it. All of it is in whole units, or the bars would blur.
+const CELL: (f32, f32) = (8.0, 13.0);
 fn five_bars(ui: &mut Ui, r: Rect, d: &Gauge) {
     let c = ui.c;
-    let case = rect(r.x, (r.cy() - 9.0).round(), 11.0, 18.0);
-    ui.p.stroke(case, 2.5, 1.0, c.dim);
-    ui.p.fill(rect(case.x + 3.0, case.y - 1.0, 5.0, 1.0), 0.5, c.dim);
+    let case = rect(r.x, (r.cy() - CELL.1 / 2.0).floor(), CELL.0, CELL.1);
+    ui.p.stroke(case, 2.0, 1.0, c.dim);
+    ui.p.fill(rect(case.x + 2.0, case.y - 1.0, CELL.0 - 4.0, 1.0), 0.5, c.dim);
     let col = charge_color(&c, d);
     for n in 0..d.power.bars() {
-        ui.p.fill(rect(case.x + 2.0, case.bottom() - 4.0 - n as f32 * 3.0, 7.0, 2.0), 0.5, col);
+        ui.p.fill(rect(case.x + 2.0, case.bottom() - 3.0 - n as f32 * 2.0, CELL.0 - 4.0, 1.0), 0.0, col);
     }
 }
 
@@ -839,7 +959,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Battery => return batteries(f, st, i),
         Island::Timer => return timer(f, st),
-        Island::Downloads => return downloads(f, st),
+        Island::Downloads => return downloads(f, st, None),
         Island::Discord => {
             voice(f, st);
             // So that it is there when it is needed.
@@ -930,6 +1050,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            let mut end = 6.0;
             // One clock on a bar is enough.
             if !st.cfg.bar.order_for(st.screen_of(ctx.monitor)).contains(&Island::Clock) {
                 chunk(f, tr("Home"), when(st), Act::Toggle(What::Home), &mut |f| {
@@ -939,8 +1060,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
                 });
                 beside(f, st, i);
+                end = after_batteries(st, end);
             }
-            f.gap(6.0);
+            f.gap(end);
             return;
         }
         _ => {}
@@ -958,7 +1080,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 ui.center(&date, rect(r.x, r.y + 21.0, r.w, 14.0), 10.5, 400, ui.c.dim);
             });
             beside(f, st, i);
-            f.gap(if st.cfg.bar.batteries == Beside::Cells && !st.gauges.is_empty() { 4.0 } else { 11.0 });
+            f.gap(if st.cfg.bar.batteries == Beside::Cells && !st.gauges.is_empty() { 4.0 } else { after_batteries(st, 11.0) });
             return;
         }
         Island::Memory => {

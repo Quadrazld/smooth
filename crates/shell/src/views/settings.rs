@@ -53,9 +53,9 @@ fn also(p: Page) -> &'static str {
         Page::General => "dil language boyut ölçek açılış başlangıç günlük",
         Page::Look => "tema renk karanlık koyu açık animasyon yazı tipi",
         Page::Bar => "görev çubuğu taskbar gizle ikon simge",
-        Page::Islands => "ada saat pil halka kronometre zamanlayıcı ekran kartı gpu kurlar dolar altın işlemci bellek",
+        Page::Islands => "ada saat şarj pil halka çubuk dolan simge kronometre zamanlayıcı ekran kartı gpu kurlar dolar altın işlemci bellek",
         Page::Search => "kısayol tuş klavye alt tab windows",
-        Page::Alerts => "rahatsız etme sessiz bildirim",
+        Page::Alerts => "rahatsız etme sessiz bildirim indirme steam qbittorrent torrent",
         Page::Home => "zamanlayıcı odak pano yapılacaklar",
         Page::Music => "şarkı spotify aeri apple music lyrics romanization türkçe okunuş",
         Page::Feeds => "hava durumu şehir takvim ödeme github",
@@ -398,7 +398,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::Rates => "Kurlar",
-        Island::Battery => "Pil",
+        Island::Battery => "Şarj",
         Island::Lights => "Işıklar",
         Island::Discord => "Discord",
         Island::ScreenTime => tr("Screen time"),
@@ -412,7 +412,7 @@ pub fn island_name(i: Island) -> &'static str {
 fn island_sub(i: Island) -> &'static str {
     match i {
         Island::Pill => "Ortadaki müzik adası. Bildirimler de burada çıkar",
-        Island::Downloads => "İndirme başlayınca müzik adasının yanında kendiliğinden çıkar. Başka yerde istersen seç",
+        Island::Downloads => "İndirme başlayınca saatin adasında görünür. Kendi adası olsun istersen Bildirimler sayfasından ayır",
         Island::Timer => "Çalışınca müzik adasının yanında kendiliğinden çıkar. Başka yerde istersen seç",
         Island::Clock => "Yalnızca saat ve tarih. Açıkken öbür adadaki saat gizlenir",
         Island::Rates => "Serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayıp seç",
@@ -719,9 +719,9 @@ fn rows(l: &mut List, p: Page) {
             l.section("Ayrıntılar");
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             l.pick(
-                "Saatin yanında piller",
-                "Kulaklık, fare ve telefon saatin adasında durur. Kapalıyken pillerin kendi adası olur",
-                picks!(cfg.bar.batteries, bar.batteries; "Kapalı" => Beside::Off, "Halkalar" => Beside::Rings, "Piller" => Beside::Cells),
+                "Saatin yanında şarj",
+                "Kulaklık, fare ve telefon için",
+                picks!(cfg.bar.batteries, bar.batteries; "Kapalı" => Beside::Off, "Çubuk" => Beside::Lines, "Dolan" => Beside::Fill, "Halka" => Beside::Rings, "Pil" => Beside::Cells),
             );
             if st.shows(Island::Gpu) {
                 l.pick("Ekran kartı adasında", "", picks!(cfg.bar.gpu, bar.gpu; "Yük" => GpuShows::Load, "Bellek" => GpuShows::Memory, "Sıcaklık" => GpuShows::Temperature));
@@ -823,10 +823,16 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle("İndirme adası", "Tarayıcı, Steam ve qBittorrent indirmeleri. Hangi ekranda duracağı Adalar'da seçilir", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
             if cfg.alerts.downloads {
+                l.toggle(
+                    "İndirmeler saatin yerinde",
+                    "Ayrı ada açılmaz. İndirme başlayınca saatin adasında görünür, yukarı ya da aşağı çekince saate dönersin",
+                    cfg.alerts.downloads_with_clock,
+                    |c| c.alerts.downloads_with_clock ^= true,
+                );
                 l.note("Torrentleri adadan durdurmak istersen: qBittorrent > Web Arayüzü'nü aç, IP adresini 127.0.0.1 yap, UPnP'yi kapat, bir kullanıcı adı ile parola belirle ve API anahtarı oluştur. Kimlik doğrulamasını kapatma. Başka türlü açıksa Smooth onu kullanmaz.");
             }
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
-            l.toggle("Düşük pil", "Pil adası çubuktayken, cihaz başına bir kez", cfg.alerts.battery, |c| c.alerts.battery ^= true);
+            l.toggle("Düşük pil", "Şarj adası çubuktayken, cihaz başına bir kez", cfg.alerts.battery, |c| c.alerts.battery ^= true);
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),

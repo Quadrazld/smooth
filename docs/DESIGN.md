@@ -227,6 +227,7 @@ reaches it), whether the pointer called it back, whether something of it is open
 
 The panel with the timer, the stash, the notifications and the calendar opens out of the clock: the island of its own if there is one on that screen, else the one in the status island. The pill opens the music, which has a panel of its own.
 The others stay where they are when a panel opens and step aside only as far as it needs (`grow` in `core/layout.rs`).
+The panel of every other island opens out of it in the same way (`panel_owner` in `shell/overlay.rs`), as wide as the island itself, but never narrower than `widgets::least`. Only the apps that did not fit have a panel above their arrow.
 
 The arrow at the end of the apps leaves out the pinned ones without a window (`bar.only_open`). It is there only if there is such a one.
 
@@ -585,6 +586,17 @@ tray host that stands in for the taskbar's (`platform/tray.rs`), and is handed o
 `platform/downloads.rs` waits for Windows to tell that a file is complete in the folder for downloads; it does not look by itself.
 A drive that can be pulled out (`platform/drives.rs`) is looked for when Windows says that one came or went.
 The graphics card is read through the counters of Windows (`platform/counters.rs`, `platform/gpu.rs`), and only while something shows it. Its temperature is asked for only when it is wanted.
+
+Steam and qBittorrent have no way to tell anybody how far they are, so their own files are read (`platform/clients.rs`), and only while the island is on some
+screen: every second while something moves, every four seconds otherwise. Steam writes its manifests when it begins or stops, its `content_log.txt` all the time.
+The libraries are gone through only when that log has grown, as they may be on disks that sleep. `State::within_limits` cuts every list that is filled from
+outside before each picture, so that a mistake in what fills it cannot make it grow for ever.
+
+Downloads share the place of the clock (`State::fetch_host`, `State::face`) unless that is switched off. The clock alone gives the width, so turning from one
+to the other changes no size. Each download shows itself there once, when it is first seen running; ten seconds after the last one the clock comes back.
+
+Programs paint the badges on their buttons themselves, mostly a small red spot with a number. `core/badge.rs` takes the number off the spot, so that it can be
+painted in the colours of the bar and in the middle. Any other picture stays as it is.
 
 ## Uninstalling
 

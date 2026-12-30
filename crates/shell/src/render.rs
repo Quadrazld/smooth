@@ -270,8 +270,43 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "clock" => What::Island(Island::Clock),
-        "clock-rings" | "clock-cells" => {
-            st.cfg.bar.batteries = if name == "clock-rings" { Beside::Rings } else { Beside::Cells };
+        // On the first three apps: a dot, a number of ours, and one that a program has painted.
+        "badges" => {
+            let ids: Vec<_> = st.tasks.iter().map(|t| t.id.to_lowercase()).take(3).collect();
+            for (id, n) in ids.iter().zip(["", "3", "12"]) {
+                st.numbers.insert(id.clone(), n.into());
+            }
+            // Small, as they come, with a bar that is not in the middle.
+            let spot = |x: u32, y: u32| match (x as f32 - 7.5).hypot(y as f32 - 7.5) < 8.0 {
+                true if (8..10).contains(&x) && (4..11).contains(&y) => [255; 4],
+                true => [69, 66, 237, 255],
+                false => [0; 4],
+            };
+            let px = Pixels { w: 16, h: 16, bgra: (0..256).flat_map(|i| spot(i % 16, i / 16)).collect() };
+            let other = st.tasks.iter().skip(3).find_map(|t| t.windows.first().copied());
+            st.painted_badges.extend(other.map(|w| (w, std::sync::Arc::new(px))));
+            st.dress_badges();
+            st.cfg.bar.order = vec![Island::Apps, Island::Pill];
+            return Some(vec![]);
+        }
+        "status-lines" | "status-fill" | "status-full" => {
+            st.cfg.bar.batteries = if name == "status-fill" { Beside::Fill } else { Beside::Lines };
+            if name == "status-full" {
+                st.gauges.iter_mut().for_each(|g| (g.power.percent, g.power.charging) = (90, false));
+            }
+            What::Island(Island::Status)
+        }
+        "status-rings" => {
+            st.cfg.bar.batteries = Beside::Rings;
+            What::Island(Island::Status)
+        }
+        "clock-rings" | "clock-cells" | "clock-lines" | "clock-fill" => {
+            st.cfg.bar.batteries = match name {
+                "clock-rings" => Beside::Rings,
+                "clock-cells" => Beside::Cells,
+                "clock-lines" => Beside::Lines,
+                _ => Beside::Fill,
+            };
             What::Island(Island::Clock)
         }
         "gpu" => What::Island(Island::Gpu),
@@ -287,7 +322,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Island(Island::Timer)
             }
         }
-        "downloads" | "downloads-done" | "downloads-widget" => {
+        "downloads" | "downloads-done" | "downloads-widget" | "downloads-clock" | "downloads-status" | "downloads-behind" => {
             let one = |name: &str, bytes, done| Fetch {
                 source: smooth_core::clients::Source::Folder,
                 id: name.into(),
@@ -315,7 +350,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.fetches.insert(0, Fetch { placed: 6_012_677_737, speed: 19_900_000, ..game("007 First Light") });
                 st.fetches.insert(0, Fetch { stops: true, ..torrent });
             }
-            if name == "downloads-widget" {
+            if let "downloads-clock" | "downloads-status" | "downloads-behind" = name {
+                let i = if name == "downloads-status" { Island::Status } else { Island::Clock };
+                st.cfg.bar.order.retain(|o| !matches!(o, Island::Clock | Island::Status));
+                st.cfg.bar.order.push(i);
+                st.cfg.bar.batteries = Beside::Rings;
+                st.fetch_face = name != "downloads-behind";
+                What::Island(i)
+            } else if name == "downloads-widget" {
                 What::Widget(Island::Downloads)
             } else {
                 What::Island(Island::Downloads)
@@ -1069,6 +1111,10 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         for s in &out.sprites {
             draw_sprite(p, &st.pal, &s.draw, s.r);
+        }
+        for (s, b) in out.sprites.iter().filter_map(|s| Some((s, s.badge.as_ref()?))) {
+            let at = b.place(s.r);
+            p.inner(at, |p| b.draw(p, p.area(), &st.pal));
         }
         if let Some((r, c)) = &out.wave {
             for (i, h) in [0.45, 0.8, 0.6, 1.0, 0.7, 0.5, 0.3].iter().enumerate() {

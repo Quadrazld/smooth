@@ -30,9 +30,13 @@ pub fn read(path: impl AsRef<Path>) -> Option<String> {
     read_up_to(path.as_ref(), 8 << 20)
 }
 fn read_up_to(path: &Path, most: u64) -> Option<String> {
+    read_bytes(path, most).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+/// The same for one that is no text.
+pub fn read_bytes(path: impl AsRef<Path>, most: u64) -> Option<Vec<u8>> {
     let mut b = vec![];
     std::fs::File::open(path).ok()?.take(most + 1).read_to_end(&mut b).ok()?;
-    (b.len() as u64 <= most).then(|| String::from_utf8_lossy(&b).into_owned())
+    (b.len() as u64 <= most).then_some(b)
 }
 /// Take over a string allocated by COM.
 pub fn take(p: PWSTR) -> String {

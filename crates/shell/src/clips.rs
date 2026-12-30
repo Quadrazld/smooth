@@ -182,7 +182,8 @@ impl App {
     /// What qBittorrent and Steam are busy with, and what they have just finished.
     pub fn clients(&mut self, all: Vec<smooth_core::clients::Item>) {
         use smooth_core::clients::Source;
-        if !self.st.cfg.alerts.downloads {
+        // One last word may still come after it was switched off.
+        if !self.follows() {
             return;
         }
         let there = |f: &Fetch| all.iter().any(|i| i.source == f.source && i.id == f.id);

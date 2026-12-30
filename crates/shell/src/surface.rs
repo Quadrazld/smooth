@@ -354,7 +354,7 @@ impl Live {
         let Some(v) = &self.badge else { return Ok(()) };
         if new || self.sprite.badge != s.badge || self.sprite.r.w != s.r.w || v.stale() {
             let (k, at) = (cx.scale, b.place(s.r));
-            v.paint(at.w, at.h, k * 2.0, |p| b.draw(p, p.area()))?;
+            v.paint(at.w, at.h, k * 2.0, |p| b.draw(p, p.area(), &cx.st.pal))?;
             v.stretch()?;
             v.visual.SetSize(Vector2 { X: at.w * k, Y: at.h * k })?;
             v.visual.SetOffset(Vector3 { X: ((at.x - s.r.x) * k).round(), Y: ((at.y - s.r.y) * k).round(), Z: 0.0 })?;
@@ -1043,7 +1043,7 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], belt: None, rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, cx.ctx.monitor, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], belt: None, rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -1053,7 +1053,7 @@ impl Surface {
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
-        let key = views::key(cx.st, what);
+        let key = views::key(cx.st, cx.ctx.monitor, what);
         let mut change = views::change(&self.key, &key);
         let other = self.what != *what;
         if change == views::Change::InPlace && other && !views::flows(&self.what, what) {

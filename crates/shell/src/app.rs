@@ -47,6 +47,10 @@ pub enum Tick {
     Lined,
     /// Nobody types on: look for the songs.
     Songs,
+    /// Nothing is fetched any more: the clock is back in its place.
+    Tuck,
+    /// A group of downloads folds away a little further.
+    Fold,
     /// Nobody pulls at the button of the lights any more.
     Dial,
     /// Keep how bright they are.
@@ -432,6 +436,8 @@ pub struct App {
     pub sketch: Option<u64>,
     /// Who fetched the file that is just being given its name.
     pub fetched_by: Option<(String, Instant)>,
+    /// Whether Steam and qBittorrent are being looked at.
+    follows: bool,
     /// Who was told of a click, and what was in front then.
     pub unanswered: Option<(String, isize)>,
     /// The thread that measures may hold something open.
@@ -626,6 +632,7 @@ impl App {
             bubble: Default::default(),
             sketch: None,
             fetched_by: None,
+            follows: false,
             unanswered: None,
             measuring: false,
             taking: None,
@@ -653,7 +660,6 @@ impl App {
         os::privacy::watch(a.link.post(Msg::InUse));
         if a.st.cfg.alerts.downloads {
             os::downloads::watch(a.link.post(Msg::Downloaded));
-            os::clients::watch(a.link.post(Msg::Clients));
         }
         jobs::drives(&a.link);
         os::night::watch(a.link.post(Msg::Night));
@@ -1580,10 +1586,54 @@ impl App {
         }
     }
 
+    /// Where downloads share the place of the clock, a new one shows itself there. Once nothing runs any more the clock comes back.
+    fn face_fetches(&mut self) {
+        let st = &mut self.st;
+        if st.fetches.is_empty() && st.fetch_seen.is_empty() && !st.fetch_face {
+            return;
+        }
+        let runs: Vec<_> = st.fetched().filter(|f| f.runs()).map(|f| f.key()).collect();
+        let fresh = runs.iter().any(|k| !st.fetch_seen.contains(k));
+        st.fetch_seen.retain(|k| st.fetches.iter().any(|f| f.source == k.0 && f.id == k.1));
+        for k in &runs {
+            if !st.fetch_seen.contains(k) {
+                st.fetch_seen.push(k.clone());
+            }
+        }
+        let none = st.fetched().next().is_none();
+        if if st.fetch_face { none } else { fresh } {
+            st.turn_face(if none { -1 } else { 1 });
+            self.dirty |= topic::TIMER;
+        }
+        if !self.st.fetch_face || !runs.is_empty() {
+            self.cancel(Tick::Tuck);
+        } else if !self.waiting(Tick::Tuck) {
+            self.after(Tick::Tuck, 10_000);
+        }
+    }
+    pub fn follows(&self) -> bool {
+        self.follows
+    }
+    /// Steam and qBittorrent are only looked at while there is a screen to show it on.
+    fn follow_clients(&mut self) {
+        let i = Island::Downloads;
+        let on = self.st.cfg.alerts.downloads && self.st.displays.iter().any(|s| self.st.cfg.bar.seat(s.1, i) != smooth_core::config::Seated::Off);
+        if on == std::mem::replace(&mut self.follows, on) {
+            return;
+        }
+        if on {
+            return os::clients::watch(self.link.post(Msg::Clients));
+        }
+        os::clients::stop();
+        self.st.fetches.retain(|f| f.source == smooth_core::clients::Source::Folder);
+        self.dirty |= topic::TIMER;
+    }
     fn settle(&mut self) -> Option<Instant> {
         self.lamps_last();
         if self.dirty != 0 {
+            self.face_fetches();
             self.aside();
+            self.follow_clients();
             self.st.within_limits();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
@@ -1731,8 +1781,13 @@ impl App {
             let part = left.subsec_millis() as u64;
             let ms = if self.st.timer.as_ref().is_some_and(Timer::counts_up) { 1002 - part } else { part + 2 };
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing || self.st.fetches.iter().any(|f| !f.done && f.source == smooth_core::clients::Source::Folder) {
-            self.after(Tick::Second, 1000);
+        } else {
+            // A file that rests is only looked at now and then, to see whether it goes on.
+            let mut files = self.st.fetches.iter().filter(|f| self.follows && !f.done && f.source == smooth_core::clients::Source::Folder).map(|f| f.paused).peekable();
+            if home && playing || files.peek().is_some() {
+                let rests = !(home && playing) && files.all(|p| p);
+                self.after(Tick::Second, if rests { 5000 } else { 1000 });
+            }
         }
         self.follow_words(home, playing);
         self.cancel(Tick::Song);
@@ -2029,6 +2084,20 @@ impl App {
                 }
             }
             Tick::Rise => self.sky_moves(),
+            Tick::Tuck => {
+                if self.st.fetch_face && !self.st.fetched().any(|f| f.runs()) {
+                    self.st.turn_face(-1);
+                    self.dirty |= topic::TIMER;
+                }
+            }
+            Tick::Fold => {
+                self.dirty |= topic::VIEW;
+                if self.st.fetch_folds.as_ref().is_some_and(|f| f.1.settled(Instant::now())) {
+                    self.st.fetch_folds = None;
+                } else if self.st.fetch_folds.is_some() {
+                    self.after(Tick::Fold, 8);
+                }
+            }
             Tick::Logo => self.logo_moves(),
             Tick::Sink => {
                 self.st.logo.iter_mut().for_each(|l| _ = l.leave());
@@ -2838,6 +2907,7 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.dress_badges();
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -3021,6 +3091,7 @@ impl App {
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
             self.st.badges.clear();
+            self.st.painted_badges.clear();
             self.st.progress.clear();
         }
         self.reserve();
@@ -3339,6 +3410,8 @@ impl App {
             None => self.here(),
         });
         let island = match &what {
+            // Above the clock, where they share its place.
+            What::Widget(Island::Downloads) => self.st.fetch_host(monitor).unwrap_or(Island::Downloads),
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
             What::Home => crate::overlay::clock_on(&self.st, monitor),
@@ -4040,7 +4113,8 @@ impl App {
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Badges(all) => {
-                self.st.badges = all.into_iter().map(|(w, p)| (w, Bitmap::new(p.w, p.h, p.bgra.clone()))).collect();
+                self.st.painted_badges = all;
+                self.st.dress_badges();
                 self.dirty |= topic::APPS;
             }
             tray::Event::Progress(all) => {
@@ -4336,12 +4410,10 @@ impl App {
         }
         if was.alerts.downloads != now.alerts.downloads {
             os::downloads::stop();
-            os::clients::stop();
             self.st.fetches.clear();
             self.dirty |= topic::TIMER;
             if now.alerts.downloads {
                 os::downloads::watch(self.link.post(Msg::Downloaded));
-                os::clients::watch(self.link.post(Msg::Clients));
             }
         }
         if was.alerts.agents != now.alerts.agents {

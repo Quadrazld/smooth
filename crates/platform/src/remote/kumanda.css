@@ -112,7 +112,7 @@ h1{font-size:21px}.name p{font-size:15px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .comes{animation:comes .36s cubic-bezier(.2,.9,.3,1) backwards}@keyframes comes{from{opacity:0;transform:translateY(22px) scale(.97)}}
-#list{transition:opacity .15s}#list.old{opacity:.5}.plus{width:42px;height:56px}.plus:last-child{margin-right:-10px}.plus.done{color:var(--a)}.flies{position:fixed;z-index:50;width:48px;height:48px;border-radius:10px;object-fit:cover;background:#5a4364;box-shadow:0 8px 24px #0008;pointer-events:none}
+#list{transition:opacity .15s}#list.old{opacity:.5}.plus{width:42px;height:56px}.plus:last-child{margin-right:-10px}.plus.done{color:var(--a)}.flown{position:fixed;z-index:50;width:48px;height:48px;border-radius:10px;object-fit:cover;background:#5a4364;box-shadow:0 8px 24px #0008;pointer-events:none}
 @media (prefers-reduced-motion:reduce){.comes{animation:none}}
 #shelves h2{font-size:16px;font-weight:650;margin:14px 0 10px}.shelf{display:flex;gap:12px;overflow:auto hidden;margin:0 -22px;padding:0 22px 4px;scrollbar-width:none;overscroll-behavior-x:contain}.shelf::-webkit-scrollbar{display:none}
 .tile{display:block;place-items:normal;flex:none;width:104px;text-align:left}.tile:active{transform:none;opacity:.6}.tile img,.tile s{display:block;width:104px;height:104px;border-radius:14px;object-fit:cover;background:#ffffff14}.tile span,.tile small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tile span{margin-top:7px;font-size:14px;font-weight:600}.tile small{font-size:12.500px;color:var(--d)}
