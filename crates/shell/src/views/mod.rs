@@ -101,7 +101,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::Battery) => BATTERIES,
-        What::Island(I::Timer) | What::Widget(I::Timer) => TIMER,
+        What::Island(I::Timer | I::Downloads) | What::Widget(I::Timer | I::Downloads) => TIMER,
         What::Island(I::Discord) => VOICE | ICONS,
         What::Island(I::Rates) | What::Widget(I::Rates) => RATES,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,

@@ -12,7 +12,6 @@ use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::lyrics;
 use smooth_core::rates::{lira, percent as change, Price};
-use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::tray::Pace;
 use std::cmp::Ordering;
@@ -103,9 +102,11 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.take = match st.pill() {
             _ if i != Island::Pill => None,
             Pill::Shot => st.shot.map(|s| s.id),
-            Pill::Toast => offered(st),
             _ => None,
         };
+        if i == Island::Downloads {
+            s.take = st.fetch().filter(|f| f.done).and_then(|f| st.stashed(&f.path));
+        }
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
@@ -114,12 +115,6 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
-}
-
-/// The downloaded file the pill tells about, in the list of what was copied.
-pub fn offered(st: &State) -> Option<u64> {
-    let To::File(p) = &st.toast.as_ref()?.to else { return None };
-    st.stash.items.iter().find(|i| matches!(&i.kind, StashKind::Files(f) if f[..] == [p.clone()])).map(|i| i.id)
 }
 
 /// The meters that need no new picture while what they say stays the same.
@@ -184,8 +179,6 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
-                        To::File(p) if smooth_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
-                        To::File(p) => Act::Url(p.clone()),
                         To::Home => Act::Open(What::Home),
                         To::Payments => Act::PaymentsSeen,
                     },
@@ -205,6 +198,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Cpu => w("Processor"),
         Island::Timer => st.timer.as_ref().map(|t| (t.name().into(), Act::Toggle(What::Widget(i)))),
         Island::Gpu => w("Ekran kartı"),
+        // A single file that has arrived is opened right away; otherwise there is the list.
+        Island::Downloads => st.fetch().map(|x| (x.name(), if x.done && st.fetches.len() == 1 { Act::Fetched(x.path.clone()) } else { Act::Toggle(What::Widget(i)) })),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
@@ -292,6 +287,58 @@ fn gpu(st: &State) -> (Option<&smooth_platform::gpu::Gpu>, GpuShows) {
 }
 pub fn part(v: u64, of: u64) -> f32 {
     v as f32 / of.max(1) as f32
+}
+/// How much of a download there is, in words.
+pub fn fetched(st: &State, x: &Fetch) -> String {
+    if x.done {
+        return format!("İndirildi · {}", bytes(x.bytes));
+    }
+    let mut all = vec![];
+    if let Some(p) = st.fetched_part() {
+        all.push(smooth_core::i18n::percent(p as u32));
+    }
+    all.push(bytes(x.bytes));
+    if x.speed > 0 {
+        all.push(speed(x.speed as f64));
+    }
+    all.join(" · ")
+}
+/// Without a download the island has no width and is not there.
+fn downloads(f: &mut Flow, st: &State) {
+    let Some(x) = st.fetch() else { return };
+    let c = f.c;
+    let part = st.fetched_part();
+    f.gap(9.0);
+    f.add(24.0, |ui, r| {
+        if x.done {
+            ui.p.icon(g::CHECK, r, 16.0, c.good);
+        } else {
+            if let Some(p) = part {
+                ui.p.ring(r.cx(), r.cy(), 10.5, 2.5, p as f32 / 100.0, c.accent, c.track);
+            }
+            ui.p.icon(g::DOWNLOAD, r, if part.is_some() { 10.0 } else { 16.0 }, c.accent);
+        }
+    });
+    f.gap(8.0);
+    let name = x.name();
+    let more = st.fetches.len() - 1;
+    let below = fetched(st, x) + &if more > 0 { format!(" · +{more}") } else { String::new() };
+    let wide = |s: &str, size, weight| f.sh.measure(s, size, weight, None).0.ceil() + 1.0;
+    // Wide enough for the figures, so that the island does not twitch with every one.
+    let w = wide(&name, 13.0, 600).min(170.0).max(wide(&below, 10.5, 400)).max(128.0);
+    f.add(w, |ui, r| {
+        ui.text(&name, rect(r.x, r.y + 4.0, r.w, 18.0), 13.0, 600, c.text);
+        ui.text(&below, rect(r.x, r.y + 21.0, r.w, 14.0), 10.5, 400, c.dim);
+    });
+    if x.done {
+        f.gap(6.0);
+        let mut button = |glyph, label: &str, act: Act| f.add(28.0, |ui, r| ui.icon_button(r.center(28.0, 28.0), glyph, label, act).tip = Some(label.into()));
+        button(g::FOLDER, "Klasörde göster", Act::Reveal(x.path.clone()));
+        button(g::CLOSE, "Kaldır", Act::Unfetch(String::new()));
+        f.gap(6.0);
+    } else {
+        f.gap(12.0);
+    }
 }
 /// What runs: how far it is, the time, and what can be done with it. Without a timer the island has no width and is not there.
 fn timer(f: &mut Flow, st: &State) {
@@ -729,6 +776,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Battery => return batteries(f, st),
         Island::Timer => return timer(f, st),
+        Island::Downloads => return downloads(f, st),
         Island::Discord => {
             voice(f, st);
             // So that it is there when it is needed.
@@ -1386,14 +1434,9 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             f.gap(8.0);
         }
         Pill::Toast => {
-            let Some(Toast { note: n, to, .. }) = &st.toast else { return };
+            let Some(Toast { note: n, .. }) = &st.toast else { return };
             f.gap(16.0);
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if matches!(to, To::File(_)) => {
-                    if let To::File(p) = to {
-                        ui.picture(&IconRef::File(p.clone()), r.center(32.0, 32.0));
-                    }
-                }
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
                 None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),

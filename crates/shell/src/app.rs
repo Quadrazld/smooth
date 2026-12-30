@@ -1720,7 +1720,7 @@ impl App {
             let part = left.subsec_millis() as u64;
             let ms = if self.st.timer.as_ref().is_some_and(Timer::counts_up) { 1002 - part } else { part + 2 };
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if home && playing || self.st.fetches.iter().any(|f| !f.done) {
             self.after(Tick::Second, 1000);
         }
         self.follow_words(home, playing);
@@ -1790,6 +1790,7 @@ impl App {
             Tick::Off => self.look_off(),
             Tick::Drives => jobs::drives(&self.link),
             Tick::Second => {
+                self.look_at_fetches();
                 if self.st.timer.as_ref().is_some_and(Timer::over) {
                     self.timer_done();
                 }
@@ -3756,7 +3757,7 @@ impl App {
     }
     /// Do others see the screen? Asked when there is something to tell, so nobody has to watch for it. Discord says it itself
     /// if it lets us in, as it takes the picture in a way that Windows does not notice.
-    fn seen_by_others(&self) -> bool {
+    pub fn seen_by_others(&self) -> bool {
         let streams = || self.st.voice.room.as_ref().is_some_and(|r| r.stream == smooth_core::discord::Stream::On);
         self.st.cfg.alerts.quiet_shared && (streams() || os::privacy::shared())
     }
@@ -4314,6 +4315,8 @@ impl App {
         }
         if was.alerts.downloads != now.alerts.downloads {
             os::downloads::stop();
+            self.st.fetches.clear();
+            self.dirty |= topic::TIMER;
             if now.alerts.downloads {
                 os::downloads::watch(self.link.post(Msg::Downloaded));
             }

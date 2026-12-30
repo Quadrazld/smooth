@@ -6,6 +6,24 @@ fn unfinished(name: &str) -> bool {
     let name = name.to_lowercase();
     UNFINISHED.iter().any(|e| name.ends_with(e)) || name.ends_with(".tmp")
 }
+/// Whether a file of this name is a download on its way. Other programs write `.tmp` files all the time, so those do not count.
+pub fn running(name: &str) -> bool {
+    let name = name.to_lowercase();
+    UNFINISHED.iter().any(|e| name.ends_with(e))
+}
+/// What a download on its way will be called, if its name tells.
+pub fn coming(name: &str) -> Option<&str> {
+    let lower = name.to_ascii_lowercase();
+    let end = UNFINISHED.iter().find(|e| lower.ends_with(*e))?;
+    let mut name = &name[..name.len() - end.len()];
+    // Chrome and Edge make up a name of their own until the end.
+    if name.starts_with("Unconfirmed ") || name.is_empty() {
+        return None;
+    }
+    // Firefox puts some letters of its own before the ending: `setup.x7Kd.exe.part`.
+    name = name.trim_end_matches('.');
+    Some(name)
+}
 /// Whether opening the file starts something, which nobody should do by a click on what has just come up in the pill.
 pub fn starts_something(name: &str) -> bool {
     // Also what is carried out by another program, and disks, which show up as a drive.
@@ -26,6 +44,12 @@ mod tests {
     fn programs_are_not_opened_by_a_click() {
         assert!(["setup.exe", "photo.jpg.SCR", "tool.PS1", "game.url", "disk.iso"].iter().all(|n| starts_something(n)));
         assert!(["report.pdf", "exe", "notes.exe.txt", "archive.zip"].iter().all(|n| !starts_something(n)));
+    }
+    #[test]
+    fn on_its_way() {
+        assert!(running("a.zip.CRDOWNLOAD") && running("b.part") && !running("x.tmp") && !running("c.pdf"));
+        assert_eq!(coming("movie.mkv.part"), Some("movie.mkv"));
+        assert_eq!(coming("Unconfirmed 4829.crdownload"), None);
     }
     #[test]
     fn complete_when_it_gets_its_name() {

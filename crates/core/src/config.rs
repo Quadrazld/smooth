@@ -219,7 +219,7 @@ macro_rules! islands {
         }
     };
 }
-islands!(Status, Clock, Pill, Timer, Apps, Memory, Cpu, Gpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Diary, Tray, ShowDesktop);
+islands!(Status, Clock, Pill, Timer, Downloads, Apps, Memory, Cpu, Gpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Diary, Tray, ShowDesktop);
 
 impl Island {
     /// The pill and the apps are the bar itself; without room for all the rest goes first. The clock is asked for by itself,
@@ -539,7 +539,7 @@ pub struct Alerts {
     pub battery: bool,
     /// Nothing in the pill while others see the screen.
     pub quiet_shared: bool,
-    /// Complete downloads wait in the pill for a moment.
+    /// Downloads have an island of their own, while they run and until the file is opened.
     pub downloads: bool,
     pub muted: Vec<String>,
 }

@@ -31,14 +31,17 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         order.retain(|i| *i != Island::Battery);
     }
     // It is there only while it runs, so nobody has to choose it before. Its place is beside the pill.
-    let guest = !order.contains(&Island::Timer);
-    if let Some(n) = order.iter().position(|i| *i == Island::Pill).filter(|_| guest) {
-        order.insert(n + 1, Island::Timer);
+    // Downloads are like that too.
+    let guests: Vec<Island> = [Island::Timer, Island::Downloads].into_iter().filter(|g| !order.contains(g)).collect();
+    if let Some(n) = order.iter().position(|i| *i == Island::Pill) {
+        for (at, g) in guests.iter().enumerate() {
+            order.insert(n + 1 + at, *g);
+        }
     }
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Battery | Island::Discord | Island::Timer) || i.w > 0.0);
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Battery | Island::Discord | Island::Timer | Island::Downloads) || i.w > 0.0);
     // Alone in its corner it takes nothing from the bar.
     let mut alone = None;
     if cornered(st) {
@@ -67,7 +70,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
     // Islands at the edges are not part of the row.
-    let pin = |i: Island| st.cfg.bar.pin_for(screen, if guest && i == Island::Timer { Island::Pill } else { i });
+    let pin = |i: Island| st.cfg.bar.pin_for(screen, if guests.contains(&i) { Island::Pill } else { i });
     let last = items.iter().rposition(|i| i.kind == Island::ShowDesktop || pin(i.kind).is_none());
     let corner = last.filter(|n| items[*n].kind == Island::ShowDesktop && pin(Island::ShowDesktop) != Some(Pin::Left)).map(|n| items.remove(n));
     let corner = corner.map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
@@ -312,7 +315,7 @@ mod tests {
                 st.cfg.bar.put(s, i, Seated::Left);
                 // Those with nothing to show are not there at all.
                 let Some(r) = there(&st, &mut ctx) else {
-                    assert!(matches!(i, Island::Tray | Island::Battery | Island::Discord | Island::Timer), "{i:?}");
+                    assert!(matches!(i, Island::Tray | Island::Battery | Island::Discord | Island::Timer | Island::Downloads), "{i:?}");
                     continue;
                 };
                 assert_eq!(r.x, MARGIN, "{i:?}");

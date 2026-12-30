@@ -603,6 +603,18 @@ impl App {
                 Ok(p) => self.act(Act::Url(p.to_string_lossy().into_owned()), at),
                 Err(_) => self.say("Talimat dosyası yazılamadı", "Diskte yer olup olmadığına bak"),
             },
+            Act::Fetched(p) => {
+                let act = if smooth_core::downloads::starts_something(&p) { Act::Reveal(p.clone()) } else { Act::Url(p.clone()) };
+                self.act(Act::Unfetch(p), at);
+                self.act(act, at);
+            }
+            Act::Unfetch(p) => {
+                self.st.fetches.retain(|f| if p.is_empty() { !f.done } else { f.path != p });
+                if self.st.fetches.is_empty() && self.panel() == Some(&What::Widget(smooth_core::config::Island::Downloads)) {
+                    self.close(true);
+                }
+                self.dirty |= topic::TIMER;
+            }
             Act::Reveal(p) => {
                 self.expect();
                 self.make_way();

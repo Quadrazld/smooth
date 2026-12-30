@@ -355,7 +355,7 @@ macro_rules! picks {
 }
 
 const ISLANDS: [(&str, &[Island]); 4] = [
-    ("Temel", &[Island::Pill, Island::Apps, Island::Status, Island::Clock, Island::Timer, Island::Tray, Island::ShowDesktop]),
+    ("Temel", &[Island::Pill, Island::Apps, Island::Status, Island::Clock, Island::Timer, Island::Downloads, Island::Tray, Island::ShowDesktop]),
     ("Günlük kullanım", &[Island::Rates, Island::Battery, Island::Lights, Island::Discord, Island::Diary, Island::Wallpaper]),
     ("Takip", &[Island::Ai, Island::Github, Island::ScreenTime]),
     ("Bilgisayarın durumu", &[Island::Cpu, Island::Gpu, Island::Memory, Island::Disk, Island::Network]),
@@ -371,6 +371,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
         Island::Timer => "Kronometre ve zamanlayıcı",
+        Island::Downloads => "İndirmeler",
         Island::Gpu => "Ekran kartı",
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
@@ -391,6 +392,7 @@ pub fn island_name(i: Island) -> &'static str {
 fn island_sub(i: Island) -> &'static str {
     match i {
         Island::Pill => "Ortadaki müzik adası. Bildirimler de burada çıkar",
+        Island::Downloads => "İndirme başlayınca müzik adasının yanında kendiliğinden çıkar. Başka yerde istersen seç",
         Island::Timer => "Çalışınca müzik adasının yanında kendiliğinden çıkar. Başka yerde istersen seç",
         Island::Clock => "Yalnızca saat ve tarih. Açıkken öbür adadaki saat gizlenir",
         Island::Rates => "Serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayıp seç",
@@ -799,7 +801,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
-            l.toggle("Biten indirmeler", "Dosya bir süre hapta bekler: tıklayınca açılır, sürükleyip istediğin yere bırakılır", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+            l.toggle("İndirme adası", "İnerken ne kadar indiğini gösterir; biten dosya orada bekler: tıklayınca açılır, sürükleyip istediğin yere bırakılır", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.toggle("Düşük pil", "Pil adası çubuktayken, cihaz başına bir kez", cfg.alerts.battery, |c| c.alerts.battery ^= true);
             l.section("T3 Code");

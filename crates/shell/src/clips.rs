@@ -110,19 +110,54 @@ impl App {
             self.offer(id, p);
         }
     }
-    /// A download is complete: offer it, to be opened or dragged away.
+    /// A download has started, gone or arrived.
     pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
-        if !self.st.cfg.alerts.downloads || self.quiet() || !self.st.cfg.alerts.in_pill {
+        use smooth_platform::downloads::Download;
+        if !self.st.cfg.alerts.downloads {
             return;
         }
-        // Only what is in the list can be dragged out of it.
-        if self.st.cfg.feeds.clipboard {
-            self.keep(StashKind::Files(vec![d.path.clone()]));
+        let fetch = |path, bytes, done| Fetch { path, bytes, speed: 0, done, at: Instant::now() };
+        match d {
+            Download::Running(path) => {
+                self.st.fetches.retain(|f| f.path != path);
+                let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+                self.st.fetches.insert(0, fetch(path, bytes, false));
+            }
+            Download::Gone(path) => {
+                let was = self.st.fetches.len();
+                self.st.fetches.retain(|f| f.path != path);
+                if was == self.st.fetches.len() {
+                    return;
+                }
+            }
+            Download::Done { path, bytes } => {
+                // Only what is in the list can be dragged out of it.
+                if self.st.cfg.feeds.clipboard {
+                    self.keep(StashKind::Files(vec![path.clone()]));
+                }
+                self.st.fetches.retain(|f| f.path != path);
+                self.st.fetches.insert(0, fetch(path, bytes, true));
+                self.st.fetches.truncate(MOST_FETCHES);
+            }
         }
-        let name = std::path::Path::new(&d.path).file_name().unwrap_or_default().to_string_lossy().into_owned();
-        self.say(&name, &format!("{} · {}", "İndirildi", crate::ui::bytes(d.bytes)));
-        if let Some(t) = &mut self.st.toast {
-            t.to = To::File(d.path);
+        self.st.fetches_hidden = self.seen_by_others();
+        self.dirty |= topic::TIMER;
+    }
+    /// Look how far the running ones are.
+    pub fn look_at_fetches(&mut self) {
+        let mut any = false;
+        for f in self.st.fetches.iter_mut().filter(|f| !f.done) {
+            let past = f.at.elapsed().as_secs_f64();
+            if past < 0.9 {
+                continue;
+            }
+            let bytes = std::fs::metadata(&f.path).map_or(f.bytes, |m| m.len());
+            f.speed = (bytes.saturating_sub(f.bytes) as f64 / past) as u64;
+            (f.bytes, f.at, any) = (bytes, Instant::now(), true);
+        }
+        if any {
+            self.st.fetches_hidden = self.seen_by_others();
+            self.dirty |= topic::TIMER;
         }
     }
     pub fn keep(&mut self, k: StashKind) {

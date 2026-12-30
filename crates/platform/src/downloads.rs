@@ -1,6 +1,6 @@
-//! Tells when a download is complete, from what happens to the names in the folder for them.
+//! Tells when a download starts and is complete, from what happens to the names in the folder for them.
 use crate::Post;
-use smooth_core::downloads::complete;
+use smooth_core::downloads::{complete, running};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use windows::core::*;
@@ -9,9 +9,12 @@ use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::UI::Shell::FOLDERID_Downloads;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Download {
-    pub path: String,
-    pub bytes: u64,
+pub enum Download {
+    /// There is a file that is still on its way.
+    Running(String),
+    /// A file of this name is no longer there: it was given another name, moved or deleted.
+    Gone(String),
+    Done { path: String, bytes: u64 },
 }
 
 /// Names that changed: what happened, and to which.
@@ -52,12 +55,22 @@ pub fn watch(post: Post<Download>) {
             }
             let bytes: Vec<u8> = buffer.iter().flat_map(|w| w.to_le_bytes()).take(n as usize).collect();
             for (action, name) in changes(&bytes) {
+                let path = dir.join(&name).to_string_lossy().into_owned();
                 match action {
-                    FILE_ACTION_RENAMED_OLD_NAME => from = name,
-                    FILE_ACTION_RENAMED_NEW_NAME if complete(&std::mem::take(&mut from), &name) => {
-                        let path = dir.join(name);
-                        if let Ok(m) = path.metadata() {
-                            post(Download { path: path.to_string_lossy().into_owned(), bytes: m.len() });
+                    FILE_ACTION_RENAMED_OLD_NAME => {
+                        post(Download::Gone(path));
+                        from = name;
+                    }
+                    FILE_ACTION_REMOVED => post(Download::Gone(path)),
+                    FILE_ACTION_ADDED if running(&name) => post(Download::Running(path)),
+                    FILE_ACTION_RENAMED_NEW_NAME => {
+                        let done = complete(&std::mem::take(&mut from), &name);
+                        if running(&name) {
+                            post(Download::Running(path));
+                        } else if done {
+                            if let Ok(m) = std::fs::metadata(&path) {
+                                post(Download::Done { path, bytes: m.len() });
+                            }
                         }
                     }
                     _ => {}

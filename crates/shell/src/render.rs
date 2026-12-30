@@ -287,6 +287,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Island(Island::Timer)
             }
         }
+        "downloads" | "downloads-done" | "downloads-widget" => {
+            let one = |name: &str, bytes, done| Fetch { path: format!(r"C:\Downloads\{name}"), bytes, speed: if done { 0 } else { 2_400_000 }, done, at: Instant::now() };
+            st.fetches = vec![one("kurulum.exe", 84_000_000, true), one("rapor-2026.pdf", 1_300_000, true)];
+            if name != "downloads-done" {
+                st.fetches.insert(0, one("film.mkv.part", 512_000_000, false));
+            }
+            if name == "downloads-widget" {
+                What::Widget(Island::Downloads)
+            } else {
+                What::Island(Island::Downloads)
+            }
+        }
         "gpu-widget" => What::Widget(Island::Gpu),
         "quick-screens" => {
             st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }, os::power::Screen { monitor: 2, level: 0.7 }];

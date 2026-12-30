@@ -236,6 +236,10 @@ pub enum Act {
     /// Ask the devices for their battery now.
     AskBatteries,
     AskRates,
+    /// Open a file that was downloaded and take it off the island.
+    Fetched(String),
+    /// Take it off without opening; with no path, all that have arrived.
+    Unfetch(String),
     AskWeather,
     /// Bring what is playing to the front, but never start it.
     Player,
@@ -609,6 +613,48 @@ impl Timer {
         }
     }
 }
+/// So many are kept on the island.
+pub const MOST_FETCHES: usize = 6;
+/// A download, on its way or arrived.
+pub struct Fetch {
+    pub path: String,
+    pub bytes: u64,
+    /// Bytes per second, while it runs.
+    pub speed: u64,
+    pub done: bool,
+    /// When `bytes` was last looked at.
+    pub at: Instant,
+}
+impl Fetch {
+    /// What to call it.
+    pub fn name(&self) -> String {
+        let name = std::path::Path::new(&self.path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if self.done {
+            return name;
+        }
+        smooth_core::downloads::coming(&name).map_or_else(|| "İndiriliyor".into(), str::to_owned)
+    }
+}
+impl State {
+    /// The one the island is about: what still runs, or else the last to arrive.
+    pub fn fetch(&self) -> Option<&Fetch> {
+        if self.fetches_hidden {
+            return None;
+        }
+        self.fetches.iter().find(|f| !f.done).or_else(|| self.fetches.first())
+    }
+    /// How far the download is. Only the browser knows, and it says it on its button for all of them together.
+    pub fn fetched_part(&self) -> Option<u8> {
+        if self.fetches.iter().filter(|f| !f.done).count() != 1 {
+            return None;
+        }
+        self.wins.iter().filter(|w| smooth_core::song::browser(&w.exe)).find_map(|w| self.progress.get(&w.hwnd)).map(|p| p.percent.min(100))
+    }
+    /// The entry of a file in the list of what was copied; only from there can it be dragged away.
+    pub fn stashed(&self, path: &str) -> Option<u64> {
+        self.stash.items.iter().find(|i| matches!(&i.kind, smooth_core::stash::StashKind::Files(f) if f.len() == 1 && f[0] == path)).map(|i| i.id)
+    }
+}
 
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
@@ -626,8 +672,6 @@ pub enum To {
     Home,
     /// There as well, at the day of the first one.
     Payments,
-    /// A file that was downloaded.
-    File(String),
     /// A thread of T3 Code.
     Thread(String),
     Update,
@@ -844,6 +888,10 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    /// What is being downloaded and what has arrived, the newest first.
+    pub fetches: Vec<Fetch>,
+    /// Others see the screen, so no names of files.
+    pub fetches_hidden: bool,
 
     // The interface itself.
     pub tab: Tab,
@@ -1006,6 +1054,8 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            fetches: vec![],
+            fetches_hidden: false,
             tab: Tab::Stash,
             queue: false,
             on_lists: false,
