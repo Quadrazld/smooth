@@ -100,6 +100,11 @@ impl Peek {
     pub fn begin(&mut self) {
         (self.from, self.up) = (self.by, 0.0);
     }
+    /// Turned by that many at once, as with a wheel.
+    pub fn turn(&mut self, by: i32) {
+        self.by = self.by.wrapping_add(by);
+        self.begin();
+    }
     /// Pulled up by so much. `back` and `on` are the songs known on either side; one step further says that there is none.
     pub fn pull(&mut self, up: f32, back: usize, on: usize) -> bool {
         let was = self.by;

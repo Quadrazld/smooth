@@ -167,6 +167,9 @@ pub struct Own {
     /// Of those: the ones that sit at the left edge of the screen, and at the right one. The rest stay in the middle.
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Those that would come by themselves, but not on this screen.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub without: Vec<Island>,
 }
 impl Own {
     fn repair(&mut self) {
@@ -175,6 +178,8 @@ impl Own {
         once(&mut self.right);
         self.left.retain(|i| self.order.contains(i));
         self.right.retain(|i| self.order.contains(i) && !self.left.contains(i));
+        once(&mut self.without);
+        self.without.retain(|i| i.visits() && !self.order.contains(i));
     }
 }
 fn once(v: &mut Vec<Island>) {
@@ -201,7 +206,10 @@ fn read_screens<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<Strin
     };
     let one = |(k, v): (&String, &toml::Value)| {
         let name = Some(k.trim()).filter(|k| !k.is_empty())?;
-        Some((name.to_owned(), Own { order: list(v, "order")?, left: list(v, "left").unwrap_or_default(), right: list(v, "right").unwrap_or_default() }))
+        Some((
+            name.to_owned(),
+            Own { order: list(v, "order")?, left: list(v, "left").unwrap_or_default(), right: list(v, "right").unwrap_or_default(), without: list(v, "without").unwrap_or_default() },
+        ))
     };
     Ok(v.as_table().into_iter().flatten().filter_map(one).collect())
 }
@@ -215,6 +223,10 @@ macro_rules! islands {
             $($i),+
         }
         impl Island {
+            /// Those that are only there while they have something to show, without anybody having chosen them.
+            pub fn visits(self) -> bool {
+                matches!(self, Island::Timer | Island::Downloads)
+            }
             pub const ALL: &'static [Island] = &[$(Island::$i),+];
         }
     };
@@ -383,7 +395,7 @@ impl Bar {
         if self.own_of(s).is_none() {
             let order = self.order_for(s).to_vec();
             let at = |p: Pin| order.iter().copied().filter(|i| self.pin_for(s, *i) == Some(p)).collect();
-            let own = Own { left: at(Pin::Left), right: at(Pin::Right), order };
+            let own = Own { left: at(Pin::Left), right: at(Pin::Right), order, without: vec![] };
             self.screens.insert(s.key.to_owned(), own);
         }
         self.screens.entry(s.key.to_owned()).or_default()
@@ -408,8 +420,23 @@ impl Bar {
         own.order = order;
         own.repair();
     }
+    /// Whether an island that nobody has put on this screen comes there by itself.
+    pub fn visits(&self, s: Screen, i: Island) -> bool {
+        let order = self.order_for(s);
+        i.visits() && order.contains(&Island::Pill) && !order.contains(&i) && !self.own_of(s).is_some_and(|o| o.without.contains(&i))
+    }
+    /// Whether an island is on this screen and may go from there. The main one keeps its last.
+    pub fn may_leave(&self, s: Screen, i: Island) -> bool {
+        self.seat(s, i) != Seated::Off && (i.visits() || !s.main || self.order_for(s).len() > 1)
+    }
     pub fn seat(&self, s: Screen, i: Island) -> Seated {
         match (self.order_for(s).contains(&i), self.pin_for(s, i)) {
+            // It comes beside the pill by itself.
+            (false, _) if self.visits(s, i) => match self.pin_for(s, Island::Pill) {
+                Some(Pin::Left) => Seated::Left,
+                None => Seated::Middle,
+                Some(Pin::Right) => Seated::Right,
+            },
             (false, _) => Seated::Off,
             (true, Some(Pin::Left)) => Seated::Left,
             (true, None) => Seated::Middle,
@@ -418,16 +445,26 @@ impl Bar {
     }
     /// The last one on the main screen cannot be switched off.
     pub fn put(&mut self, s: Screen, i: Island, to: Seated) {
-        if self.seat(s, i) == to || to == Seated::Off && s.main && self.order_for(s).len() < 2 {
+        if self.seat(s, i) == to || to == Seated::Off && !self.may_leave(s, i) {
             return;
         }
         let own = self.own(s);
+        if to == Seated::Off && i.visits() {
+            own.without.push(i);
+        }
+        if to != Seated::Off {
+            own.without.retain(|x| *x != i);
+        }
         for v in [&mut own.left, &mut own.right] {
             v.retain(|x| *x != i);
         }
         match to {
             Seated::Off => own.order.retain(|x| *x != i),
-            _ if !own.order.contains(&i) => own.order.push(i),
+            _ if !own.order.contains(&i) => {
+                // The button for the desktop is in its corner because it is the last one, and stays that.
+                let end = own.order.len() - (own.order.last() == Some(&Island::ShowDesktop)) as usize;
+                own.order.insert(end, i);
+            }
             _ => {}
         }
         match to {
@@ -1059,7 +1096,7 @@ mod tests {
         let old = "[bar]\norder = [\"status\", \"pill\", \"apps\"]\nother = [\"status\", \"cpu\", \"memory\"]\nother_left = [\"status\"]\nother_right = [\"memory\"]";
         let mut c = Config::parse(old);
         c.bar.put(SIDE, Island::Cpu, Seated::Off);
-        assert_eq!(c.bar.screens[SIDE.key], Own { order: vec![Island::Status, Island::Memory], left: vec![Island::Status], right: vec![Island::Memory] });
+        assert_eq!(c.bar.screens[SIDE.key], Own { order: vec![Island::Status, Island::Memory], left: vec![Island::Status], right: vec![Island::Memory], ..Own::default() });
         // Nobody else notices, and what was there before is still there.
         assert_eq!((c.bar.order_for(THIRD).len(), c.bar.order_for(MAIN).len()), (3, 3));
         c.bar.put(MAIN, Island::Apps, Seated::Right);
@@ -1137,7 +1174,7 @@ mod tests {
 [bar.screens.2]\norder = \"all\"\n[bar.screens.\" \"]\norder = [\"cpu\"]\n[bar.screens.left]\norder = [\"cpu\"]\n[bar.screens.5]\norder = []\n[bar.screens.6]\norder = [\"nonsense\"]\n";
         let c = Config::parse(text);
         assert_eq!(c.bar.screens.keys().collect::<Vec<_>>(), ["1", "5", "left"]);
-        assert_eq!(c.bar.screens["1"], Own { order: vec![Island::Cpu, Island::Pill], left: vec![Island::Cpu], right: vec![Island::Pill] });
+        assert_eq!(c.bar.screens["1"], Own { order: vec![Island::Cpu, Island::Pill], left: vec![Island::Cpu], right: vec![Island::Pill], ..Own::default() });
         assert_eq!((c.bar.icon_size, again(&c)), (20.0, c.clone()));
         for bad in ["screens = 3", "screens = [1, 2]", "screens = { 1 = 2 }", "screens = { 1 = { left = [\"cpu\"] } }"] {
             let c = Config::parse(&format!("[bar]\n{bad}\nicon_size = 20.0"));
@@ -1342,5 +1379,36 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn what_comes_by_itself_can_be_kept_off_one_screen() {
+        let (a, b) = (Screen { key: "a", number: 1, main: true }, Screen { key: "b", number: 2, main: false });
+        let mut bar = Config::default().bar;
+        bar.arrange(a, vec![Island::Apps, Island::Pill]);
+        bar.arrange(b, vec![Island::Pill, Island::Clock]);
+        bar.put(b, Island::Pill, Seated::Right);
+        assert_eq!((bar.seat(a, Island::Downloads), bar.seat(b, Island::Downloads)), (Seated::Middle, Seated::Right));
+        bar.put(b, Island::Downloads, Seated::Off);
+        assert_eq!((bar.seat(a, Island::Downloads), bar.seat(b, Island::Downloads)), (Seated::Middle, Seated::Off));
+        // It is still so after a restart.
+        let mut c = Config { bar, ..Config::default() };
+        c.repair();
+        let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!c.bar.visits(b, Island::Downloads) && c.bar.visits(a, Island::Downloads));
+        c.bar.put(b, Island::Downloads, Seated::Left);
+        assert_eq!(c.bar.seat(b, Island::Downloads), Seated::Left);
+        c.bar.put(b, Island::Downloads, Seated::Off);
+        assert_eq!(c.bar.seat(b, Island::Downloads), Seated::Off);
+    }
+    #[test]
+    fn the_main_screen_keeps_its_last_island() {
+        let (a, b) = (Screen { key: "a", number: 1, main: true }, Screen { key: "b", number: 2, main: false });
+        let mut bar = Config::default().bar;
+        for s in [a, b] {
+            bar.arrange(s, vec![Island::Clock]);
+        }
+        assert!(!bar.may_leave(a, Island::Clock) && bar.may_leave(b, Island::Clock) && !bar.may_leave(b, Island::Cpu));
+        bar.put(a, Island::Clock, Seated::Off);
+        assert_eq!(bar.seat(a, Island::Clock), Seated::Middle);
     }
 }

@@ -430,6 +430,8 @@ pub struct App {
     bubble: (isize, smooth_core::bubble::Bubble),
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
+    /// Who fetched the file that is just being given its name.
+    pub fetched_by: Option<(String, Instant)>,
     /// Who was told of a click, and what was in front then.
     pub unanswered: Option<(String, isize)>,
     /// The thread that measures may hold something open.
@@ -623,6 +625,7 @@ impl App {
             shots: Default::default(),
             bubble: Default::default(),
             sketch: None,
+            fetched_by: None,
             unanswered: None,
             measuring: false,
             taking: None,
@@ -947,6 +950,12 @@ impl App {
         if self.st.added.contains(&id) {
             if let Some(b) = back {
                 let _ = b.send(smooth_core::remote::Said::new(true, "Zaten sırada"));
+            }
+            return;
+        }
+        if self.lining.len() >= 50 {
+            if let Some(b) = back {
+                let _ = b.send(smooth_core::remote::Said::new(false, "Çok fazla şarkı bekliyor"));
             }
             return;
         }
@@ -1575,6 +1584,7 @@ impl App {
         self.lamps_last();
         if self.dirty != 0 {
             self.aside();
+            self.st.within_limits();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
         }
@@ -2510,6 +2520,12 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Steam(h)) => {
+                let on = self.screens.iter().find(|s| s.side == Side::Here && s.m.id == wins::monitor(h));
+                if let Some(s) = on.filter(|_| self.st.cfg.bar.edge == Edge::Bottom) {
+                    wins::lift_note(h, s.area(&self.st).1);
+                }
+            }
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
                 if self.bubble.1.window(Instant::now()) {
@@ -4046,6 +4062,9 @@ impl App {
         let now = util::now();
         let seats = usage::seats(&self.st.cfg.ai, &self.st.accounts);
         let mut news = vec![];
+        if self.used_up.len() > 200 {
+            self.used_up.clear();
+        }
         for (p, seat) in self.st.accounts.iter().zip(seats) {
             for w in &p.windows {
                 let is = w.current(now);

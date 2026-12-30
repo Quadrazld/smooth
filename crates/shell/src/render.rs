@@ -288,12 +288,32 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "downloads" | "downloads-done" | "downloads-widget" => {
-            let one = |name: &str, bytes, done| Fetch { source: smooth_core::clients::Source::Folder, id: name.into(), title: String::new(), path: format!(r"C:\Downloads\{name}"), bytes, total: 0, speed: if done { 0 } else { 2_400_000 }, paused: false, done, at: Instant::now() };
+            let one = |name: &str, bytes, done| Fetch {
+                source: smooth_core::clients::Source::Folder,
+                id: name.into(),
+                title: String::new(),
+                path: format!(r"C:\Downloads\{name}"),
+                bytes,
+                total: 0,
+                speed: if done { 0 } else { 2_400_000 },
+                paused: false,
+                waits: false,
+                placed: 0,
+                to_place: 0,
+                stops: false,
+                still: 0,
+                from: None,
+                done,
+                at: Instant::now(),
+            };
             st.fetches = vec![one("kurulum.exe", 84_000_000, true), one("rapor-2026.pdf", 1_300_000, true)];
             if name != "downloads-done" {
                 let torrent = Fetch { source: smooth_core::clients::Source::Qbit, total: 1_400_000_000, title: "Bir Film 2160p".into(), ..one("film", 512_000_000, false) };
                 st.fetches.insert(0, one("arsiv.zip.part", 40_000_000, false));
-                st.fetches.insert(0, torrent);
+                let game = |name: &str| Fetch { source: smooth_core::clients::Source::Steam, title: name.into(), total: 53_568_311_696, to_place: 57_796_299_355, ..one(name, 4_991_835_248, false) };
+                st.fetches.insert(0, Fetch { waits: true, speed: 0, ..game("Gunfire Reborn") });
+                st.fetches.insert(0, Fetch { placed: 6_012_677_737, speed: 19_900_000, ..game("007 First Light") });
+                st.fetches.insert(0, Fetch { stops: true, ..torrent });
             }
             if name == "downloads-widget" {
                 What::Widget(Island::Downloads)
@@ -508,8 +528,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Menu(Menu::Voice)
         }
         "menu-voice" => What::Menu(Menu::Voice),
-        "menu-battery" => What::Menu(Menu::Battery),
-        "menu-rates" => What::Menu(Menu::Rates),
+        "menu-battery" => What::Menu(Menu::Island(smooth_core::config::Island::Battery)),
+        "menu-rates" => What::Menu(Menu::Island(smooth_core::config::Island::Rates)),
         "rates-asked" | "rates-failed" => {
             (st.rates_asked, st.rates_failed) = (name == "rates-asked", name == "rates-failed");
             What::Widget(Island::Rates)

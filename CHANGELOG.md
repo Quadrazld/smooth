@@ -22,7 +22,15 @@ those who use Smooth: what they will notice, in plain words.
 - İstersen Smooth açıldığından beri Aeri'de çalan şarkılar da kumandada görünür. Başlangıçta kapalıdır.
 - Bir bildirime basınca uygulamanın kendisi değil, bildirimin geldiği sohbet ya da sayfa açılır (uygulama destekliyorsa).
 - Uygulama simgelerinde okunmamış sayısı ve kopyalama ya da indirme ilerlemesi görünür. Ayarlardan kapatılır.
-- İndirme adası: İndirme başlayınca müzik adasının yanında çıkar; yüzde ilerledikçe içi dolar, hız ve süren indirme sayısı görünür. Yukarı aşağı çekerek (ya da tekerlekle) indirmeler arasında geçilir, seçtiğin orada kalır. Tarayıcıların yanında Steam ve qBittorrent indirmeleri de gelir; qBittorrent adadan durdurulup sürdürülür (Web Arayüzü açık ve bu bilgisayardan kimlik sormuyor olmalı). Biten dosya orada bekler: tıklayınca açılır, adadan çekip başka bir pencereye bırakabilirsin.
+- İndirme adası: İndirme başlayınca müzik adasının yanında çıkar; yüzde ilerledikçe içi dolar, hız ve süren indirme sayısı görünür. Yukarı aşağı çekerek (ya da tekerlekle) indirmeler arasında geçilir, seçtiğin orada kalır. Tarayıcıların yanında Steam ve qBittorrent indirmeleri de gelir; ikisi için de bir ayar açman gerekmez. Biten dosya orada bekler: tıklayınca açılır, adadan çekip başka bir pencereye bırakabilirsin.
+- Açılan indirme listesinde her kaynağın kendi kartı var: başlığına tıklayınca katlanır. Steam oyunlarında yüzde, hız, kalan süre ve ne kadarının kurulduğu da görünür. Yana hızlıca çekmek de indirmeler arasında geçer.
+- qBittorrent indirmeleri adadan durdurulup sürdürülebilir. Bunun için qBittorrent'in web arayüzü yalnızca bu bilgisayara açık ve API anahtarlı olmalı; adımlar ayarlarda yazar.
+- Her adanın sağ tık menüsünde "Bu ekranda gösterme" var, indirme ve kronometre adalarında da.
+- Adaya sağ tıklayıp Ayarlar deyince o adanın ayarları açılır.
+- Tarayıcıda durdurulmuş ve Smooth açılmadan önce başlamış indirmeler de adada görünür.
+- Listelerin hepsinin bir sınırı var, hiçbiri arka planda sonsuza kadar uzamaz.
+- Steam bildirimleri artık adaların altında kalmaz, üstlerinde açılır.
+- Steam'i "Görevi sonlandır" ile kapatınca kendiliğinden geri açılmaz.
 - Ekran kartı adası: yük, bellek ya da sıcaklık. Ayarlar > Adalar'dan eklenir.
 - Piller saatin yanında: kulaklık, fare ve telefon saatin adasında halka ya da pil olarak durur, şarja göre yeşil, turuncu ve kırmızı olur. Ayarlar > Adalar'dan seçilir; açıkken ayrı pil adası çıkmaz.
 - Pano listesindeki bir resmin içindeki yazı, resmi seçince çıkan Yazıyı kopyala düğmesiyle kopyalanabilir; resim bilgisayardan çıkmaz. Kopyalanan bir link kare kod olarak gösterilip telefonla okutulabilir.

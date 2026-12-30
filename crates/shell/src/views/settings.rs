@@ -68,6 +68,26 @@ fn also(p: Page) -> &'static str {
         Page::About => "sürüm güncelleme çıkış kapat",
     }
 }
+/// The settings that are about an island, opened where they are.
+pub fn of_island(i: Island) -> Act {
+    let (page, part) = match i {
+        Island::Pill => (Page::Music, "Şarkı sözleri"),
+        Island::Clock => return Act::Open(What::Settings(Page::General)),
+        Island::Timer => (Page::Home, tr("Focus")),
+        Island::Downloads => (Page::Alerts, tr("Notifications")),
+        Island::Apps | Island::Tray => (Page::Bar, tr("Apps")),
+        Island::Ai => (Page::Ai, tr("On the bar")),
+        Island::Github => (Page::Feeds, "GitHub"),
+        Island::Lights => (Page::Lights, "Panelde görünenler"),
+        Island::Discord => (Page::Discord, "Adada görünenler"),
+        Island::Diary => (Page::General, "Günlük"),
+        Island::ScreenTime => (Page::Islands, "Takip"),
+        Island::Wallpaper => return Act::Open(What::Settings(Page::Look)),
+        Island::ShowDesktop => (Page::Bar, tr("Position")),
+        Island::Status | Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network | Island::Rates | Island::Battery => (Page::Islands, "Ayrıntılar"),
+    };
+    Act::Part(page, part.into())
+}
 /// What a part of a page is kept under.
 pub fn part(p: Page, name: &str) -> String {
     format!("{p:?}/{name}")
@@ -801,7 +821,10 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
-            l.toggle("İndirme adası", "Tarayıcı, Steam ve qBittorrent indirmeleri. qBittorrent için Ayarlar > Web Arayüzü'nü aç ve bu bilgisayardan kimlik sormasını kapat", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+            l.toggle("İndirme adası", "Tarayıcı, Steam ve qBittorrent indirmeleri. Hangi ekranda duracağı Adalar'da seçilir", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+            if cfg.alerts.downloads {
+                l.note("Torrentleri adadan durdurmak istersen: qBittorrent > Web Arayüzü'nü aç, IP adresini 127.0.0.1 yap, UPnP'yi kapat, bir kullanıcı adı ile parola belirle ve API anahtarı oluştur. Kimlik doğrulamasını kapatma. Başka türlü açıksa Smooth onu kullanmaz.");
+            }
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.toggle("Düşük pil", "Pil adası çubuktayken, cihaz başına bir kez", cfg.alerts.battery, |c| c.alerts.battery ^= true);
             l.section("T3 Code");
@@ -1101,6 +1124,17 @@ mod tests {
         }
         for n in names {
             assert!(Guide::Start.text().contains(n), "the first guide does not tell of {n}");
+        }
+    }
+    /// A part that was given another name would be opened in vain.
+    #[test]
+    fn every_island_leads_to_a_part_that_is_there() {
+        let all = include_str!("settings.rs").split("mod tests").next().unwrap();
+        for i in Island::ALL {
+            if let Act::Part(_, name) = of_island(*i) {
+                let there = all.contains(&format!("l.section(\"{name}\")")) || all.contains(&format!("l.section(tr(\"{name}\"))")) || all.contains(&format!("(\"{name}\", &["));
+                assert!(there || tr("Focus") == name || tr("Apps") == name || tr("Position") == name || tr("On the bar") == name || tr("Notifications") == name, "{name}");
+            }
         }
     }
 }

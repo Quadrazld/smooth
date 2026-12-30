@@ -183,7 +183,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.extend(st.cfg.discord.rooms.iter().filter(here).map(|d| i(g::VOLUME[3], &format!("{} odasına geç", d.name), Act::DiscordSwitch(Switch::Join(d.clone())))));
                 v.extend([bad(g::SIGN_OUT, "Kanaldan ayrıl", Act::DiscordSwitch(Switch::Leave)), None]);
             }
-            v.extend(items(st, monitor, &Menu::Bar));
+            v.extend(items(st, monitor, &Menu::Island(smooth_core::config::Island::Discord)));
             v
         }
         Menu::People => {
@@ -211,19 +211,30 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::Battery | Menu::Rates => {
-            let (name, act) = if *m == Menu::Rates { ("Fiyatları yenile", Act::AskRates) } else { ("Şarjları kontrol et", Act::AskBatteries) };
-            let mut v = vec![i(g::REFRESH, name, act), None];
-            v.extend(items(st, monitor, &Menu::Bar));
-            v
-        }
-        Menu::Bar => {
+        Menu::Island(island) => {
+            use smooth_core::config::{Beside, Island};
             let mut v = vec![];
+            let devices = match island {
+                Island::Battery => true,
+                Island::Clock | Island::Status => st.cfg.bar.batteries != Beside::Off && !st.gauges.is_empty(),
+                _ => false,
+            };
+            if devices {
+                v.push(i(g::REFRESH, "Şarjları kontrol et", Act::AskBatteries));
+            } else if *island == Island::Rates {
+                v.push(i(g::REFRESH, "Fiyatları yenile", Act::AskRates));
+            }
+            if st.cfg.bar.may_leave(st.screen_of(monitor), *island) {
+                v.push(i(g::HIDE, "Bu ekranda gösterme", Act::LeaveScreen(monitor, *island)));
+            }
+            if !v.is_empty() {
+                v.push(None);
+            }
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v.extend([i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None]);
             }
             v.extend([
-                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::SETTINGS, tr("Settings"), super::settings::of_island(*island)),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),

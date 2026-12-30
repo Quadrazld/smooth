@@ -390,6 +390,53 @@ pub fn running() -> Vec<String> {
     }
     out.into_iter().collect()
 }
+/// Which process started this one, and its name. Only if it is still the same: numbers are given out again.
+pub fn parent(pid: u32) -> Option<(u32, String)> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut all = std::collections::HashMap::new();
+    unsafe {
+        let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            all.insert(e.th32ProcessID, (e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..n])));
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    let up = all.get(&pid)?.0;
+    let name = all.get(&up)?.1.clone();
+    (born(up)? <= born(pid)?).then_some((up, name))
+}
+/// When a process began.
+fn born(pid: u32) -> Option<u64> {
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut t = [FILETIME::default(); 4];
+        let [a, b, c, d] = &mut t;
+        let r = GetProcessTimes(p, a, b, c, d);
+        let _ = CloseHandle(p);
+        r.ok()?;
+        Some((t[0].dwHighDateTime as u64) << 32 | t[0].dwLowDateTime as u64)
+    }
+}
+/// Whether a program of this name runs. Cheaper than `running`, as no program is opened for it.
+pub fn runs(name: &str) -> bool {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let (mut more, mut found) = (Process32FirstW(s, &mut e).is_ok(), false);
+        while more && !found {
+            let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            found = String::from_utf16_lossy(&e.szExeFile[..n]).eq_ignore_ascii_case(name);
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+        found
+    }
+}
 /// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
 pub fn sha256(b: &[u8]) -> String {
     use windows::Win32::Security::Cryptography::*;

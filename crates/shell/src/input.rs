@@ -37,7 +37,8 @@ pub enum Grab {
     /// The player is pulled sideways, from here, to turn to another song: how far it is now, and whether the song was wound instead.
     Swipe(f32, f32, bool),
     /// The island of downloads is pulled up or down; where it last turned.
-    Fetches(f32),
+    /// Whether it is pulled aside.
+    Fetches(i32, i32, bool),
     /// The button of the lights is pulled up or down. The pointer stays where it was pressed, as there is no room below it.
     Dial(i32, i32),
     /// So is the one that shows the desktop, for the night light.
@@ -88,8 +89,8 @@ const SHEET_DRAG: f32 = 5.0;
 const SHEET_TOP: f32 = 58.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
-/// So far the pointer moves for the next download.
-const FETCH_STEP: f32 = 28.0;
+/// So much of a turn of the wheel is the next download: a notch.
+const FETCH_WHEEL: i32 = 120;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 /// So much of a turn of the wheel is one hundredth of the volume: a notch, 120, is five.
@@ -158,13 +159,6 @@ impl App {
                 self.point(n, Some((x, y)));
                 self.point_clip();
             }
-            Grab::Fetches(last) => {
-                let gone = y - *last;
-                if gone.abs() > FETCH_STEP {
-                    self.grab = Grab::Fetches(y);
-                    self.turn_fetch(if gone < 0.0 { 1 } else { -1 });
-                }
-            }
             // On the island of downloads, up and down turns to another one, so only a pull aside takes the file along.
             Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, .. }
                 if !(*slot == Slot::Bar(Island::Downloads) && self.st.fetched().count() > 1 && (y - py).abs() > (x - px).abs()) =>
@@ -191,13 +185,18 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(Island::Downloads), _) if far > ISLAND_DRAG && (y - py).abs() > (x - px).abs() && self.st.fetched().count() > 1 => {
-                        let (slot, place, py) = (*slot, *place, *py);
+                    // Held for a moment first, it is the island itself that is taken along.
+                    (Slot::Bar(Island::Downloads), _) if far > ISLAND_DRAG && self.st.fetched().count() > 1 && ((y - py).abs() > (x - px).abs() || since.elapsed() < HOLD) => {
+                        let aside = (y - py).abs() <= (x - px).abs();
+                        let (slot, place, up) = (*slot, *place, if aside { *px - x } else { *py - y });
                         self.hide_tip();
                         self.squeeze(n, slot, false);
                         self.feel(n, slot, place, None);
-                        self.turn_fetch(if y < py { 1 } else { -1 });
-                        self.grab = Grab::Fetches(y);
+                        win::pointer(win::Pointer::Gone);
+                        self.grab = Grab::Fetches(sx, sy, aside);
+                        self.st.fetch_aside = aside;
+                        self.st.fetch_turn.begin();
+                        self.pull_fetch(up);
                     }
                     (Slot::Bar(Island::Lights), None) if far > APP_DRAG && (y - py).abs() > (x - px).abs() && self.st.lamps.dial.is_some() => {
                         let place = *place;
@@ -351,11 +350,11 @@ impl App {
                 self.set(|c| c.home.words = was + up);
                 self.dirty |= topic::VIEW;
             }
-            &(Grab::Dial(px, py) | Grab::Sky(px, py) | Grab::Logo(px, py) | Grab::Peek(px, py)) => {
+            &(Grab::Dial(px, py) | Grab::Sky(px, py) | Grab::Logo(px, py) | Grab::Peek(px, py) | Grab::Fetches(px, py, _)) => {
                 // Where it is now, not where it was: some of what is still to come is from before it was put back.
                 let now = if self.run.hands_off { (sx, sy) } else { util::cursor() };
                 if self.run.hands_off {
-                    if let Grab::Dial(x, y) | Grab::Sky(x, y) | Grab::Logo(x, y) | Grab::Peek(x, y) = &mut self.grab {
+                    if let Grab::Dial(x, y) | Grab::Sky(x, y) | Grab::Logo(x, y) | Grab::Peek(x, y) | Grab::Fetches(x, y, _) = &mut self.grab {
                         (*x, *y) = (sx, sy);
                     }
                 } else if now != (px, py) {
@@ -366,6 +365,8 @@ impl App {
                     Grab::Sky(..) => self.pull_sky(up),
                     Grab::Logo(..) => self.pull_logo(up),
                     Grab::Peek(..) => self.pull_peek(up),
+                    Grab::Fetches(_, _, true) => self.pull_fetch((px - now.0) as f32 / self.screens[n].scale),
+                    Grab::Fetches(..) => self.pull_fetch(up),
                     _ if up != 0.0 && self.st.lamps.dial.as_mut().is_some_and(|d| d.pull(up)) => self.dial_says(),
                     _ => {}
                 }
@@ -786,7 +787,7 @@ impl App {
             Grab::Sky(..) => self.sky_ends(),
             Grab::Logo(..) => self.logo_ends(),
             Grab::Peek(..) => self.peek_ends(),
-            Grab::Fetches(..) => {}
+            Grab::Fetches(..) => win::pointer(win::Pointer::Arrow),
             Grab::Swipe(px, _, wound) => {
                 if let Some((.., w)) = self.st.wind.take() {
                     if let Some(t) = &mut self.st.track {
@@ -845,7 +846,7 @@ impl App {
             Grab::Tow(..) => self.towed(),
             Grab::Stretch(..) => self.st.stretching = false,
             Grab::Swipe(..) => self.swiped(),
-            Grab::Fetches(..) => {}
+            Grab::Fetches(..) => win::pointer(win::Pointer::Arrow),
             Grab::Dial(..) => self.dial_ends(),
             Grab::Sky(..) => self.sky_ends(),
             Grab::Logo(..) => self.logo_ends(),
@@ -1251,7 +1252,15 @@ impl App {
         let Some((what, r)) = self.screens[n].surface(slot).map(|s| (s.what.clone(), s.rect)) else { return };
         if what == What::Island(Island::Downloads) {
             if self.st.fetched().count() > 1 {
-                self.turn_fetch(if delta < 0 { 1 } else { -1 });
+                // Fine wheels send many small steps.
+                self.turned += delta;
+                let steps = self.turned / FETCH_WHEEL;
+                if steps != 0 {
+                    self.turned -= steps * FETCH_WHEEL;
+                    self.st.fetch_aside = false;
+                    self.st.fetch_turn.turn(-steps.signum());
+                    self.turn_fetch(-steps.signum());
+                }
             }
             return;
         }
@@ -1278,9 +1287,17 @@ impl App {
         self.point(n, Some((x, y)));
         self.point_clip();
     }
+    /// Every pull is one download, as it is one song in the pill. They go round.
+    fn pull_fetch(&mut self, up: f32) {
+        const ROUND: usize = i32::MAX as usize;
+        let was = self.st.fetch_turn.by;
+        if self.st.fetch_turn.pull(up, ROUND, ROUND) {
+            self.turn_fetch(self.st.fetch_turn.by - was);
+        }
+    }
     /// Turn the island of downloads to the next one or the one before. It stays there.
     fn turn_fetch(&mut self, by: i32) {
-        let all: Vec<_> = self.st.fetched().map(|f| f.key()).collect();
+        let all: Vec<_> = self.st.fetch_groups().into_iter().flat_map(|g| g.2).map(|f| f.key()).collect();
         let now = self.st.fetch().map(|f| f.key());
         let at = all.iter().position(|k| Some(k) == now.as_ref()).unwrap_or(0) as i32;
         self.st.fetch_chosen = all.get((at + by).rem_euclid(all.len().max(1) as i32) as usize).cloned();
@@ -2054,10 +2071,10 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 
 /// That of a place on the bar with nothing else in it.
 fn own_menu(slot: Slot) -> Menu {
-    if slot == Slot::Bar(Island::Discord) {
-        Menu::Voice
-    } else {
-        Menu::Bar
+    match slot {
+        Slot::Bar(Island::Discord) => Menu::Voice,
+        Slot::Bar(i) => Menu::Island(i),
+        _ => Menu::Island(Island::Pill),
     }
 }
 

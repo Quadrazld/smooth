@@ -22,6 +22,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// So many seconds without anything new mean that a download was stopped.
+const STILL: u8 = 8;
+
 /// On its way to where the user was writing.
 pub struct Pasting {
     what: Option<StashKind>,
@@ -117,15 +120,41 @@ impl App {
         if !self.st.cfg.alerts.downloads {
             return;
         }
-        let fetch = |path: String, bytes, done| Fetch { source: Source::Folder, id: path.clone(), title: String::new(), path, bytes, total: 0, speed: 0, paused: false, done, at: Instant::now() };
+        let fetch = |path: String, bytes, done| Fetch {
+            source: Source::Folder,
+            id: path.clone(),
+            title: String::new(),
+            path,
+            bytes,
+            total: 0,
+            speed: 0,
+            paused: false,
+            waits: false,
+            done,
+            placed: 0,
+            to_place: 0,
+            stops: false,
+            still: 0,
+            from: None,
+            at: Instant::now(),
+        };
+        let came = |st: &State, path: &str| st.fetches.iter().find(|f| f.path == path).and_then(|f| f.from.clone()).or_else(|| st.fetching_browser(path));
         match d {
             Download::Running(path) => {
+                let from = came(&self.st, &path);
                 self.st.fetches.retain(|f| f.path != path);
-                let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
-                self.st.fetches.insert(0, fetch(path, bytes, false));
+                let file = std::fs::metadata(&path).ok();
+                // One from before: nothing has come for a while.
+                let rests = file.as_ref().and_then(|m| m.modified().ok()?.elapsed().ok()).is_some_and(|t| t.as_secs() >= STILL as u64);
+                let bytes = file.map_or(0, |m| m.len());
+                self.st.fetches.insert(0, Fetch { from, paused: rests, still: if rests { STILL } else { 0 }, ..fetch(path, bytes, false) });
+                self.st.within_limits();
             }
             Download::Gone(path) => {
                 let was = self.st.fetches.len();
+                if let Some(f) = self.st.fetches.iter().find(|f| f.path == path && !f.done) {
+                    self.fetched_by = f.from.clone().map(|a| (a, Instant::now()));
+                }
                 self.st.fetches.retain(|f| f.path != path);
                 if was == self.st.fetches.len() {
                     return;
@@ -141,8 +170,10 @@ impl App {
                     self.keep(StashKind::Files(vec![path.clone()]));
                 }
                 self.st.fetches.retain(|f| f.path != path);
-                self.st.fetches.insert(0, fetch(path, bytes, true));
-                self.st.fetches.truncate(MOST_FETCHES * 2);
+                // It got its name in the very moment the unfinished one went.
+                let from = self.fetched_by.take().filter(|f| f.1.elapsed() < Duration::from_secs(2)).map(|f| f.0).or_else(|| self.st.fetching_browser(""));
+                self.st.fetches.insert(0, Fetch { from, ..fetch(path, bytes, true) });
+                self.st.within_limits();
             }
         }
         self.st.fetches_hidden = self.seen_by_others();
@@ -167,32 +198,62 @@ impl App {
                 }
                 self.st.fetches.retain(|f| f.path != i.path);
             }
-            let fetch = Fetch { source: i.source, id: i.id.clone(), title: i.name.clone(), path: i.path.clone(), bytes: i.bytes, total: i.total, speed: i.speed, paused: i.paused, done: i.done, at: Instant::now() };
+            let fetch = Fetch {
+                source: i.source,
+                id: i.id.clone(),
+                title: i.name.clone(),
+                path: i.path.clone(),
+                bytes: i.bytes,
+                total: i.total,
+                speed: i.speed,
+                paused: i.paused,
+                waits: i.waits,
+                done: i.done,
+                placed: i.placed,
+                to_place: i.to_place,
+                stops: i.stops,
+                still: 0,
+                from: None,
+                at: Instant::now(),
+            };
             match self.st.fetches.iter().position(|f| f.source == i.source && f.id == i.id) {
                 Some(n) if !i.done => self.st.fetches[n] = fetch,
-                _ => self.st.fetches.insert(0, fetch),
+                _ => {
+                    // Whatever is told, nothing is in the list twice.
+                    self.st.fetches.retain(|f| f.source != i.source || f.id != i.id);
+                    self.st.fetches.insert(0, fetch);
+                }
             }
         }
-        // Only so many of those that have arrived are kept.
-        let mut arrived = 0;
-        self.st.fetches.retain(|f| {
-            arrived += f.done as usize;
-            !f.done || arrived <= MOST_FETCHES
-        });
+        self.st.within_limits();
         self.st.fetches_hidden = self.seen_by_others();
         self.dirty |= topic::TIMER;
     }
     /// Look how far the running ones are.
     pub fn look_at_fetches(&mut self) {
-        let mut any = false;
+        let was = self.st.fetches.len();
+        // When very much happens in the folder at once, Windows does not tell of all of it.
+        self.st.fetches.retain(|f| f.done || f.source != smooth_core::clients::Source::Folder || std::path::Path::new(&f.path).exists());
+        let mut any = was != self.st.fetches.len();
         for f in self.st.fetches.iter_mut().filter(|f| !f.done && f.source == smooth_core::clients::Source::Folder) {
             let past = f.at.elapsed().as_secs_f64();
             if past < 0.9 {
                 continue;
             }
             let bytes = std::fs::metadata(&f.path).map_or(f.bytes, |m| m.len());
-            f.speed = (bytes.saturating_sub(f.bytes) as f64 / past) as u64;
-            (f.bytes, f.at, any) = (bytes, Instant::now(), true);
+            f.still = if bytes == f.bytes { f.still.saturating_add(1) } else { 0 };
+            // The browser does not say that it was stopped, but nothing comes any more.
+            let (speed, paused) = ((bytes.saturating_sub(f.bytes) as f64 / past) as u64, f.still >= STILL);
+            any |= (f.bytes, f.speed, f.paused) != (bytes, speed, paused);
+            (f.bytes, f.speed, f.paused, f.at) = (bytes, speed, paused, Instant::now());
+        }
+        // When Smooth starts, the windows of the browsers are not known yet.
+        let nameless: Vec<_> = self.st.fetches.iter().filter(|f| !f.done && f.from.is_none() && f.source == smooth_core::clients::Source::Folder).map(|f| f.path.clone()).collect();
+        for path in nameless {
+            if let Some(from) = self.st.fetching_browser(&path) {
+                self.st.fetches.iter_mut().filter(|f| f.path == path).for_each(|f| f.from = Some(from.clone()));
+                any = true;
+            }
         }
         if any {
             self.st.fetches_hidden = self.seen_by_others();

@@ -386,6 +386,49 @@ pub fn is_shell(pid: u32) -> bool {
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
     pid == 0 || pid == p
 }
+/// The process to end for a window: many programs have one process that shows the windows and another one that starts it again as soon
+/// as it is gone, such as `steamwebhelper.exe` and `steam.exe`.
+fn head(pid: u32) -> u32 {
+    let mut now = pid;
+    for _ in 0..4 {
+        let Some((up, _)) = crate::util::parent(now).filter(|p| !is_shell(p.0)) else { break };
+        let (Some(a), Some(b)) = (crate::util::process_path(up), crate::util::process_path(now)) else { break };
+        if !same_program(&a, &b) {
+            break;
+        }
+        now = up;
+    }
+    now
+}
+/// Whether the program `up` has `down` as a part of itself: called like it, and in its folder. A game that Steam started is not.
+fn same_program(up: &str, down: &str) -> bool {
+    let (up, down) = (up.to_lowercase(), down.to_lowercase());
+    let (Some((dir, a)), Some((below, b))) = (up.rsplit_once('\\'), down.rsplit_once('\\')) else { return false };
+    let inside = below == dir || below.strip_prefix(dir).is_some_and(|r| r.starts_with('\\'));
+    inside && dir.contains('\\') && a.strip_suffix(".exe").is_some_and(|a| b.starts_with(a))
+}
+/// End the program a window belongs to so that it stays away. Steam is asked first: it writes down how far its downloads are.
+pub fn end_app(pid: u32) -> bool {
+    let top = head(pid);
+    let path = crate::util::process_path(top).unwrap_or_default();
+    if !path.to_lowercase().ends_with(r"\steam.exe") {
+        return end_task(top);
+    }
+    unsafe {
+        // Held from here on, so that the number cannot come to stand for another program meanwhile.
+        let Ok(p) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, top) else { return false };
+        let p = p.0 as isize;
+        crate::util::thread("end", move || {
+            let p = HANDLE(p as _);
+            crate::util::run(&path, "-shutdown", false);
+            if WaitForSingleObject(p, 10_000) != WAIT_OBJECT_0 {
+                let _ = TerminateProcess(p, 1);
+            }
+            let _ = CloseHandle(p);
+        });
+    }
+    true
+}
 /// End a program, but never the desktop.
 pub fn end_task(pid: u32) -> bool {
     !is_shell(pid) && end(pid)
@@ -548,6 +591,30 @@ fn is_bubble(h: HWND) -> bool {
         GetWindowRect(h, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() && bubble_size(r, m.rcMonitor)
     }
 }
+/// The screen a window is on.
+pub fn monitor(h: isize) -> isize {
+    unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST).0 as isize }
+}
+/// Steam has a window of its own for every notification, always in the lower right corner of the screen.
+fn steam_note(h: HWND) -> bool {
+    title(id(h)).starts_with("notificationtoasts_") && crate::util::process_path(pid(h)).is_some_and(|p| p.to_lowercase().ends_with(r"\steamwebhelper.exe"))
+}
+/// Keep it above `line`, a height on the desktop, for as long as Steam may still be putting it in its place.
+pub fn lift_note(h: isize, line: i32) {
+    crate::util::thread("lift", move || unsafe {
+        let h = hwnd(h);
+        for wait in [0, 15, 30, 60, 120, 250, 500, 800] {
+            std::thread::sleep(Duration::from_millis(wait));
+            let mut r = RECT::default();
+            if !IsWindow(Some(h)).as_bool() || !steam_note(h) || GetWindowRect(h, &mut r).is_err() {
+                return;
+            }
+            if r.bottom > line && r.right > r.left {
+                let _ = SetWindowPos(h, None, r.left, line - (r.bottom - r.top), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            }
+        }
+    });
+}
 /// Hide it, if it is still what it was. Explorer shows it again by itself the next time, whether we are there or not.
 pub fn hide_bubble(h: isize) {
     let h = hwnd(h);
@@ -569,6 +636,8 @@ pub enum Change {
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
+    /// Steam says something in the corner; the window it does that in.
+    Steam(isize),
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
 }
@@ -609,6 +678,7 @@ pub fn watch(post: Post<Change>) {
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
+                    "SDL_app" if steam_note(h) => return tell(Change::Steam(id(h))),
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ => return,
                 }
@@ -694,6 +764,25 @@ pub fn describe(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Only looks: `cargo test -p smooth-platform -- --ignored --nocapture steam_here`.
+    #[test]
+    #[ignore]
+    fn steam_here() {
+        for (pid, name) in all_processes("steamwebhelper.exe") {
+            println!("{name} {pid} -> {:?}", crate::util::process_path(head(pid)));
+        }
+    }
+    fn all_processes(name: &str) -> Vec<(u32, String)> {
+        (4..60_000).step_by(4).filter_map(|p| Some((p, crate::util::process_path(p)?))).filter(|p| p.1.to_lowercase().ends_with(name)).collect()
+    }
+    #[test]
+    fn a_part_of_a_program_is_not_a_game_it_started() {
+        let steam = r"C:\Program Files (x86)\Steam\Steam.exe";
+        assert!(same_program(steam, r"C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe"));
+        assert!(!same_program(steam, r"C:\Program Files (x86)\Steam\steamapps\common\Portal\portal.exe"));
+        assert!(!same_program(steam, r"D:\Other\steamwebhelper.exe"));
+        assert!(!same_program(r"C:\Windows\explorer.exe", r"C:\Windows\System32\notepad.exe"));
+    }
 
     #[test]
     fn a_window_shows_the_icon_it_was_given() {

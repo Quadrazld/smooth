@@ -32,6 +32,9 @@ pub fn is_discord(exe: &str) -> bool {
     exe.rsplit('\\').next().is_some_and(|f| ["discord.exe", "discordptb.exe", "discordcanary.exe"].iter().any(|d| f.eq_ignore_ascii_case(d)))
 }
 
+/// So many things to do, and dates, can be written down.
+const MOST_WRITTEN: usize = 1000;
+
 impl App {
     pub fn show_desktop(&mut self) {
         self.make_way();
@@ -137,13 +140,13 @@ impl App {
                 let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
                 pids.sort_unstable();
                 pids.dedup();
-                let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
+                let failed = pids.into_iter().filter(|p| !wins::end_app(*p)).count();
                 if failed > 0 {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
                 }
             }
             Act::EndProcess(pid) => {
-                if !wins::end_task(pid) {
+                if !wins::end_app(pid) {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
@@ -603,12 +606,23 @@ impl App {
                 Ok(p) => self.act(Act::Url(p.to_string_lossy().into_owned()), at),
                 Err(_) => self.say("Talimat dosyası yazılamadı", "Diskte yer olup olmadığına bak"),
             },
-            Act::FetchPause(hash, pause) => {
-                if let Some(x) = self.st.fetches.iter_mut().find(|f| f.id == hash) {
+            Act::FetchFold(group) => {
+                if !self.st.fetch_shut.remove(&group) {
+                    self.st.fetch_shut.insert(group);
+                }
+                self.dirty |= topic::TIMER;
+            }
+            Act::LeaveScreen(monitor, i) => {
+                let screen = self.st.screen_of(monitor);
+                self.set(|c| c.bar.put(screen, i, smooth_core::config::Seated::Off));
+                self.say("Ada bu ekrandan kaldırıldı", "Ayarlar > Adalar sayfasından geri açabilirsin");
+            }
+            Act::FetchPause(id, pause) => {
+                if let Some(x) = self.st.fetches.iter_mut().find(|f| f.id == id) {
                     (x.paused, x.speed) = (pause, 0);
                     self.dirty |= topic::TIMER;
                 }
-                smooth_platform::clients::pause(hash, pause);
+                smooth_platform::clients::pause(id, pause);
             }
             Act::Fetched(p) => {
                 // A game is not started by this, only shown in Steam.
@@ -965,6 +979,9 @@ impl App {
                 let page = if f == Field::Agenda { self.st.day } else { today };
                 let Some(e) = quickadd::parse(&text, today, page) else { return };
                 let day = e.day;
+                if self.st.todos.len() >= MOST_WRITTEN || self.st.own.len() >= MOST_WRITTEN {
+                    return self.say("Liste dolu", "Yenisi için eskilerden bir kısmını sil");
+                }
                 match (f, e.minutes) {
                     (Field::Todo, None) => {
                         self.st.todos.push(Todo { text: e.title, done: false, day });

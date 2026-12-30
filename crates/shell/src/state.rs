@@ -76,11 +76,8 @@ pub enum Menu {
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
-    Bar,
-    /// That of the bar, with more for the island of batteries.
-    Battery,
-    /// Of the island of prices.
-    Rates,
+    /// Of an island, about the bar as well.
+    Island(smooth_core::config::Island),
     /// All that is due.
     Payments,
     /// One of them, by its name and its day in the table.
@@ -242,6 +239,10 @@ pub enum Act {
     Unfetch(String),
     /// Stop a torrent, or let it go on.
     FetchPause(String, bool),
+    /// Show the downloads of a group, or only its name.
+    FetchFold(String),
+    /// An island is no longer to be on this screen.
+    LeaveScreen(isize, smooth_core::config::Island),
     AskWeather,
     /// Bring what is playing to the front, but never start it.
     Player,
@@ -617,6 +618,20 @@ impl Timer {
 }
 /// So many are kept on the island.
 pub const MOST_FETCHES: usize = 6;
+/// So many that are not complete. Nobody has more, so more are a mistake somewhere.
+pub const MOST_OPEN: usize = 40;
+/// The number of them in words.
+pub fn so_many(n: usize) -> String {
+    if n >= MOST_OPEN {
+        format!("{MOST_OPEN}+")
+    } else {
+        n.to_string()
+    }
+}
+/// Keep the last ones of a list that grows at its end.
+fn latest<T>(v: &mut Vec<T>, most: usize) {
+    v.drain(..v.len().saturating_sub(most));
+}
 /// A download, on its way or arrived.
 pub struct Fetch {
     pub source: smooth_core::clients::Source,
@@ -631,11 +646,33 @@ pub struct Fetch {
     /// Bytes per second, while it runs.
     pub speed: u64,
     pub paused: bool,
+    /// Its turn has not come yet.
+    pub waits: bool,
     pub done: bool,
+    /// How much of a game is in place, and of how much; 0 for all else.
+    pub placed: u64,
+    pub to_place: u64,
+    /// Whether it can be stopped from here.
+    pub stops: bool,
+    /// So often in a row nothing had come when somebody looked.
+    pub still: u8,
+    /// The browser that fetches it, where that can be told: how its app is called here.
+    pub from: Option<String>,
     /// When `bytes` was last looked at.
     pub at: Instant,
 }
 impl Fetch {
+    pub fn runs(&self) -> bool {
+        !self.done && !self.paused && !self.waits
+    }
+    /// What runs comes first, what has arrived last.
+    pub fn rank(&self) -> u8 {
+        match self {
+            f if f.runs() => 0,
+            f if f.done => 3,
+            f => 1 + f.waits as u8,
+        }
+    }
     /// What to call it.
     pub fn name(&self) -> String {
         if !self.title.is_empty() {
@@ -661,12 +698,87 @@ impl State {
     /// The one the island is about: the one that was chosen, or else what still runs, or else the last to arrive.
     pub fn fetch(&self) -> Option<&Fetch> {
         let chosen = self.fetch_chosen.as_ref();
-        self.fetched().find(|f| chosen.is_some_and(|c| *c == f.key())).or_else(|| self.fetched().find(|f| !f.done && !f.paused)).or_else(|| self.fetched().next())
+        self.fetched().find(|f| chosen.is_some_and(|c| *c == f.key())).or_else(|| self.fetched().min_by_key(|f| f.rank()))
+    }
+    /// No list grows for ever, whatever goes wrong with what fills it: this is looked at before every picture. What people have written
+    /// themselves is not among it, that is only not taken in any more.
+    pub fn within_limits(&mut self) {
+        let mut arrived = 0;
+        self.fetches.retain(|f| {
+            arrived += f.done as usize;
+            !f.done || arrived <= MOST_FETCHES
+        });
+        let mut open: Vec<_> = self.fetches.iter().filter(|f| !f.done).map(|f| (f.rank(), f.key())).collect();
+        if open.len() > MOST_OPEN {
+            open.sort_by_key(|f| f.0);
+            let out: HashSet<_> = open.drain(MOST_OPEN..).map(|f| f.1).collect();
+            self.fetches.retain(|f| f.done || !out.contains(&f.key()));
+        }
+        latest(&mut self.added, 50);
+        latest(&mut self.ended, 50);
+        latest(&mut self.ejecting, 32);
+        self.notes.truncate(200);
+        self.results.truncate(200);
+        self.recent.truncate(200);
+        self.tray.truncate(100);
+        self.gauges.truncate(12);
+        self.top.truncate(50);
+        if let Some(a) = &mut self.agents {
+            a.truncate(50);
+        }
+        if self.names.len() > 1000 {
+            let used: HashSet<_> = self.tasks.iter().map(|t| &t.id).chain(self.owner.values()).collect();
+            self.names.retain(|id, _| used.contains(id));
+        }
+    }
+    /// All of them by where they come from, in the order of the list.
+    pub fn fetch_groups(&self) -> Vec<(smooth_core::clients::Source, Option<String>, Vec<&Fetch>)> {
+        let mut out: Vec<(_, _, Vec<&Fetch>)> = vec![];
+        let mut all: Vec<_> = self.fetched().collect();
+        all.sort_by_key(|f| f.rank());
+        for f in all {
+            match out.iter_mut().find(|g| (g.0, &g.1) == (f.source, &f.from)) {
+                Some(g) => g.2.push(f),
+                None => out.push((f.source, f.from.clone(), vec![f])),
+            }
+        }
+        out
+    }
+    /// The app downloads come from, for its name and its picture.
+    pub fn fetch_app(&self, source: smooth_core::clients::Source, from: Option<&str>) -> Option<String> {
+        use smooth_core::clients::Source;
+        let exe = match source {
+            Source::Folder => return from.map(str::to_owned),
+            Source::Steam => "steam.exe",
+            Source::Qbit => "qbittorrent.exe",
+        };
+        let is = |p: &str| p.rsplit(['\\', '/']).next().is_some_and(|f| f.eq_ignore_ascii_case(exe));
+        self.apps.iter().find(|a| is(&a.target)).map(|a| a.id.clone()).or_else(|| self.wins.iter().find(|w| is(&w.exe)).map(|w| w.exe.clone()))
+    }
+    /// Whose download a file on its way is. The folder does not say, but often only one browser is open that names them like that.
+    pub fn fetching_browser(&self, path: &str) -> Option<String> {
+        let firefox = |exe: &str| ["firefox", "zen", "librewolf", "waterfox"].iter().any(|b| os::util::file_stem(exe).to_lowercase().starts_with(b));
+        let part = path.to_lowercase().ends_with(".part");
+        let known = path.to_lowercase().ends_with(".crdownload") || part;
+        let mut all: Vec<_> = self.wins.iter().filter(|w| smooth_core::song::browser(&w.exe) && (!known || firefox(&w.exe) == part)).collect();
+        if let Some(w) = all.iter().copied().find(|w| self.progress.contains_key(&w.hwnd)) {
+            all = vec![w];
+        }
+        all.sort_by_key(|w| w.exe.to_lowercase());
+        all.dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
+        match all[..] {
+            [w] => Some(self.owner.get(&w.hwnd).cloned().unwrap_or_else(|| w.exe.clone())),
+            _ => None,
+        }
     }
     /// How far a download is, from 0 to 1. For the folder only the browser knows, and it says it on its button for all of them together.
     pub fn fetched_part(&self, f: &Fetch) -> Option<f32> {
         use smooth_core::clients::Source;
         if f.done {
+            return None;
+        }
+        // Steam only writes down how much there is when it stops.
+        if f.source == Source::Steam && f.bytes == 0 {
             return None;
         }
         if f.total > 0 {
@@ -917,9 +1029,15 @@ pub struct State {
     pub timer: Option<Timer>,
     /// What is being downloaded and what has arrived, the newest first.
     pub fetches: Vec<Fetch>,
+    /// The groups of them that show only their name.
+    pub fetch_shut: HashSet<String>,
     /// Others see the screen, so no names of files.
     pub fetches_hidden: bool,
     /// The download the island was last turned to.
+    /// It was turned aside and not up or down.
+    pub fetch_aside: bool,
+    /// How the island was turned to it: it goes up and down like the songs that are looked at.
+    pub fetch_turn: smooth_core::queue::Peek,
     pub fetch_chosen: Option<(smooth_core::clients::Source, String)>,
 
     // The interface itself.
@@ -1084,7 +1202,10 @@ impl State {
             recent: vec![],
             timer: None,
             fetches: vec![],
+            fetch_shut: Default::default(),
             fetches_hidden: false,
+            fetch_aside: false,
+            fetch_turn: Default::default(),
             fetch_chosen: None,
             tab: Tab::Stash,
             queue: false,
@@ -1499,5 +1620,36 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+    #[test]
+    fn no_list_grows_for_ever() {
+        let mut st = State::new(Default::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let one = |n: usize, waits, done| Fetch {
+            source: smooth_core::clients::Source::Steam,
+            id: format!("{n}{done}"),
+            title: String::new(),
+            path: String::new(),
+            bytes: 1,
+            total: 2,
+            speed: 0,
+            paused: false,
+            waits,
+            done,
+            placed: 0,
+            to_place: 0,
+            stops: false,
+            still: 0,
+            from: None,
+            at: Instant::now(),
+        };
+        st.fetches = (0..500).map(|n| one(n, n != 499, false)).chain((0..90).map(|n| one(n, false, true))).collect();
+        st.added = (0..500).map(|n| n.to_string()).collect();
+        st.names = (0..5000).map(|n| (n.to_string(), String::new())).collect();
+        st.within_limits();
+        let open = st.fetches.iter().filter(|f| !f.done).count();
+        assert_eq!((open, st.fetches.len() - open, st.added.len(), st.names.len()), (MOST_OPEN, MOST_FETCHES, 50, 0));
+        assert!(st.fetches.iter().any(|f| f.runs()), "what runs is the last to go");
+        assert_eq!(st.added.last().map(String::as_str), Some("499"), "the newest stay");
+        assert_eq!((so_many(3).as_str(), so_many(500).as_str()), ("3", "40+"));
     }
 }

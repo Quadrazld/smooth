@@ -17,12 +17,45 @@ const TOP: usize = 6;
 const LAPS: usize = 10;
 const TRANSPORT: f32 = 44.0;
 /// A download in the list.
-const ROW: f32 = 44.0;
+const ENTRY: f32 = 50.0;
+/// So much more for how far it is put in place.
+const PLACED: f32 = 18.0;
+/// Those that come from the same place are on one card: its name above them, and how many more there are below.
+const GROUP: f32 = 44.0;
+const MORE: f32 = 26.0;
+const APART: f32 = 8.0;
+/// So many of a group are listed.
+const LISTED: usize = 5;
+fn line_height(x: &Fetch) -> f32 {
+    ENTRY + if x.to_place > 0 && !x.done && !x.waits { PLACED } else { 0.0 }
+}
+/// With so many of its downloads.
+fn group_height(all: &[&Fetch], shown: usize) -> f32 {
+    GROUP + all.iter().take(shown).map(|x| line_height(x)).sum::<f32>() + if shown > 0 { 6.0 } else { 0.0 } + if shown > 0 && shown < all.len() { MORE } else { 0.0 }
+}
+fn group_key(source: smooth_core::clients::Source, from: Option<&str>) -> String {
+    format!("{source:?}/{}", from.unwrap_or_default())
+}
+fn group_shown(st: &State, g: &(smooth_core::clients::Source, Option<String>, Vec<&Fetch>)) -> usize {
+    if st.fetch_shut.contains(&group_key(g.0, g.1.as_deref())) {
+        0
+    } else {
+        g.2.len().min(LISTED)
+    }
+}
+fn downloads_height(st: &State) -> f32 {
+    st.fetch_groups().iter().map(|g| group_height(&g.2, group_shown(st, g)) + APART).sum::<f32>() - APART
+}
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
+    let (w, h) = wanted(st, ctx, w, max);
+    // Whatever there is to list, it stays on the screen.
+    (w, h.min(max))
+}
+fn wanted(st: &State, ctx: Ctx, w: &What, max: f32) -> (f32, f32) {
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
@@ -37,7 +70,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
                 300.0,
                 PAD * 2.0 + 30.0 + 56.0 + 36.0 + st.timer.as_ref().map_or(0, |t| t.laps.len().min(LAPS)) as f32 * 28.0 + if st.timer.as_ref().is_some_and(|t| !t.laps.is_empty()) { 10.0 } else { 0.0 },
             ),
-            Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.fetched().count().max(1) as f32 * ROW),
+            Island::Downloads => (380.0, (PAD * 2.0 + 30.0 + downloads_height(st)).min(max)),
             Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 80.0 + st.stats.gpus.len().saturating_sub(1) as f32 * 26.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
@@ -130,23 +163,20 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         Island::Downloads => {
-            title(ui, &mut a, "İndirmeler", "");
-            for x in st.fetched() {
-                let r = a.cut_top(ROW);
-                let mut inner = r.inset(6.0, 4.0);
-                if let Some(p) = st.fetched_part(x) {
-                    fill(ui, r.inset(0.0, 2.0), 10.0, p);
+            let (runs, waits) = st.fetched().fold((0, 0), |n, x| (n.0 + x.runs() as usize, n.1 + (x.waits || x.paused) as usize));
+            let said = [(runs, "iniyor"), (waits, "bekliyor")].iter().filter(|n| n.0 > 0).map(|(n, s)| format!("{} {s}", so_many(*n))).collect::<Vec<_>>().join(" · ");
+            title(ui, &mut a, "İndirmeler", &said);
+            for g in st.fetch_groups() {
+                let mut shown = group_shown(st, &g);
+                while shown > 0 && group_height(&g.2, shown) > a.h {
+                    shown -= 1;
                 }
-                let name = x.name();
-                if x.done {
-                    ui.spot(r, &name, 10.0, Act::Fetched(x.path.clone())).take = st.stashed(&x.path);
+                let high = group_height(&g.2, shown);
+                if high > a.h {
+                    break;
                 }
-                for (glyph, label, act) in fetch_buttons(x) {
-                    let at = inner.cut_right(28.0).center(28.0, 28.0);
-                    ui.icon_button(at, glyph, label, act);
-                }
-                ui.text(&name, inner.cut_top(20.0), 13.0, 600, c.text);
-                ui.text(&fetched(st, x), inner, 11.0, 400, c.dim);
+                group(ui, &g, shown, a.cut_top(high));
+                a.cut_top(APART);
             }
         }
         Island::Gpu => {
@@ -689,6 +719,69 @@ pub fn body(ui: &mut Ui, w: &What) {
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
         }
     }
+}
+
+/// The downloads from one place, on a card of their own. A click on its name folds them away.
+fn group(ui: &mut Ui, (source, from, all): &(smooth_core::clients::Source, Option<String>, Vec<&Fetch>), shown: usize, r: Rect) {
+    use smooth_core::clients::Source;
+    let (st, c) = (ui.st, ui.c);
+    ui.card(r);
+    let mut a = r;
+    let head = a.cut_top(GROUP);
+    let (name, thing) = match source {
+        Source::Steam => ("Steam".into(), "oyun"),
+        Source::Qbit => ("qBittorrent".into(), "torrent"),
+        Source::Folder => (from.as_ref().map_or("Tarayıcı".into(), |a| st.program_name(a)), "dosya"),
+    };
+    let many = format!("{} {thing}", so_many(all.len()));
+    let key = group_key(*source, from.as_deref());
+    let open = !st.fetch_shut.contains(&key);
+    ui.spot(head, &name, 16.0, Act::FetchFold(key)).detail = format!("{many}, {}", if open { "açık" } else { "kapalı" });
+    let mut q = head.inset(14.0, 0.0);
+    super::bar::fetch_logo(ui, st, *source, from.as_deref(), q.cut_left(20.0).center(20.0, 20.0));
+    q.cut_left(10.0);
+    ui.p.icon(if open { g::UP } else { g::DOWN }, q.cut_right(14.0), 11.0, c.dim);
+    q.cut_right(8.0);
+    ui.right(&many, q.cut_right(80.0), 11.5, 400, c.dim);
+    ui.text(&name, q, 13.5, 600, c.text);
+    for x in all.iter().take(shown) {
+        ui.p.fill(rect(a.x + 14.0, a.y, a.w - 28.0, 1.0), 0.0, c.line);
+        download(ui, x, a.cut_top(line_height(x)));
+    }
+    if shown > 0 && shown < all.len() {
+        ui.center(&format!("ve {} tane daha", so_many(all.len() - shown)), a.cut_top(MORE), 11.0, 400, c.dim);
+    }
+}
+/// A download in its group. How much has come fills its place, how much is in place has a line of its own.
+fn download(ui: &mut Ui, x: &Fetch, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    if let Some(p) = st.fetched_part(x) {
+        fill(ui, r.inset(6.0, 3.0), 10.0, p);
+    }
+    let name = x.name();
+    if x.done {
+        ui.spot(r.inset(6.0, 3.0), &name, 10.0, Act::Fetched(x.path.clone())).take = st.stashed(&x.path);
+    }
+    let mut inner = r.inset(14.0, 6.0);
+    if line_height(x) > ENTRY {
+        let mut line = inner.cut_bottom(PLACED - 4.0);
+        let part = part(x.placed, x.to_place).min(1.0);
+        ui.right(&percent(part), line.cut_right(34.0), 10.5, 400, c.dim);
+        ui.text("Kurulan", line.cut_left(50.0), 10.5, 400, c.dim);
+        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+        ui.p.fill(bar, 2.0, c.track);
+        if part > 0.0 {
+            ui.p.fill(rect(bar.x, bar.y, (bar.w * part).max(4.0), bar.h), 2.0, c.good);
+        }
+        inner.cut_bottom(4.0);
+    }
+    for (glyph, label, act) in fetch_buttons(x) {
+        let at = inner.cut_right(28.0).center(28.0, 28.0);
+        ui.icon_button(at, glyph, label, act).tip = Some(label.into());
+    }
+    inner.cut_right(6.0);
+    ui.text(&name, inner.cut_top(20.0), 13.0, 600, if x.waits { c.dim } else { c.text });
+    ui.text(&fetched_fully(st, x), inner, 11.0, 400, c.dim);
 }
 
 #[cfg(test)]

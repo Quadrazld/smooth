@@ -32,7 +32,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     // It is there only while it runs, so nobody has to choose it before. Its place is beside the pill.
     // Downloads are like that too.
-    let guests: Vec<Island> = [Island::Timer, Island::Downloads].into_iter().filter(|g| !order.contains(g)).collect();
+    let guests: Vec<Island> = [Island::Timer, Island::Downloads].into_iter().filter(|g| st.cfg.bar.visits(screen, *g)).collect();
     if let Some(n) = order.iter().position(|i| *i == Island::Pill) {
         for (at, g) in guests.iter().enumerate() {
             order.insert(n + 1 + at, *g);
@@ -71,7 +71,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
     // Islands at the edges are not part of the row.
     let pin = |i: Island| st.cfg.bar.pin_for(screen, if guests.contains(&i) { Island::Pill } else { i });
-    let last = items.iter().rposition(|i| i.kind == Island::ShowDesktop || pin(i.kind).is_none());
+    // One that comes and goes by itself does not count, or the button would leave its corner and return with every download.
+    let last = items.iter().rposition(|i| i.kind == Island::ShowDesktop || pin(i.kind).is_none() && !i.kind.visits());
     let corner = last.filter(|n| items[*n].kind == Island::ShowDesktop && pin(Island::ShowDesktop) != Some(Pin::Left)).map(|n| items.remove(n));
     let corner = corner.map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
     // Islands can sit at the edges, leaving the middle free; the rest stay in a row in the middle.
@@ -293,6 +294,37 @@ mod tests {
         let v = there(&st, &mut ctx);
         let at = |i| v.iter().position(|x| *x == i).unwrap();
         assert_eq!(at(Island::Timer), at(Island::Pill) + 1);
+    }
+    #[test]
+    fn a_download_does_not_call_the_button_out_of_its_corner() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.order.extend([Island::ShowDesktop, Island::Downloads]);
+        let button = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).into_iter().find(|i| i.0 == Island::ShowDesktop).unwrap().1;
+        let before = button(&st, &mut ctx);
+        let source = smooth_core::clients::Source::Folder;
+        let at = std::time::Instant::now();
+        st.fetches.push(crate::state::Fetch {
+            source,
+            id: "a".into(),
+            title: "a".into(),
+            path: "a".into(),
+            bytes: 1,
+            total: 2,
+            speed: 0,
+            paused: false,
+            waits: false,
+            done: false,
+            placed: 0,
+            to_place: 0,
+            stops: false,
+            still: 0,
+            from: None,
+            at,
+        });
+        let all = islands(&st, &sh, &mut ctx, None);
+        assert!(all.iter().any(|i| i.0 == Island::Downloads));
+        assert_eq!(button(&st, &mut ctx), before);
     }
     #[test]
     fn every_island_can_sit_anywhere_on_every_screen() {

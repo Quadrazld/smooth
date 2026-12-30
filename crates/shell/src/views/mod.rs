@@ -158,14 +158,27 @@ pub fn change(old: &Key, new: &Key) -> Change {
 /// One song in the pill after another: they lie side by side and pass by.
 pub fn passes(old: &Key, new: &Key) -> bool {
     let song = |k: &Key| k.shell.starts_with("m\n");
-    song(old) && song(new)
+    song(old) && song(new) || turned(old, new).is_some()
+}
+/// The island of downloads was turned to another one, by so many: aside, or up and down.
+fn turned(old: &Key, new: &Key) -> Option<(i32, i32)> {
+    let read = |k: &Key| {
+        let mut parts = k.shell.strip_prefix("f\n")?.split('\n');
+        Some((parts.next()?.parse::<i32>().ok()?, parts.next()? == "aside"))
+    };
+    let ((was, _), (now, aside)) = (read(old)?, read(new)?);
+    let by = now.wrapping_sub(was);
+    (by != 0).then_some(if aside { (by, 0) } else { (0, by) })
 }
 
-/// Only the look at the songs around it has moved, by so many: they lie above each other.
-pub fn peeks(old: &Key, new: &Key) -> Option<i32> {
+/// Which way the next page lies, where the page itself tells: songs that are only looked at lie above each other, so many up or down.
+pub fn peeks(old: &Key, new: &Key) -> Option<(i32, i32)> {
+    if let Some(by) = turned(old, new) {
+        return Some(by);
+    }
     let read = |k: &Key| k.shell.strip_prefix("m\n")?.split_once('\n').and_then(|(by, t)| Some((by.parse::<i32>().ok()?, t.to_string())));
     let (a, b) = (read(old)?, read(new)?);
-    (a.1 == b.1 && a.0 != b.0).then(|| b.0 - a.0)
+    (a.1 == b.1 && a.0 != b.0).then(|| (0, b.0 - a.0))
 }
 
 pub fn key(st: &State, w: &What) -> Key {
@@ -180,6 +193,7 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
+        What::Island(I::Downloads) => (format!("f\n{}\n{}\n{:?}", st.fetch_turn.by, if st.fetch_aside { "aside" } else { "" }, st.fetch().map(Fetch::key)), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         // Another song begins at the top of its words again.
@@ -325,6 +339,19 @@ mod tests {
     #[test]
     fn a_menu_hears_of_pictures_that_come_after_it_opened() {
         assert_ne!(topics(&What::Menu(Menu::App("Brave".into()))) & topic::ICONS, 0);
+    }
+    #[test]
+    fn downloads_pass_by_only_when_they_are_turned() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let w = What::Island(smooth_core::config::Island::Downloads);
+        let was = key(&st, &w);
+        st.fetch_turn.turn(1);
+        let next = key(&st, &w);
+        assert!(passes(&was, &next) && change(&was, &next) == Change::Page);
+        assert_eq!((peeks(&was, &next), peeks(&next, &was)), (Some((0, 1)), Some((0, -1))));
+        (st.fetch_aside, st.fetch_turn) = (true, Default::default());
+        assert_eq!(peeks(&next, &key(&st, &w)), Some((-1, 0)));
     }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {

@@ -1125,7 +1125,7 @@ impl Surface {
     /// The page that has just come lies beside `was`, on the side it was asked for. The belt goes there from wherever it is, as fast
     /// as it moves, so turning again and again, or back, is one movement.
     /// `peeks`: it goes up or down instead, for a look at other songs.
-    fn pass(&mut self, cx: &Cx, was: &Page, peeks: Option<i32>) -> Result<()> {
+    fn pass(&mut self, cx: &Cx, was: &Page, peeks: Option<(i32, i32)>) -> Result<()> {
         let c = &cx.gfx.compositor;
         if self.belt.is_none() {
             let set = c.CreatePropertySet()?;
@@ -1148,7 +1148,7 @@ impl Surface {
         lay(was, *at)?;
         let size = (was.size.w.max(self.page.size.w), was.size.h.max(self.page.size.h));
         match peeks {
-            Some(by) => at.1 += size.1 * by.signum() as f32,
+            Some((x, y)) => (at.0, at.1) = (at.0 + size.0 * x.signum() as f32, at.1 + size.1 * y.signum() as f32),
             None if cx.st.way() == smooth_core::song::Turn::Next => at.0 += size.0,
             None => at.0 -= size.0,
         }
