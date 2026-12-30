@@ -22,7 +22,7 @@ those who use Smooth: what they will notice, in plain words.
 - İstersen Smooth açıldığından beri Aeri'de çalan şarkılar da kumandada görünür. Başlangıçta kapalıdır.
 - Bir bildirime basınca uygulamanın kendisi değil, bildirimin geldiği sohbet ya da sayfa açılır (uygulama destekliyorsa).
 - Uygulama simgelerinde okunmamış sayısı ve kopyalama ya da indirme ilerlemesi görünür. Ayarlardan kapatılır.
-- İndirme adası: İndirme başlayınca müzik adasının yanında çıkar; ne kadar indiğini ve hızını gösterir. Biten dosya orada bekler: tıklayınca açılır, adadan çekip başka bir pencereye bırakabilirsin. Birden fazlaysa basınca liste açılır.
+- İndirme adası: İndirme başlayınca müzik adasının yanında çıkar; yüzde ilerledikçe içi dolar, hız ve süren indirme sayısı görünür. Yukarı aşağı çekerek (ya da tekerlekle) indirmeler arasında geçilir, seçtiğin orada kalır. Tarayıcıların yanında Steam ve qBittorrent indirmeleri de gelir; qBittorrent adadan durdurulup sürdürülür (Web Arayüzü açık ve bu bilgisayardan kimlik sormuyor olmalı). Biten dosya orada bekler: tıklayınca açılır, adadan çekip başka bir pencereye bırakabilirsin.
 - Ekran kartı adası: yük, bellek ya da sıcaklık. Ayarlar > Adalar'dan eklenir.
 - Piller saatin yanında: kulaklık, fare ve telefon saatin adasında halka ya da pil olarak durur, şarja göre yeşil, turuncu ve kırmızı olur. Ayarlar > Adalar'dan seçilir; açıkken ayrı pil adası çıkmaz.
 - Pano listesindeki bir resmin içindeki yazı, resmi seçince çıkan Yazıyı kopyala düğmesiyle kopyalanabilir; resim bilgisayardan çıkmaz. Kopyalanan bir link kare kod olarak gösterilip telefonla okutulabilir.

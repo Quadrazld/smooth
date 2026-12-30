@@ -288,10 +288,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "downloads" | "downloads-done" | "downloads-widget" => {
-            let one = |name: &str, bytes, done| Fetch { path: format!(r"C:\Downloads\{name}"), bytes, speed: if done { 0 } else { 2_400_000 }, done, at: Instant::now() };
+            let one = |name: &str, bytes, done| Fetch { source: smooth_core::clients::Source::Folder, id: name.into(), title: String::new(), path: format!(r"C:\Downloads\{name}"), bytes, total: 0, speed: if done { 0 } else { 2_400_000 }, paused: false, done, at: Instant::now() };
             st.fetches = vec![one("kurulum.exe", 84_000_000, true), one("rapor-2026.pdf", 1_300_000, true)];
             if name != "downloads-done" {
-                st.fetches.insert(0, one("film.mkv.part", 512_000_000, false));
+                let torrent = Fetch { source: smooth_core::clients::Source::Qbit, total: 1_400_000_000, title: "Bir Film 2160p".into(), ..one("film", 512_000_000, false) };
+                st.fetches.insert(0, one("arsiv.zip.part", 40_000_000, false));
+                st.fetches.insert(0, torrent);
             }
             if name == "downloads-widget" {
                 What::Widget(Island::Downloads)

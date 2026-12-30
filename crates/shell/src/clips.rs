@@ -112,11 +112,12 @@ impl App {
     }
     /// A download has started, gone or arrived.
     pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
+        use smooth_core::clients::Source;
         use smooth_platform::downloads::Download;
         if !self.st.cfg.alerts.downloads {
             return;
         }
-        let fetch = |path, bytes, done| Fetch { path, bytes, speed: 0, done, at: Instant::now() };
+        let fetch = |path: String, bytes, done| Fetch { source: Source::Folder, id: path.clone(), title: String::new(), path, bytes, total: 0, speed: 0, paused: false, done, at: Instant::now() };
         match d {
             Download::Running(path) => {
                 self.st.fetches.retain(|f| f.path != path);
@@ -131,22 +132,60 @@ impl App {
                 }
             }
             Download::Done { path, bytes } => {
+                // The program that downloads it has already told.
+                if self.st.fetches.iter().any(|f| f.done && f.path == path) {
+                    return;
+                }
                 // Only what is in the list can be dragged out of it.
                 if self.st.cfg.feeds.clipboard {
                     self.keep(StashKind::Files(vec![path.clone()]));
                 }
                 self.st.fetches.retain(|f| f.path != path);
                 self.st.fetches.insert(0, fetch(path, bytes, true));
-                self.st.fetches.truncate(MOST_FETCHES);
+                self.st.fetches.truncate(MOST_FETCHES * 2);
             }
         }
+        self.st.fetches_hidden = self.seen_by_others();
+        self.dirty |= topic::TIMER;
+    }
+    /// What qBittorrent and Steam are busy with, and what they have just finished.
+    pub fn clients(&mut self, all: Vec<smooth_core::clients::Item>) {
+        use smooth_core::clients::Source;
+        if !self.st.cfg.alerts.downloads {
+            return;
+        }
+        let there = |f: &Fetch| all.iter().any(|i| i.source == f.source && i.id == f.id);
+        self.st.fetches.retain(|f| f.done || f.source == Source::Folder || there(f));
+        for i in &all {
+            let n = self.st.fetches.iter().position(|f| f.source == i.source && f.id == i.id);
+            if i.done {
+                if n.is_some_and(|n| self.st.fetches[n].done) {
+                    continue;
+                }
+                if i.source == Source::Qbit && self.st.cfg.feeds.clipboard && !i.path.is_empty() {
+                    self.keep(StashKind::Files(vec![i.path.clone()]));
+                }
+                self.st.fetches.retain(|f| f.path != i.path);
+            }
+            let fetch = Fetch { source: i.source, id: i.id.clone(), title: i.name.clone(), path: i.path.clone(), bytes: i.bytes, total: i.total, speed: i.speed, paused: i.paused, done: i.done, at: Instant::now() };
+            match self.st.fetches.iter().position(|f| f.source == i.source && f.id == i.id) {
+                Some(n) if !i.done => self.st.fetches[n] = fetch,
+                _ => self.st.fetches.insert(0, fetch),
+            }
+        }
+        // Only so many of those that have arrived are kept.
+        let mut arrived = 0;
+        self.st.fetches.retain(|f| {
+            arrived += f.done as usize;
+            !f.done || arrived <= MOST_FETCHES
+        });
         self.st.fetches_hidden = self.seen_by_others();
         self.dirty |= topic::TIMER;
     }
     /// Look how far the running ones are.
     pub fn look_at_fetches(&mut self) {
         let mut any = false;
-        for f in self.st.fetches.iter_mut().filter(|f| !f.done) {
+        for f in self.st.fetches.iter_mut().filter(|f| !f.done && f.source == smooth_core::clients::Source::Folder) {
             let past = f.at.elapsed().as_secs_f64();
             if past < 0.9 {
                 continue;

@@ -603,7 +603,19 @@ impl App {
                 Ok(p) => self.act(Act::Url(p.to_string_lossy().into_owned()), at),
                 Err(_) => self.say("Talimat dosyası yazılamadı", "Diskte yer olup olmadığına bak"),
             },
+            Act::FetchPause(hash, pause) => {
+                if let Some(x) = self.st.fetches.iter_mut().find(|f| f.id == hash) {
+                    (x.paused, x.speed) = (pause, 0);
+                    self.dirty |= topic::TIMER;
+                }
+                smooth_platform::clients::pause(hash, pause);
+            }
             Act::Fetched(p) => {
+                // A game is not started by this, only shown in Steam.
+                if let Some(id) = self.st.fetches.iter().find(|f| f.path == p && f.source == smooth_core::clients::Source::Steam).map(|f| f.id.clone()) {
+                    self.act(Act::Unfetch(p), at);
+                    return self.act(Act::Url(format!("steam://nav/games/details/{id}")), at);
+                }
                 let act = if smooth_core::downloads::starts_something(&p) { Act::Reveal(p.clone()) } else { Act::Url(p.clone()) };
                 self.act(Act::Unfetch(p), at);
                 self.act(act, at);

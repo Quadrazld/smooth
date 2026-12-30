@@ -11,6 +11,7 @@ pub mod clipboard;
 mod counters;
 pub mod discord;
 pub mod door;
+pub mod clients;
 pub mod downloads;
 pub mod drives;
 pub mod files;

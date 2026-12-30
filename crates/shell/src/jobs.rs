@@ -51,6 +51,7 @@ pub enum Msg {
     /// The numbers on apps from the Store.
     Numbers(os::badges::Numbers),
     Downloaded(os::downloads::Download),
+    Clients(Vec<smooth_core::clients::Item>),
     /// The words in a picture.
     Words(Result<String, String>),
     /// The drives that can be pulled out.

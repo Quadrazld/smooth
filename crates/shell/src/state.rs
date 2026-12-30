@@ -240,6 +240,8 @@ pub enum Act {
     Fetched(String),
     /// Take it off without opening; with no path, all that have arrived.
     Unfetch(String),
+    /// Stop a torrent, or let it go on.
+    FetchPause(String, bool),
     AskWeather,
     /// Bring what is playing to the front, but never start it.
     Player,
@@ -617,10 +619,18 @@ impl Timer {
 pub const MOST_FETCHES: usize = 6;
 /// A download, on its way or arrived.
 pub struct Fetch {
+    pub source: smooth_core::clients::Source,
+    /// What tells it from the others of its source.
+    pub id: String,
+    /// The name the source gives it; the folder gives none.
+    pub title: String,
     pub path: String,
     pub bytes: u64,
+    /// 0 if nobody knows.
+    pub total: u64,
     /// Bytes per second, while it runs.
     pub speed: u64,
+    pub paused: bool,
     pub done: bool,
     /// When `bytes` was last looked at.
     pub at: Instant,
@@ -628,27 +638,44 @@ pub struct Fetch {
 impl Fetch {
     /// What to call it.
     pub fn name(&self) -> String {
+        if !self.title.is_empty() {
+            return self.title.clone();
+        }
         let name = std::path::Path::new(&self.path).file_name().unwrap_or_default().to_string_lossy().into_owned();
         if self.done {
             return name;
         }
         smooth_core::downloads::coming(&name).map_or_else(|| "İndiriliyor".into(), str::to_owned)
     }
+    pub fn key(&self) -> (smooth_core::clients::Source, String) {
+        (self.source, self.id.clone())
+    }
 }
 impl State {
-    /// The one the island is about: what still runs, or else the last to arrive.
-    pub fn fetch(&self) -> Option<&Fetch> {
-        if self.fetches_hidden {
-            return None;
-        }
-        self.fetches.iter().find(|f| !f.done).or_else(|| self.fetches.first())
+    /// All that there is to show. A torrent that also lies in the folder is told of once.
+    pub fn fetched(&self) -> impl Iterator<Item = &Fetch> {
+        use smooth_core::clients::Source;
+        let twice = |f: &Fetch| f.source == Source::Folder && !f.done && self.fetches.iter().any(|o| o.source == Source::Qbit && o.title == f.name());
+        self.fetches.iter().filter(move |f| !self.fetches_hidden && !twice(f))
     }
-    /// How far the download is. Only the browser knows, and it says it on its button for all of them together.
-    pub fn fetched_part(&self) -> Option<u8> {
-        if self.fetches.iter().filter(|f| !f.done).count() != 1 {
+    /// The one the island is about: the one that was chosen, or else what still runs, or else the last to arrive.
+    pub fn fetch(&self) -> Option<&Fetch> {
+        let chosen = self.fetch_chosen.as_ref();
+        self.fetched().find(|f| chosen.is_some_and(|c| *c == f.key())).or_else(|| self.fetched().find(|f| !f.done && !f.paused)).or_else(|| self.fetched().next())
+    }
+    /// How far a download is, from 0 to 1. For the folder only the browser knows, and it says it on its button for all of them together.
+    pub fn fetched_part(&self, f: &Fetch) -> Option<f32> {
+        use smooth_core::clients::Source;
+        if f.done {
             return None;
         }
-        self.wins.iter().filter(|w| smooth_core::song::browser(&w.exe)).find_map(|w| self.progress.get(&w.hwnd)).map(|p| p.percent.min(100))
+        if f.total > 0 {
+            return Some((f.bytes as f32 / f.total as f32).min(1.0));
+        }
+        if f.source != Source::Folder || self.fetches.iter().filter(|f| !f.done && f.source == Source::Folder).count() != 1 {
+            return None;
+        }
+        self.wins.iter().filter(|w| smooth_core::song::browser(&w.exe)).find_map(|w| self.progress.get(&w.hwnd)).map(|p| p.percent.min(100) as f32 / 100.0)
     }
     /// The entry of a file in the list of what was copied; only from there can it be dragged away.
     pub fn stashed(&self, path: &str) -> Option<u64> {
@@ -892,6 +919,8 @@ pub struct State {
     pub fetches: Vec<Fetch>,
     /// Others see the screen, so no names of files.
     pub fetches_hidden: bool,
+    /// The download the island was last turned to.
+    pub fetch_chosen: Option<(smooth_core::clients::Source, String)>,
 
     // The interface itself.
     pub tab: Tab,
@@ -1056,6 +1085,7 @@ impl State {
             timer: None,
             fetches: vec![],
             fetches_hidden: false,
+            fetch_chosen: None,
             tab: Tab::Stash,
             queue: false,
             on_lists: false,

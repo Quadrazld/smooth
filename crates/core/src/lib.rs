@@ -14,6 +14,7 @@ pub mod date;
 pub mod diary;
 pub mod discord;
 pub mod door;
+pub mod clients;
 pub mod downloads;
 pub mod edit;
 pub mod feeds;

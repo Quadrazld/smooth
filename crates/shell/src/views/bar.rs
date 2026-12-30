@@ -199,7 +199,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Timer => st.timer.as_ref().map(|t| (t.name().into(), Act::Toggle(What::Widget(i)))),
         Island::Gpu => w("Ekran kartı"),
         // A single file that has arrived is opened right away; otherwise there is the list.
-        Island::Downloads => st.fetch().map(|x| (x.name(), if x.done && st.fetches.len() == 1 { Act::Fetched(x.path.clone()) } else { Act::Toggle(What::Widget(i)) })),
+        Island::Downloads => st.fetch().map(|x| (x.name(), if x.done && st.fetched().count() == 1 { Act::Fetched(x.path.clone()) } else { Act::Toggle(What::Widget(i)) })),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
@@ -294,50 +294,83 @@ pub fn fetched(st: &State, x: &Fetch) -> String {
         return format!("İndirildi · {}", bytes(x.bytes));
     }
     let mut all = vec![];
-    if let Some(p) = st.fetched_part() {
-        all.push(smooth_core::i18n::percent(p as u32));
+    if x.paused {
+        all.push("Durduruldu".into());
+    }
+    if let Some(p) = st.fetched_part(x) {
+        all.push(smooth_core::i18n::percent((p * 100.0) as u32));
     }
     all.push(bytes(x.bytes));
-    if x.speed > 0 {
+    if x.speed > 0 && !x.paused {
         all.push(speed(x.speed as f64));
     }
     all.join(" · ")
+}
+/// The part of a download that is there, as colour that fills the shape from the left.
+pub fn fill(ui: &mut Ui, r: Rect, round: f32, part: f32) {
+    ui.p.clip(rect(r.x, r.y, r.w * part, r.h));
+    ui.p.fill(r, round, ui.c.accent.alpha(0.28));
+    ui.p.unclip();
+}
+/// What can be done with a download, from the right: the signs and what they do.
+pub fn fetch_buttons(x: &Fetch) -> Vec<(char, &'static str, Act)> {
+    use smooth_core::clients::Source;
+    if x.done {
+        let gone = (g::CLOSE, "Kaldır", Act::Unfetch(x.path.clone()));
+        return vec![gone, (g::FOLDER, "Klasörde göster", Act::Reveal(x.path.clone()))];
+    }
+    match x.source {
+        Source::Qbit if x.paused => vec![(g::PLAY, "Sürdür", Act::FetchPause(x.id.clone(), false))],
+        Source::Qbit => vec![(g::PAUSE, "Duraklat", Act::FetchPause(x.id.clone(), true))],
+        // Steam lets nobody else stop it.
+        Source::Steam => vec![(g::OPEN, "Steam'de aç", Act::Url("steam://open/downloads".into()))],
+        Source::Folder => vec![],
+    }
 }
 /// Without a download the island has no width and is not there.
 fn downloads(f: &mut Flow, st: &State) {
     let Some(x) = st.fetch() else { return };
     let c = f.c;
-    let part = st.fetched_part();
+    if let Some(p) = st.fetched_part(x) {
+        f.add(0.0, |ui, _| {
+            let a = ui.p.area();
+            fill(ui, a, a.h / 2.0, p);
+        });
+    }
     f.gap(9.0);
     f.add(24.0, |ui, r| {
         if x.done {
             ui.p.icon(g::CHECK, r, 16.0, c.good);
         } else {
-            if let Some(p) = part {
-                ui.p.ring(r.cx(), r.cy(), 10.5, 2.5, p as f32 / 100.0, c.accent, c.track);
-            }
-            ui.p.icon(g::DOWNLOAD, r, if part.is_some() { 10.0 } else { 16.0 }, c.accent);
+            ui.p.icon(if x.paused { g::PAUSE } else { g::DOWNLOAD }, r, 16.0, c.accent);
         }
     });
     f.gap(8.0);
     let name = x.name();
-    let more = st.fetches.len() - 1;
-    let below = fetched(st, x) + &if more > 0 { format!(" · +{more}") } else { String::new() };
+    let below = fetched(st, x);
     let wide = |s: &str, size, weight| f.sh.measure(s, size, weight, None).0.ceil() + 1.0;
     // Wide enough for the figures, so that the island does not twitch with every one.
-    let w = wide(&name, 13.0, 600).min(170.0).max(wide(&below, 10.5, 400)).max(128.0);
+    let w = wide(&name, 13.0, 600).min(170.0).max(wide(&below, 10.5, 400)).max(150.0);
     f.add(w, |ui, r| {
         ui.text(&name, rect(r.x, r.y + 4.0, r.w, 18.0), 13.0, 600, c.text);
         ui.text(&below, rect(r.x, r.y + 21.0, r.w, 14.0), 10.5, 400, c.dim);
     });
-    if x.done {
+    // How many are under way, without opening anything.
+    let running = st.fetched().filter(|f| !f.done && !f.paused).count();
+    if running > 1 || running == 1 && x.done {
         f.gap(6.0);
-        let mut button = |glyph, label: &str, act: Act| f.add(28.0, |ui, r| ui.icon_button(r.center(28.0, 28.0), glyph, label, act).tip = Some(label.into()));
-        button(g::FOLDER, "Klasörde göster", Act::Reveal(x.path.clone()));
-        button(g::CLOSE, "Kaldır", Act::Unfetch(String::new()));
+        f.add(18.0, |ui, r| {
+            ui.p.circle(r.cx(), r.cy(), 9.0, c.accent);
+            ui.center(&running.to_string(), r, 11.0, 700, c.on_accent);
+        });
+    }
+    let buttons = fetch_buttons(x);
+    f.gap(if buttons.is_empty() { 12.0 } else { 6.0 });
+    for (glyph, label, act) in buttons.iter().rev() {
+        f.add(28.0, |ui, r| ui.icon_button(r.center(28.0, 28.0), *glyph, label, act.clone()).tip = Some((*label).into()));
+    }
+    if !buttons.is_empty() {
         f.gap(6.0);
-    } else {
-        f.gap(12.0);
     }
 }
 /// What runs: how far it is, the time, and what can be done with it. Without a timer the island has no width and is not there.

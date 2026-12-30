@@ -650,6 +650,7 @@ impl App {
         os::privacy::watch(a.link.post(Msg::InUse));
         if a.st.cfg.alerts.downloads {
             os::downloads::watch(a.link.post(Msg::Downloaded));
+            os::clients::watch(a.link.post(Msg::Clients));
         }
         jobs::drives(&a.link);
         os::night::watch(a.link.post(Msg::Night));
@@ -1720,7 +1721,7 @@ impl App {
             let part = left.subsec_millis() as u64;
             let ms = if self.st.timer.as_ref().is_some_and(Timer::counts_up) { 1002 - part } else { part + 2 };
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing || self.st.fetches.iter().any(|f| !f.done) {
+        } else if home && playing || self.st.fetches.iter().any(|f| !f.done && f.source == smooth_core::clients::Source::Folder) {
             self.after(Tick::Second, 1000);
         }
         self.follow_words(home, playing);
@@ -2482,6 +2483,7 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::Downloaded(d) => self.downloaded(d),
+            Msg::Clients(all) => self.clients(all),
             Msg::Words(found) => self.words(found),
             Msg::Drives(d) => {
                 if st.drives != d {
@@ -4027,7 +4029,7 @@ impl App {
             }
             tray::Event::Progress(all) => {
                 self.st.progress = all;
-                self.dirty |= topic::APPS;
+                self.dirty |= topic::APPS | if self.st.fetches.is_empty() { 0 } else { topic::TIMER };
             }
             tray::Event::Balloon { hwnd, title, body } => {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
@@ -4315,10 +4317,12 @@ impl App {
         }
         if was.alerts.downloads != now.alerts.downloads {
             os::downloads::stop();
+            os::clients::stop();
             self.st.fetches.clear();
             self.dirty |= topic::TIMER;
             if now.alerts.downloads {
                 os::downloads::watch(self.link.post(Msg::Downloaded));
+                os::clients::watch(self.link.post(Msg::Clients));
             }
         }
         if was.alerts.agents != now.alerts.agents {

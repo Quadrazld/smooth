@@ -37,7 +37,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
                 300.0,
                 PAD * 2.0 + 30.0 + 56.0 + 36.0 + st.timer.as_ref().map_or(0, |t| t.laps.len().min(LAPS)) as f32 * 28.0 + if st.timer.as_ref().is_some_and(|t| !t.laps.is_empty()) { 10.0 } else { 0.0 },
             ),
-            Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.fetches.len().max(1) as f32 * ROW),
+            Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.fetched().count().max(1) as f32 * ROW),
             Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 80.0 + st.stats.gpus.len().saturating_sub(1) as f32 * 26.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
@@ -131,17 +131,19 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Downloads => {
             title(ui, &mut a, "İndirmeler", "");
-            for x in &st.fetches {
+            for x in st.fetched() {
                 let r = a.cut_top(ROW);
                 let mut inner = r.inset(6.0, 4.0);
+                if let Some(p) = st.fetched_part(x) {
+                    fill(ui, r.inset(0.0, 2.0), 10.0, p);
+                }
                 let name = x.name();
                 if x.done {
-                    let s = ui.spot(r, &name, 10.0, Act::Fetched(x.path.clone()));
-                    s.take = st.stashed(&x.path);
-                    let close = inner.cut_right(28.0).center(28.0, 28.0);
-                    ui.icon_button(close, g::CLOSE, "Kaldır", Act::Unfetch(x.path.clone()));
-                    let folder = inner.cut_right(28.0).center(28.0, 28.0);
-                    ui.icon_button(folder, g::FOLDER, "Klasörde göster", Act::Reveal(x.path.clone()));
+                    ui.spot(r, &name, 10.0, Act::Fetched(x.path.clone())).take = st.stashed(&x.path);
+                }
+                for (glyph, label, act) in fetch_buttons(x) {
+                    let at = inner.cut_right(28.0).center(28.0, 28.0);
+                    ui.icon_button(at, glyph, label, act);
                 }
                 ui.text(&name, inner.cut_top(20.0), 13.0, 600, c.text);
                 ui.text(&fetched(st, x), inner, 11.0, 400, c.dim);
