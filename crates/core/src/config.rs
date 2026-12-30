@@ -716,6 +716,7 @@ pub struct LightsCfg {
     /// The card whose lights the button on the bar turns; empty for all of them.
     pub dial: String,
     pub cards: Vec<Card>,
+    pub merged: Vec<crate::hue::Merged>,
 }
 /// A room, a zone or a light of Govee; `hue::ALL` is the card for all of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -736,6 +737,40 @@ impl LightsCfg {
             } else if self.cards.len() < Self::MOST {
                 self.cards.push(Card { id: id.into(), name: name.into(), hidden: false });
             }
+        }
+    }
+    /// Put lights together, at the top, or change what was put together before. Fewer than two are not worth it.
+    pub fn merge(&mut self, mut m: crate::hue::Merged) {
+        m.of.truncate(Self::MOST);
+        m.name = m.name.trim().chars().take(64).collect();
+        if m.name.is_empty() {
+            m.name = "Birleşik ışıklar".into();
+        }
+        let known = self.merged.iter().position(|x| x.id == m.id);
+        if m.of.len() < 2 || known.is_none() && self.merged.len() >= 16 {
+            return;
+        }
+        if known.is_none() {
+            m.id = (1..).map(|n| format!("merged-{n}")).find(|id| !self.merged.iter().any(|x| x.id == *id)).unwrap_or_default();
+        }
+        // The button on the bar goes on turning what it did.
+        if m.whole.contains(&self.dial) {
+            self.dial = m.id.clone();
+        }
+        if !self.cards.iter().any(|c| c.id == m.id) {
+            self.cards.insert(0, Card { id: m.id.clone(), ..Default::default() });
+        }
+        self.learn([(m.id.as_str(), m.name.as_str())].into_iter());
+        match known {
+            Some(n) => self.merged[n] = m,
+            None => self.merged.push(m),
+        }
+    }
+    pub fn split(&mut self, id: &str) {
+        self.merged.retain(|m| m.id != id);
+        self.cards.retain(|c| c.id != id);
+        if self.dial == id {
+            self.dial.clear();
         }
     }
     pub fn dialled(&self) -> &str {
@@ -1419,6 +1454,21 @@ mod tests {
         assert_eq!([l.place("b"), l.place("all"), l.place("a"), l.place("x")], [Some(0), Some(1), None, Some(usize::MAX)]);
         (0..100).for_each(|n| l.learn([(n.to_string().as_str(), "x")].into_iter()));
         assert_eq!(l.cards.len(), 64);
+    }
+    #[test]
+    fn lights_are_put_together_and_apart() {
+        use crate::hue::Merged;
+        let of = |ids: &[&str]| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        let mut l = Config::parse("[lights]\ndial = \"b\"\ncards = [{ id = \"a\", name = \"Oda\" }]\n").lights;
+        l.merge(Merged { name: "Tek".into(), of: of(&["a"]), ..Default::default() });
+        assert!(l.merged.is_empty(), "one light alone is nothing to put together");
+        l.merge(Merged { name: " B odası ".into(), of: of(&["x", "b"]), whole: of(&["b"]), ..Default::default() });
+        assert_eq!((l.dialled(), l.place("merged-1"), l.place("a"), l.cards[0].name.as_str()), ("merged-1", Some(0), Some(1), "B odası"));
+        l.merge(Merged { id: "merged-1".into(), name: String::new(), of: of(&["x", "y"]), ..Default::default() });
+        l.merge(Merged { name: "C".into(), of: of(&["p", "q"]), ..Default::default() });
+        assert_eq!(l.merged.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect::<Vec<_>>(), [("merged-1", "Birleşik ışıklar"), ("merged-2", "C")]);
+        l.split("merged-1");
+        assert_eq!((l.dialled(), l.merged.len(), l.cards.len()), (crate::hue::ALL, 1, 2));
     }
     #[test]
     fn values_are_clamped() {

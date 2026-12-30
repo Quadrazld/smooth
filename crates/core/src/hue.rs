@@ -389,6 +389,74 @@ pub fn spread<'a>(mut groups: impl Iterator<Item = &'a Group>, t: &Target, c: Ch
     }
 }
 
+/// Lights the user put together under a name, of whatever maker. Neither the bridge nor Govee knows of it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Merged {
+    pub id: String,
+    pub name: String,
+    /// The ids of its lights; one of Govee is a group without lights.
+    pub of: Vec<String>,
+    /// The cards that had nothing else in them when it was made, for the settings, which do not see the lights.
+    pub whole: Vec<String>,
+}
+/// Every light once, with the room it is in; with a zone only if it is in no room.
+pub fn singles<'a>(groups: impl Iterator<Item = &'a Group>) -> Vec<(&'a Group, Light)> {
+    let (zones, rooms): (Vec<_>, Vec<_>) = groups.partition(|g| g.zone);
+    let mut out: Vec<(&Group, Light)> = vec![];
+    for g in rooms.into_iter().chain(zones) {
+        if g.lights.is_empty() {
+            out.push((g, Light { id: g.id.clone(), name: g.name.clone(), on: g.on, level: g.level, there: true, can: g.can, tint: g.tint }));
+        }
+        for l in &g.lights {
+            if !out.iter().any(|o| o.1.id == l.id) {
+                out.push((g, l.clone()));
+            }
+        }
+    }
+    out
+}
+/// Whom to tell something meant for this light.
+pub fn target<'a>(mut groups: impl Iterator<Item = &'a Group>, id: &str) -> Target {
+    if groups.any(|g| g.id == id) {
+        Target::Group(id.into())
+    } else {
+        Target::Light(id.into())
+    }
+}
+impl Merged {
+    /// Nothing is left of that card beside this one.
+    pub fn swallows(&self, g: &Group) -> bool {
+        let has = |id: &String| self.of.contains(id);
+        if g.lights.is_empty() {
+            has(&g.id)
+        } else {
+            g.lights.iter().all(|l| has(&l.id))
+        }
+    }
+    /// As if it were a room. `None` while none of its lights has answered.
+    pub fn group<'a>(&self, groups: impl Iterator<Item = &'a Group>) -> Option<Group> {
+        let lights: Vec<Light> = singles(groups).into_iter().map(|s| s.1).filter(|l| self.of.contains(&l.id)).collect();
+        let on = lights.iter().any(|l| l.on && l.there);
+        let levels: Vec<f32> = lights.iter().filter(|l| l.there && l.on == on).filter_map(|l| l.level).collect();
+        let level = (!levels.is_empty()).then(|| levels.iter().sum::<f32>() / levels.len() as f32);
+        let mut g = Group { id: self.id.clone(), name: self.name.clone(), on, level, lights, ..Default::default() };
+        g.shine();
+        (!g.lights.is_empty()).then_some(g)
+    }
+    /// Each light is told by itself, so that a level still on its way to one cannot come after what was said to its room.
+    pub fn each<'a>(&self, groups: impl Iterator<Item = &'a Group> + Clone, c: Change) -> Vec<(Target, Change)> {
+        let own = |l: &Light| match c {
+            Change::On(_) => Some(c),
+            Change::Level(v, _) if l.level.is_some() => Some(Change::Level(v, !l.on)),
+            Change::Level(..) => (!l.on).then_some(Change::On(true)),
+            Change::Tint(t, _) => l.can.show(t).then_some(Change::Tint(t, !l.on)),
+        };
+        let lights = self.group(groups.clone()).map_or(vec![], |g| g.lights);
+        lights.iter().filter(|l| l.there).filter_map(|l| Some((target(groups.clone(), &l.id), own(l)?))).collect()
+    }
+}
+
 /// All lights of all makers at once: the id of a group that no bridge has.
 pub const ALL: &str = "all";
 /// The groups that together are all lights. A light can be in several zones, but in one room only.
@@ -755,5 +823,32 @@ mod tests {
         late.keep(&h, &Target::Group("g4".into()));
         assert_eq!(late.state(&Target::Group("g4".into())), Some((true, Some(0.1))));
         assert_eq!(late.state(&Target::Light("l3".into())), Some((true, None)));
+    }
+    #[test]
+    fn lights_of_two_makers_become_one() {
+        let light = |id: &str, on, level, there| Light { id: id.into(), name: id.into(), on, level, there, ..Default::default() };
+        let room = |id: &str, zone, lights: Vec<Light>| Group { id: id.into(), name: id.into(), zone, lights, ..Default::default() };
+        let groups = [
+            room("zone", true, vec![light("a", true, Some(0.4), true), light("z", true, None, true)]),
+            room("room", false, vec![light("a", true, Some(0.4), true), light("b", false, None, true)]),
+            room("hall", false, vec![light("c", true, Some(1.0), true), light("d", true, Some(1.0), false)]),
+            Group { on: true, level: Some(0.8), ..room("AA:BB", false, vec![]) },
+        ];
+        let all = || groups.iter();
+        assert_eq!(
+            singles(all()).iter().map(|s| (s.0.id.as_str(), s.1.id.as_str())).collect::<Vec<_>>(),
+            [("room", "a"), ("room", "b"), ("hall", "c"), ("hall", "d"), ("AA:BB", "AA:BB"), ("zone", "z")]
+        );
+        let of = |ids: &[&str]| Merged { id: "m".into(), name: "B".into(), of: ids.iter().map(|i| i.to_string()).collect(), whole: vec![] };
+        let m = of(&["a", "b", "AA:BB", "gone"]);
+        assert_eq!(groups.iter().map(|g| m.swallows(g)).collect::<Vec<_>>(), [false, true, false, true]);
+        let g = m.group(all()).unwrap();
+        assert_eq!((g.lights.len(), g.on, (g.level.unwrap() * 10.0).round()), (3, true, 6.0));
+        let (l, bulb) = (|i: &str| Target::Light(i.into()), Target::Group("AA:BB".into()));
+        // What cannot be dimmed is lit, and nobody says anything to the rest of the home.
+        assert_eq!(m.each(all(), Change::Level(0.5, false)), [(l("a"), Change::Level(0.5, false)), (l("b"), Change::On(true)), (bulb.clone(), Change::Level(0.5, false))]);
+        assert_eq!(m.each(all(), Change::On(false)), [(l("a"), Change::On(false)), (l("b"), Change::On(false)), (bulb, Change::On(false))]);
+        assert!(of(&["d"]).each(all(), Change::On(true)).is_empty(), "it has no power");
+        assert_eq!(of(&["gone"]).group(all()), None);
     }
 }

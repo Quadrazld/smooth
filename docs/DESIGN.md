@@ -468,6 +468,9 @@ Every card can be hidden or put first in the settings. What was found is remembe
 With more than one card there is one for all lights, of both makers. It is no group anywhere: `hue::each` says what every room and every light of Govee is told, and each goes its own way at the same time. A level makes all of
 them equally bright and lights those that are off. Zones are left out, as their lights are in a room already.
 
+Lights can be put together under a name (`hue::Merged` in `LightsCfg`), whoever made them. That too is no group anywhere: it is worked out from the lights each time (`Merged::group`), and every light is told by itself, never its room,
+because a level still waiting for one lamp could otherwise light it again after the room was switched off. A room that is all in it has no card of its own.
+
 A lamp that can change its colour has a dot in its row, and a click on it opens one line of eight (`core::tint::CHOICE`): four whites of a home and four colours. Only what the lamp can show is there. The bridge is told lamp by
 lamp (`hue::spread`), as not every bridge takes a colour for a room; Govee gets `colorwc`. Lamps of different colours have a dot of three.
 

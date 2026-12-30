@@ -62,7 +62,7 @@ fn also(p: Page) -> &'static str {
         Page::Ai => "claude codex limit",
         Page::Phone => "iphone kumanda kestirme shortcut anahtar",
         Page::Discord => "ses kanalı mikrofon yayın oda",
-        Page::Lights => "lamba ampul philips hue govee",
+        Page::Lights => "lamba ampul philips hue govee birleştir grup merge",
         Page::Guides => "yardım kurulum nasıl txt rehber",
         Page::Privacy => "gizlilik internet ağ pano",
         Page::About => "sürüm güncelleme çıkış kapat yeniden başlat restart",
@@ -1003,11 +1003,19 @@ fn rows(l: &mut List, p: Page) {
             let odd = st.lamps.govee_odd;
             l.field("Işıkların IP adresleri", if odd { "Böyle olmalı: 192.168.1.23, 192.168.1.24" } else { "Boş kalabilir. Işık bulunamazsa yaz, virgülle ayır" }, Field::Govee, "192.168.1.23");
             l.note("İnternete çıkılmaz. Govee'nin yerel bağlantısı şifresizdir: ağdaki her cihaz bu ışıkları yönetebilir.");
+            l.section("Birleştirilmiş ışıklar");
+            l.row("Farklı marka ışıkları birleştir", "Işıklar panelinin altındaki düğmeden ışıkları seç, bir ad ver", 0.0);
+            for m in &cfg.lights.merged {
+                let id = m.id.clone();
+                l.button(&m.name, &format!("{} ışık birlikte", m.of.len()), "Ayır", Act::LightSplit(id));
+            }
             l.section("Panelde görünenler");
             if cfg.lights.cards.is_empty() {
                 l.note("Işıklar panelini bir kez aç, bulunan odalar burada sıralanır.");
             }
-            for (n, card) in cfg.lights.cards.iter().enumerate() {
+            // Those that are all in one the user put together are not in the panel.
+            let shown = |c: &&smooth_core::config::Card| !cfg.lights.merged.iter().any(|m| m.whole.contains(&c.id));
+            for (n, card) in cfg.lights.cards.iter().filter(shown).enumerate() {
                 l.room(n, card);
             }
         }

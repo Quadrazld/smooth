@@ -910,7 +910,7 @@ impl App {
             }
             Slide::Person(w) => self.switch_discord(smooth_core::discord::Switch::Volume(w.clone(), smooth_core::discord::loudness(v))),
             Slide::Light(t) => {
-                let Some((on, _)) = self.st.lamps.state(t) else { return };
+                let Some((on, _)) = self.st.lamp_state(t) else { return };
                 self.light(t.clone(), crate::views::lights::level(on, v));
             }
             Slide::Brightness(m) => {
@@ -1662,6 +1662,7 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    _ if self.st.lamps.merging.is_some() => self.act(Act::LightMerged(false), self.keyboard()),
                     _ => self.close(true),
                 }
                 return;

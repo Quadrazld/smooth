@@ -1116,14 +1116,14 @@ impl App {
         let Some(mut d) = self.st.lamps.dial else { return };
         let id = self.st.cfg.lights.dialled();
         let one = || self.st.lamps.groups().next().filter(|_| id == smooth_core::hue::ALL).map(|g| (g.on, g.level));
-        let Some((on, level)) = self.st.lamps.state(&smooth_core::hue::Target::Group(id.into())).or_else(one) else { return };
+        let Some((on, level)) = self.st.lamp_state(&smooth_core::hue::Target::Group(id.into())).or_else(one) else { return };
         d.learn(on, level);
         self.st.lamps.dial = Some(d);
         self.dial_says();
     }
     pub fn dial_says(&mut self) {
         let t = smooth_core::hue::Target::Group(self.st.cfg.lights.dialled().into());
-        let on = self.st.lamps.state(&t).is_some_and(|s| s.0);
+        let on = self.st.lamp_state(&t).is_some_and(|s| s.0);
         if let Some(c) = self.st.lamps.dial.and_then(|d| d.says(on)) {
             self.light(t, c);
         }
@@ -1140,6 +1140,12 @@ impl App {
     }
     /// Change a light or a group; it shows at once.
     pub fn light(&mut self, t: smooth_core::hue::Target, c: smooth_core::hue::Change) {
+        let own = |id: &str| self.st.cfg.lights.merged.iter().find(|m| m.id == id);
+        if let smooth_core::hue::Target::Group(id) = &t {
+            if let Some(m) = own(id) {
+                return m.each(self.st.lamps.groups(), c).into_iter().for_each(|(t, c)| self.light(t, c));
+            }
+        }
         if let Some(all) = smooth_core::hue::spread(self.st.lamps.groups(), &t, c) {
             return all.into_iter().for_each(|(t, c)| self.light(t, c));
         }
@@ -1592,7 +1598,7 @@ impl App {
     /// What the button of the lights shows.
     fn lamps_last(&mut self) {
         let (k, of) = (&self.st.lamps, self.st.cfg.lights.dialled());
-        let last = k.last.now(of, k.dial, k.state(&smooth_core::hue::Target::Group(of.into())));
+        let last = k.last.now(of, k.dial, self.st.lamp_state(&smooth_core::hue::Target::Group(of.into())));
         if last != k.last {
             self.st.lamps.last = last;
             self.dirty |= topic::LAMPS;
@@ -3783,6 +3789,7 @@ impl App {
                 (self.shown.pinned, self.st.pinned, self.st.away) = (Some(p), true, away);
             }
         }
+        self.st.lamps.merging = None;
         self.commit_field();
         self.set_field(None);
         self.forget_password();

@@ -94,7 +94,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Diary) => 0,
         What::Island(I::ShowDesktop) => LAMPS,
         What::Island(I::Lights) => LAMPS,
-        What::Widget(I::Lights) => LAMPS | VIEW,
+        What::Widget(I::Lights) => LAMPS | VIEW | EDIT,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,
@@ -226,6 +226,7 @@ pub fn key(st: &State, monitor: isize, w: &What) -> Key {
             },
             String::new(),
         ),
+        What::Widget(I::Lights) => ("lights".into(), st.lamps.merging.is_some().to_string()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }

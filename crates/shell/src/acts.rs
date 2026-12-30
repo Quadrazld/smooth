@@ -420,13 +420,46 @@ impl App {
                 self.set(|c| c.lights.dial = id);
                 self.dirty |= topic::LAMPS;
             }
+            Act::LightMerge(id) => {
+                let m = self.st.cfg.lights.merged.iter().find(|m| m.id == id).cloned().unwrap_or_default();
+                self.st.drafts.insert(Field::LightName, TextBox::new(&m.name));
+                (self.st.lamps.merging, self.st.lamps.tints) = (Some((m.id, m.of)), None);
+                self.set_field(Some(Field::LightName));
+                self.dirty |= topic::LAMPS;
+            }
+            Act::LightPick(id) => {
+                if let Some((_, of)) = &mut self.st.lamps.merging {
+                    match of.iter().position(|x| *x == id) {
+                        Some(n) => drop(of.remove(n)),
+                        None => of.push(id),
+                    }
+                }
+                self.dirty |= topic::LAMPS;
+            }
+            Act::LightMerged(keep) => {
+                if keep && !self.st.lamps.merging.as_ref().is_some_and(|m| m.1.len() > 1) {
+                    return;
+                }
+                self.set_field(None);
+                let Some((id, of)) = self.st.lamps.merging.take() else { return };
+                if keep {
+                    let mut m = smooth_core::hue::Merged { id, name: self.st.draft(Field::LightName).into(), of, whole: vec![] };
+                    m.whole = self.st.lamps.groups().filter(|g| m.swallows(g)).map(|g| g.id.clone()).collect();
+                    self.set(|c| c.lights.merge(m));
+                }
+                self.dirty |= topic::LAMPS;
+            }
+            Act::LightSplit(id) => {
+                self.set(|c| c.lights.split(&id));
+                self.dirty |= topic::LAMPS;
+            }
             Act::LightTints(t) => {
                 let k = &mut self.st.lamps;
                 k.tints = if k.tints.as_ref() == Some(&t) { None } else { Some(t) };
                 self.dirty |= topic::LAMPS;
             }
             Act::LightTint(t, tint) => {
-                let off = self.st.lamps.state(&t).is_some_and(|s| !s.0);
+                let off = self.st.lamp_state(&t).is_some_and(|s| !s.0);
                 self.light(t, smooth_core::hue::Change::Tint(tint, off));
             }
             Act::Diary(d) => self.diary(d),
@@ -991,6 +1024,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::Leaf(_) => {}
+            Field::LightName => self.act(Act::LightMerged(true), self.keyboard()),
             Field::DiaryTitle | Field::DiaryAnswer => self.diary(crate::diary::Dia::Save),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

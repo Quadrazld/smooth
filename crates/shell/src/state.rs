@@ -164,6 +164,8 @@ pub enum Field {
     Hue,
     /// The addresses of lights of Govee.
     Govee,
+    /// What lights that are put together are called.
+    LightName,
     /// The number of the application at Discord.
     Discord,
     /// The file with what has to be paid.
@@ -376,6 +378,13 @@ pub enum Act {
     /// Show the colours to choose from for one of them, or not any more.
     /// From now on the button on the bar turns these lights: a group, or all.
     LightDial(String),
+    /// Choose lights that are to be one: new, or those of one there is.
+    LightMerge(String),
+    /// This one belongs to it, or not any more.
+    LightPick(String),
+    /// Done with choosing; `true` to keep it.
+    LightMerged(bool),
+    LightSplit(String),
     LightTints(smooth_core::hue::Target),
     LightTint(smooth_core::hue::Target, smooth_core::tint::Tint),
     HuePair,
@@ -469,13 +478,15 @@ pub struct Lamps {
     pub govee_odd: bool,
     /// The group whose lights are shown.
     pub open: Option<String>,
+    /// Lights are being chosen to be one: its id if there is one already, and those chosen.
+    pub merging: Option<(String, Vec<String>)>,
     /// Their button on the bar is being pulled up or down, or was a moment ago.
     pub dial: Option<smooth_core::hue::Dial>,
     pub last: smooth_core::hue::Last,
 }
 
 impl Lamps {
-    pub fn groups(&self) -> impl Iterator<Item = &smooth_core::hue::Group> {
+    pub fn groups(&self) -> impl Iterator<Item = &smooth_core::hue::Group> + Clone {
         self.home.iter().chain(&self.govee).flat_map(|h| &h.groups)
     }
     pub fn state(&self, t: &smooth_core::hue::Target) -> Option<(bool, Option<f32>)> {
@@ -483,6 +494,21 @@ impl Lamps {
             return smooth_core::hue::together(self.groups()).map(|(_, on, level)| (on, level));
         }
         self.home.iter().chain(&self.govee).find_map(|h| h.state(t))
+    }
+}
+
+impl State {
+    /// The lights the user put together that are there now.
+    pub fn merged(&self) -> impl Iterator<Item = smooth_core::hue::Group> + '_ {
+        self.cfg.lights.merged.iter().filter_map(|m| m.group(self.lamps.groups()))
+    }
+    /// The same as `Lamps::state`, also for those.
+    pub fn lamp_state(&self, t: &smooth_core::hue::Target) -> Option<(bool, Option<f32>)> {
+        let own = |id: &String| self.cfg.lights.merged.iter().find(|m| m.id == *id);
+        match t {
+            smooth_core::hue::Target::Group(id) if own(id).is_some() => own(id)?.group(self.lamps.groups()).map(|g| (g.on, g.level)),
+            _ => self.lamps.state(t),
+        }
     }
 }
 

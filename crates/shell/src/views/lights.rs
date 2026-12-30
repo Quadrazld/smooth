@@ -4,10 +4,11 @@ use super::widgets::title;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::color::{rgb, Color};
-use smooth_core::hue::{together, together_tint, Change, Group, Light, Target, ALL};
+use smooth_core::hue::{singles, target, together, together_tint, Change, Group, Light, Target, ALL};
 use smooth_core::tint::{Can, Tint, CHOICE};
 use smooth_core::{rect, Rect};
 use smooth_platform::hue::Trouble;
+use std::borrow::Cow;
 
 const PAD: f32 = 18.0;
 const HEAD: f32 = 30.0;
@@ -17,6 +18,11 @@ const LEVEL: f32 = 30.0;
 const GAP: f32 = 8.0;
 /// The colours to choose from.
 const TINTS: f32 = 40.0;
+/// The buttons under the cards, and the name above lights that are being put together.
+const FOOT: f32 = 44.0;
+const NAME: f32 = 46.0;
+const PLACE: f32 = 26.0;
+const PICK: f32 = 38.0;
 
 fn row(st: &State, t: &Target, level: Option<f32>, can: Can) -> f32 {
     ROW + if level.is_some() { LEVEL } else { 0.0 } + if can.any() && st.lamps.tints.as_ref() == Some(t) { TINTS } else { 0.0 }
@@ -24,7 +30,7 @@ fn row(st: &State, t: &Target, level: Option<f32>, can: Can) -> f32 {
 fn whole(st: &State) -> Option<Lamp> {
     let (_, on, level) = together(st.lamps.groups())?;
     let (can, tint) = together_tint(st.lamps.groups());
-    Some(Lamp { on, level, there: true, can, tint, to: Target::Group(ALL.into()) })
+    Some(Lamp { on, level, there: true, can, tint, to: Target::Group(ALL.into()), dial: true })
 }
 /// What a row shows, whether it is one light or many.
 struct Lamp {
@@ -34,14 +40,16 @@ struct Lamp {
     can: Can,
     tint: Option<Tint>,
     to: Target,
+    /// The button on the bar can be made to turn it.
+    dial: bool,
 }
 impl Lamp {
     fn group(g: &Group) -> Lamp {
-        Lamp { on: g.on, level: g.level, there: true, can: g.can, tint: g.tint, to: Target::Group(g.id.clone()) }
+        Lamp { on: g.on, level: g.level, there: true, can: g.can, tint: g.tint, to: Target::Group(g.id.clone()), dial: true }
     }
-    fn light(l: &Light) -> Lamp {
+    fn light(st: &State, l: &Light) -> Lamp {
         let can = if l.there { l.can } else { Can::default() };
-        Lamp { on: l.on && l.there, level: l.level, there: l.there, can, tint: l.tint, to: Target::Light(l.id.clone()) }
+        Lamp { on: l.on && l.there, level: l.level, there: l.there, can, tint: l.tint, to: target(st.lamps.groups(), &l.id), dial: false }
     }
     fn height(&self, st: &State) -> f32 {
         row(st, &self.to, self.level, self.can)
@@ -49,21 +57,55 @@ impl Lamp {
 }
 fn group(st: &State, g: &Group) -> f32 {
     let open = st.lamps.open.as_ref() == Some(&g.id);
-    Lamp::group(g).height(st) + if open { g.lights.iter().map(|l| Lamp::light(l).height(st)).sum::<f32>() + 4.0 } else { 0.0 } + GAP
+    Lamp::group(g).height(st) + if open { g.lights.iter().map(|l| Lamp::light(st, l).height(st)).sum::<f32>() + 4.0 + if own(st, g) { FOOT } else { 0.0 } } else { 0.0 } + GAP
 }
-/// What the panel shows, in the order the user gave it; `None` is the card for all lights.
-fn cards(st: &State) -> Vec<Option<&Group>> {
+/// The user put it together.
+fn own(st: &State, g: &Group) -> bool {
+    st.cfg.lights.merged.iter().any(|m| m.id == g.id)
+}
+/// What the panel shows, in the order the user gave it; `None` is the card for all lights. What is all in one that the user put together
+/// is not shown twice.
+fn cards(st: &State) -> Vec<Option<Cow<'_, Group>>> {
     let all = std::iter::once((ALL, None)).filter(|_| st.lamps.groups().next().is_some());
-    let mut v: Vec<_> = all.chain(st.lamps.groups().map(|g| (g.id.as_str(), Some(g)))).filter_map(|(id, g)| Some((st.cfg.lights.place(id)?, g))).collect();
+    let mut v: Vec<_> = all
+        .map(|(id, g)| (id.to_string(), g))
+        .chain(st.merged().map(Cow::Owned).chain(st.lamps.groups().filter(|g| !st.cfg.lights.merged.iter().any(|m| m.swallows(g))).map(Cow::Borrowed)).map(|g| (g.id.clone(), Some(g))))
+        .filter_map(|(id, g)| Some((st.cfg.lights.place(&id)?, g)))
+        .collect();
     v.sort_by_key(|c| c.0);
     v.into_iter().map(|c| c.1).collect()
 }
 fn list(st: &State) -> f32 {
-    let one = |g: Option<&Group>| g.map_or_else(|| whole(st).map_or(0.0, |l| l.height(st) + GAP), |g| group(st, g));
+    let one = |g: Option<Cow<Group>>| g.map_or_else(|| whole(st).map_or(0.0, |l| l.height(st) + GAP), |g| group(st, &g));
     cards(st).into_iter().map(one).sum()
 }
+/// The rooms with their lights, to choose from; those of Govee are in none.
+fn places(st: &State) -> Vec<(&str, Vec<Light>)> {
+    let mut out: Vec<(&str, Vec<Light>)> = vec![];
+    for (g, l) in singles(st.lamps.groups()) {
+        let place = if g.lights.is_empty() { "Govee" } else { g.name.as_str() };
+        match out.last_mut().filter(|o| o.0 == place) {
+            Some(o) => o.1.push(l),
+            None => out.push((place, vec![l])),
+        }
+    }
+    out
+}
+fn choice(st: &State) -> f32 {
+    places(st).iter().map(|p| PLACE + PICK * p.1.len() as f32).sum()
+}
+fn choosing(st: &State) -> Option<&(String, Vec<String>)> {
+    st.lamps.merging.as_ref().filter(|_| st.lamps.groups().next().is_some())
+}
+/// There is something to put together.
+fn several(st: &State) -> bool {
+    singles(st.lamps.groups()).len() > 1
+}
 pub fn height(st: &State) -> f32 {
-    2.0 * PAD + HEAD + if cards(st).is_empty() { 150.0 } else { list(st) - GAP }
+    if choosing(st).is_some() {
+        return 2.0 * PAD + HEAD + NAME + choice(st) + FOOT;
+    }
+    2.0 * PAD + HEAD + if cards(st).is_empty() { 150.0 } else { list(st) - GAP + if several(st) { FOOT } else { 0.0 } }
 }
 
 pub fn draw(ui: &mut Ui, mut a: Rect) {
@@ -83,10 +125,27 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
         }
         None => "",
     };
+    if let Some((id, of)) = choosing(ui.st) {
+        title(ui, &mut a, "Işıkları birleştir", &format!("{} seçili", of.len()));
+        let name = a.cut_top(NAME);
+        ui.field(rect(name.x, name.y, name.w, 36.0), Field::LightName, "Adı, örneğin Çalışma odası", None, 13.0);
+        let [no, yes] = a.cut_bottom(FOOT).columns(2, 8.0)[..] else { return };
+        let low = |r: Rect| rect(r.x, r.bottom() - 36.0, r.w, 36.0);
+        ui.button(low(no), None, "Vazgeç", Kind::Normal, Act::LightMerged(false));
+        let ready = of.len() > 1;
+        let s = ui.button(low(yes), None, if id.is_empty() { "Birleştir" } else { "Kaydet" }, if ready { Kind::Primary } else { Kind::Quiet }, Act::LightMerged(true));
+        s.tip = (!ready).then(|| "En az iki ışık seç".into());
+        ui.out.body = Some((a, choice(ui.st)));
+        return;
+    }
     let some = k.groups().next().is_some();
     title(ui, &mut a, "Işıklar", if some { lost } else { "" });
     if some {
         if !cards(ui.st).is_empty() {
+            if several(ui.st) {
+                let r = a.cut_bottom(FOOT);
+                ui.button(rect(r.x, r.bottom() - 36.0, r.w, 36.0), Some(g::ADD), "Işıkları birleştir", Kind::Normal, Act::LightMerge(String::new()));
+            }
             ui.out.body = Some((a, list(ui.st) - GAP));
             return;
         }
@@ -124,6 +183,15 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
 pub fn body(ui: &mut Ui) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if let Some((_, of)) = choosing(st) {
+        for (place, lights) in places(st) {
+            ui.text(place, a.cut_top(PLACE), 11.5, 600, ui.c.dim);
+            for l in lights {
+                pick(ui, a.cut_top(PICK), &l, of.contains(&l.id));
+            }
+        }
+        return;
+    }
     for x in cards(st) {
         let Some(x) = x else {
             let Some(all) = whole(st) else { continue };
@@ -133,12 +201,23 @@ pub fn body(ui: &mut Ui) {
             lamp(ui, r, "Tüm ışıklar", "Hepsini birlikte ayarlar", &all);
             continue;
         };
+        let x = x.as_ref();
         let mut r = a.cut_top(group(st, x));
         r.cut_bottom(GAP);
         ui.card(r);
         let open = st.lamps.open.as_ref() == Some(&x.id);
         let lit = x.lights.iter().filter(|l| l.on && l.there).count();
-        let about = format!("{} · {} ışıktan {lit} açık", if x.zone { "Bölge" } else { "Oda" }, x.lights.len());
+        let about = format!(
+            "{} · {} ışıktan {lit} açık",
+            if own(st, x) {
+                "Birleşik"
+            } else if x.zone {
+                "Bölge"
+            } else {
+                "Oda"
+            },
+            x.lights.len()
+        );
         let all = Lamp::group(x);
         let head = r.cut_top(all.height(st));
         if x.lights.is_empty() {
@@ -153,13 +232,33 @@ pub fn body(ui: &mut Ui) {
         lamp(ui, head, &x.name, &about, &all);
         if open {
             for l in &x.lights {
-                let one = Lamp::light(l);
+                let one = Lamp::light(st, l);
                 let mut q = r.cut_top(one.height(st));
                 q.cut_left(14.0);
                 lamp(ui, q, &l.name, if l.there { "" } else { "Ulaşılamıyor" }, &one);
             }
+            if own(st, x) {
+                let b = r.cut_top(FOOT).inset(14.0, 4.0).columns(2, 8.0);
+                ui.button(b[0], None, "Düzenle", Kind::Normal, Act::LightMerge(x.id.clone())).detail = x.name.clone();
+                ui.button(b[1], None, "Ayır", Kind::Normal, Act::LightSplit(x.id.clone())).detail = x.name.clone();
+            }
         }
     }
+}
+
+/// A light to choose or leave out.
+fn pick(ui: &mut Ui, r: Rect, l: &Light, on: bool) {
+    let c = ui.c;
+    let mut q = r.inset(4.0, 0.0);
+    let m = q.cut_right(30.0);
+    if on {
+        ui.p.circle(m.cx(), m.cy(), 10.0, c.accent);
+        ui.p.icon(g::CHECK, m, 11.0, c.on_accent);
+    } else {
+        ui.p.ring(m.cx(), m.cy(), 9.5, 1.2, 1.0, c.faint, c.faint);
+    }
+    ui.text(&l.name, q, 13.0, 400, if l.there { c.text } else { c.faint });
+    ui.spot(r, &l.name, 12.0, Act::LightPick(l.id.clone())).role = Role::Toggle(on);
 }
 
 /// One that cannot be reached is faint and has nothing to press.
@@ -182,7 +281,7 @@ fn lamp(ui: &mut Ui, r: Rect, name: &str, about: &str, l: &Lamp) {
         s.role = Role::Toggle(open);
         s.tip = Some("Renk".into());
     }
-    if let Target::Group(id) = t {
+    if let (Target::Group(id), true) = (t, l.dial) {
         // Which of them the button on the bar turns.
         let r = top.cut_right(34.0).center(30.0, 30.0);
         let chosen = ui.st.cfg.lights.dialled() == id;
@@ -267,7 +366,7 @@ mod tests {
         st.lamps.open = Some("g".into());
         assert_eq!(height(&st) - shut, 2.0 * ROW + LEVEL + 4.0);
         assert!(shut < empty);
-        let names = |st: &State| cards(st).iter().map(|c| c.map_or("*", |g| g.id.as_str()).to_string()).collect::<String>();
+        let names = |st: &State| cards(st).iter().map(|c| c.as_ref().map_or("*", |g| g.id.as_str()).to_string()).collect::<String>();
         assert_eq!(names(&st), "*g");
         st.cfg.lights.learn([(ALL, ""), ("g", "")].into_iter());
         st.cfg.lights.first("g");

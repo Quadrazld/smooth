@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.4.8
+
+### Yeni
+
+- Farklı marka ışıkları birleştirme: Işıklar panelinin altındaki “Işıkları birleştir”e bas, ışıkları seç, bir ad ver. Hue ve Govee ışıkları tek kart olur; birlikte açılır, kısılır ve renk değiştirir, içinde her biri tek tek de ayarlanır. Çubuktaki ışık düğmesi de bu kartı ayarlayabilir. “Ayır” ile eski hâline döner.
+
 ## 1.4.7
 
 ### Yeni

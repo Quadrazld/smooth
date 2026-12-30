@@ -483,8 +483,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.lamps.last.percent = name[7..].parse().ok();
             What::Island(Island::Lights)
         }
-        "lights-panel" | "lights-open" | "lights-lost" | "lights-stranger" | "lights-new" | "lights-both" | "lights-tints" | "lights-govee" | "lights-none" | "lights-stopped" | "lights-taken"
-        | "hue" | "hue-pairing" | "hue-paired" => {
+        "lights-panel" | "lights-merged" | "lights-merging" | "lights-open" | "lights-lost" | "lights-stranger" | "lights-new" | "lights-both" | "lights-tints" | "lights-govee" | "lights-none"
+        | "lights-stopped" | "lights-taken" | "hue" | "hue-pairing" | "hue-paired" | "hue-merged" => {
             shine(st, name);
             match name.starts_with("hue") {
                 true => What::Settings(Page::Lights),
@@ -864,7 +864,7 @@ fn shine(st: &mut State, how: &str) {
     if how == "lights-tints" {
         st.lamps.tints = Some(smooth_core::hue::Target::Group(smooth_core::hue::ALL.into()));
     }
-    if matches!(how, "lights-both" | "lights-tints" | "lights-govee" | "lights-none" | "lights-stopped" | "lights-taken") {
+    if matches!(how, "lights-both" | "lights-merged" | "lights-merging" | "hue-merged" | "lights-tints" | "lights-govee" | "lights-none" | "lights-stopped" | "lights-taken") {
         st.cfg.govee.on = true;
         st.lamps.govee_taken = how == "lights-taken";
         let mut both = [group("H6076", false, true, Some(0.55), &[]), group("H619A", false, false, Some(1.0), &[])].to_vec();
@@ -872,6 +872,15 @@ fn shine(st: &mut State, how: &str) {
         both.retain(|_| !matches!(how, "lights-none" | "lights-stopped"));
         st.lamps.govee_stopped = how == "lights-stopped";
         st.lamps.govee = (how != "lights-taken").then_some(Home { groups: both });
+    }
+    if matches!(how, "lights-merged" | "hue-merged") {
+        let of = ["Abajur", "Kitaplığın arkasındaki uzun ışık şeridi", "Tavan", "H6076"].map(String::from).to_vec();
+        st.cfg.lights.merge(smooth_core::hue::Merged { name: "Çalışma odası".into(), of, whole: vec!["H6076".into()], ..Default::default() });
+        st.lamps.open = Some("merged-1".into());
+    }
+    if how == "lights-merging" {
+        st.lamps.merging = Some((String::new(), vec!["Abajur".into(), "H6076".into()]));
+        st.drafts.insert(Field::LightName, TextBox::new("Çalışma odası"));
     }
     if how == "lights-open" {
         st.lamps.open = Some("Salon".into());
