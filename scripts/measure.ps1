@@ -1,4 +1,6 @@
 # Measures the copy of Smooth that is running, and the service of Windows that keeps notifications: what they write to the disk,
+# Windows itself writes about 18 MB for every notification that comes, also without Smooth (measured 30 December 2026). So nothing
+# may arrive while this runs; if it says that the service writes too much, look once more when it is quiet.
 # how busy they are and whether they grow. Run it before a release, with an ordinary desktop and nobody using Smooth.
 #   powershell -ExecutionPolicy Bypass -File scripts\measure.ps1 [-Seconds 45]
 # It only reads, and ends with 1 if something is over its limit.
