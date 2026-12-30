@@ -85,7 +85,7 @@ const face = (name, why, hint) => {
   if (name) document.querySelectorAll('.sheet').forEach(s => s.classList.remove('up'))
   if (why) { $('why').textContent = why; $('hint').textContent = hint }
 }
-const gone = () => { face('lost', 'Bilgisayara ulaşılamıyor', "Bilgisayar açık ve telefon aynı Wi-Fi'da olmalı."); let_go() }
+const gone = () => { face('lost', 'Bilgisayara ulaşılamıyor', "Bilgisayar kapalı ya da uykuda olabilir. Açıksa interneti ve telefonunla aynı Wi-Fi'da olduğunu kontrol et."); let_go() }
 const locked = () => face('lost', 'Bilgisayar kilitli', 'Kilidi açınca kumanda kendiliğinden çalışır.')
 
 async function post(path, what) {
@@ -95,7 +95,7 @@ async function post(path, what) {
     if (path == '/do' && r.status == 401) face('pair')
     if (r.status == 423) locked()
     return await r.json()
-  } catch { return { ok: false, say: 'Bilgisayara ulaşılamıyor' } } finally { clearTimeout(t) }
+  } catch { if (!document.hidden) check(); return { ok: false, say: 'Bilgisayara ulaşılamıyor' } } finally { clearTimeout(t) }
 }
 async function ask(what, good) {
   const a = await post('/do', what)
@@ -133,22 +133,32 @@ let retry
 async function look() {
   clearTimeout(retry)
   if (away()) return
-  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 6000)
+  // Still nothing to see: say what is going on instead of showing an empty screen.
+  const slow = setTimeout(() => { if (B.classList.contains('wait')) face('lost', 'Bilgisayar aranıyor', '') }, 700)
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 3500)
   try {
     const r = await fetch('/me', { signal: stop.signal })
     if (r.status == 401) return face('pair')
     if (r.status == 423) locked(); else if (r.ok) return listen()
-  } catch { gone() } finally { clearTimeout(t) }
+  } catch { gone() } finally { clearTimeout(t); clearTimeout(slow) }
   retry = setTimeout(look, 3000)
+}
+// A computer that fell asleep leaves the line as it is, so nothing would ever say that it is gone.
+let checks
+async function check() {
+  if (checks || !source) return
+  checks = true
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 3500)
+  try { await fetch('/me', { signal: stop.signal }) } catch { if (source && !document.hidden) { deaf(); gone(); clearTimeout(retry); retry = setTimeout(look, 3000) } } finally { clearTimeout(t); checks = false }
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) rested = false
-  if (away()) { deaf(); clearTimeout(retry) } else if (source) { if (!calm.matches) post('/do', { c: 'wave', v: !document.hidden }) } else look()
+  if (away()) { deaf(); clearTimeout(retry) } else if (source) { if (!document.hidden) check(); if (!calm.matches) post('/do', { c: 'wave', v: !document.hidden }) } else look()
   if (document.hidden) $('clip').pause(); else if (now) { film(); tick(); play_card() }
   for (const ms of [0, 300, 1000]) setTimeout(where, ms)
   stay()
 })
-$('again').onclick = look
+$('again').onclick = () => { face('lost', 'Bilgisayar aranıyor', ''); look() }
 
 const place = () => !now ? 0 : Math.max(0, Math.min(now.duration || 1e9, now.position + (now.playing ? (Date.now() + ahead - now.at) / 1000 : 0)))
 const clock = s => { s = Math.floor(s); const m = Math.floor(s / 60); return (m > 59 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0') }

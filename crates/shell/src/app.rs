@@ -6,13 +6,13 @@ use crate::overlay::{in_the_middle, stays, Overlay, Panel, Scene, Shown, Side, S
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
-use crate::views::topic;
+use crate::views::{self, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::battery::{Heard, Held, Kind, Reading, Warned};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Screen, Seat, Theme};
+use smooth_core::config::{Agents, Beside, Config, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Screen, Seat, Theme};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -158,6 +158,9 @@ struct TrayMenu {
     focus: MenuFocus,
 }
 
+/// How often painting is tried again after it failed, with twice the time in between each time: a minute in all. After
+/// that it waits for something that has everything painted.
+const PAINT_AGAIN: u32 = 8;
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
 /// Where the key to the lights is, encrypted by Windows.
@@ -403,6 +406,8 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
+    /// The taskbar of Explorer that knows of us.
+    explorer: isize,
     visible: bool,
     /// The player whose sound moves the bars.
     listening: Option<String>,
@@ -411,6 +416,8 @@ pub struct App {
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
     failed: u32,
+    /// How often in a row not everything could be painted.
+    unpainted: u32,
     pub tray_click: Option<(usize, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
@@ -601,11 +608,13 @@ impl App {
             reached: vec![],
             revealed: None,
             game: false,
+            explorer: taskbar::main_bar(),
             visible: true,
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
+            unpainted: 0,
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
@@ -629,6 +638,7 @@ impl App {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
         }
+        crate::clips::sweep(&a.st.stash);
         a.look();
         a.windows();
         a.build()?;
@@ -706,7 +716,7 @@ impl App {
             return;
         }
         let Some(at) = smooth_core::hue::Lan::read(&self.st.cfg.hue.address) else { return };
-        let Some(secret) = std::fs::read(file(HUE_KEY)).ok().and_then(|b| os::hue::unlock(&b)) else {
+        let Some(secret) = store::read_kept(&file(HUE_KEY)).and_then(|b| os::hue::unlock(&b)) else {
             // From another computer or user, or broken.
             self.st.lamps.trouble = Some(os::hue::Trouble::Refused);
             self.dirty |= topic::LAMPS;
@@ -752,7 +762,7 @@ impl App {
                 store::write_atomic(&file(DOOR_KEY), &os::door::lock(&k)?).ok()?;
                 Some(k)
             }
-            Err(_) => None,
+            Err(_) => store::read_kept(&file(DOOR_KEY)).and_then(|b| os::door::unlock(&b)),
         }
     }
     pub fn show_key(&mut self, show: bool) {
@@ -1598,6 +1608,7 @@ impl App {
             self.shut_diary();
         }
         let mut failed = false;
+        let mut whole = dirty == topic::ALL;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
@@ -1607,9 +1618,20 @@ impl App {
                 s.recover_thumbs();
             }
             self.restyle();
+            (failed, whole) = (false, true);
             for s in &mut self.screens {
-                let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
+                failed |= s.refresh(&self.st, self.motion, &self.shown, topic::ALL).is_err();
             }
+        }
+        if !failed {
+            // Others may have been painted while the one that failed was not asked.
+            if whole {
+                self.unpainted = 0;
+            }
+        } else if self.unpainted < PAINT_AGAIN {
+            // What has changed is forgotten by now, and a page may be half done, so everything starts over.
+            self.after(Tick::Restyle, 250 << self.unpainted);
+            self.unpainted += 1;
         }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
@@ -1665,7 +1687,7 @@ impl App {
         // So are devices for their battery. With nothing to show the island is not there, although it is wanted.
         let wanted = |s: &Overlay| {
             let mine = self.st.cfg.bar.order_for(self.st.screen_of(s.ctx.monitor)).contains(&Island::Battery);
-            let rings = self.st.cfg.bar.battery_rings && (s.surface(Slot::Bar(Island::Clock)).is_some() || s.surface(Slot::Bar(Island::Status)).is_some());
+            let rings = self.st.cfg.bar.batteries != Beside::Off && (s.surface(Slot::Bar(Island::Clock)).is_some() || s.surface(Slot::Bar(Island::Status)).is_some());
             s.side == Side::Here && (rings || mine && (self.st.gauges.is_empty() || s.surface(Slot::Bar(Island::Battery)).is_some()))
         };
         let seen = self.visible && self.screens.iter().any(wanted);
@@ -1851,7 +1873,11 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
-                self.after(Tick::Look, 2000);
+                // Explorer does not always say so when a strip is gone.
+                for s in &mut self.screens {
+                    s.check_strip(&self.st);
+                }
+                self.after(Tick::Look, self.pause());
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
@@ -1978,7 +2004,7 @@ impl App {
                     self.agents_at = now;
                     jobs::agents(&self.link);
                 }
-                self.after(Tick::Agents, 2000);
+                self.after(Tick::Agents, self.pause());
             }
             Tick::Agents => {
                 (self.agents_at, self.st.agents) = (None, None);
@@ -2113,6 +2139,13 @@ impl App {
                     self.guard_diary();
                 }
                 self.dirty |= topic::CLOCK;
+                if on {
+                    self.after(Tick::Display, 1500);
+                    self.after(Tick::Look, 0);
+                    if self.st.cfg.alerts.agents != Agents::Off {
+                        self.after(Tick::Agents, 0);
+                    }
+                }
             }
             Ev::Power => {
                 if self.power() {
@@ -2120,14 +2153,19 @@ impl App {
                 }
             }
             Ev::Explorer => {
-                // A new taskbar knows nothing about the old one, nor about our strips.
-                if !self.run.trial {
-                    taskbar::cover_again();
+                // Each of our windows hears this, and also when the tray asks programs for their icons. Every strip that is
+                // given back and asked for again moves maximised windows and the icons of the desktop.
+                let now = taskbar::main_bar();
+                if now != 0 && std::mem::replace(&mut self.explorer, now) != now {
+                    // A new taskbar knows nothing about the old one, nor about our strips.
+                    if !self.run.trial {
+                        taskbar::cover_again();
+                    }
+                    for s in &mut self.screens {
+                        s.forget_strip();
+                    }
+                    self.reserve();
                 }
-                for s in &mut self.screens {
-                    s.forget_strip();
-                }
-                self.reserve();
                 self.after(Tick::Cover, 1500);
             }
             Ev::Strip => {
@@ -2150,6 +2188,8 @@ impl App {
 
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
+        /// The title or the icon of a window is another one.
+        const REDRAW: u32 = 6;
         const FLASH: u32 = 0x8006;
         if code == FLASH && self.pass_to(h) {
             return;
@@ -2172,7 +2212,19 @@ impl App {
                 }
             }
         }
-        self.after(Tick::Windows, 40);
+        // Some programs count in their title, many times a second. A window that is not known yet cannot wait: it may have
+        // had no title until now.
+        let only_words = code == REDRAW && self.st.owner.contains_key(&h);
+        self.after(Tick::Windows, if only_words { 500 } else { 40 });
+    }
+    /// How long until the next look at something that does not say when it changes. While nobody can see the screen that
+    /// is seldom, but not never.
+    fn pause(&self) -> u64 {
+        if self.visible {
+            2000
+        } else {
+            30_000
+        }
     }
     /// Something is about to be started: its window is to have the keyboard.
     pub fn expect(&mut self) {
@@ -2468,6 +2520,7 @@ impl App {
                 }
             }
             Msg::Stats(s, top) => {
+                let was = views::bar::meters(st);
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 st.gpu.next(s.gpus.iter().map(|g| (g.id, g.load)), 60);
@@ -2481,7 +2534,11 @@ impl App {
                 if let Some(t) = top {
                     st.top = t;
                 }
-                self.dirty |= topic::STATS;
+                // The curves always move on, and a panel shows more than the bar.
+                let moves = matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) || self.screens.iter().any(|s| s.bar.iter().any(|b| matches!(b.0, Island::Cpu | Island::Gpu)));
+                if moves || views::bar::meters(st) != was {
+                    self.dirty |= topic::STATS;
+                }
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
@@ -2857,10 +2914,13 @@ impl App {
             }
             for s in &mut self.screens {
                 s.check_strip(&self.st);
+                s.settle();
             }
             return;
         }
         self.start_over();
+        // The screens may still be waking up.
+        self.after(Tick::Display, 2000);
     }
     pub fn start_over(&mut self) {
         let kept = self.shown.staying().cloned();
@@ -3994,8 +4054,8 @@ impl App {
         }
         if self.st.cfg.ai.warn && !self.quiet() {
             for (name, t, w) in news {
-                let what = crate::views::widgets::window_name(&w);
-                let limit = |used| crate::views::bar::limit(&self.st.cfg.ai, used);
+                let what = views::widgets::window_name(&w);
+                let limit = |used| views::bar::limit(&self.st.cfg.ai, used);
                 match t {
                     Turn::NearlyOut if w.resets_at > now => self.say(
                         &format!("{name}: {}", tr("limit nearly used up")),
@@ -4020,7 +4080,7 @@ impl App {
         if looking || self.quiet() {
             return;
         }
-        let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+        let body = [views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
         self.say(&a.title, &body);
         if let Some(t) = &mut self.st.toast {
             (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));

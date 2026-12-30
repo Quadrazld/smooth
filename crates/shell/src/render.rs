@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Beside, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -270,8 +270,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "clock" => What::Island(Island::Clock),
-        "clock-rings" => {
-            st.cfg.bar.battery_rings = true;
+        "clock-rings" | "clock-cells" => {
+            st.cfg.bar.batteries = if name == "clock-rings" { Beside::Rings } else { Beside::Cells };
             What::Island(Island::Clock)
         }
         "gpu" => What::Island(Island::Gpu),
@@ -288,6 +288,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "gpu-widget" => What::Widget(Island::Gpu),
+        "quick-screens" => {
+            st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }, os::power::Screen { monitor: 2, level: 0.7 }];
+            What::Quick(Quick::Main)
+        }
         "quick-drives" => {
             let disk = |letter, label: &str| os::stats::Disk { letter, label: label.into(), free: 28 << 30, total: 64 << 30, busy: 0.0 };
             st.drives = vec![os::drives::Drive { number: 2, disks: vec![disk('E', "Tatil")] }];
@@ -1002,7 +1006,7 @@ fn new_version(newer: bool) -> Update {
         item("Notifications show the picture of whoever wrote."),
     ];
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
-    let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
+    let release = Release { version, notes, url: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 

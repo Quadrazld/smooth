@@ -37,8 +37,40 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     s.tip = Some(tip);
     ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
 }
-fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
-    st.screens.iter().find(|s| s.monitor == ctx.monitor)
+/// How bright those screens are that are turned here, taken together.
+fn brightness(st: &State, ctx: Ctx) -> Option<f32> {
+    let v = st.lit_from(ctx.monitor);
+    (!v.is_empty()).then(|| v.iter().map(|s| s.level).sum::<f32>() / v.len() as f32)
+}
+/// Which screens the slider beside it turns: all together, or one by its number.
+fn lit(ui: &mut Ui, a: &mut Rect) {
+    let st = ui.st;
+    if st.screens.len() < 2 {
+        return;
+    }
+    // In the order they stand on the desk.
+    let mut all: Vec<_> = st.screens.iter().map(|s| (st.displays.iter().position(|d| d.0 == s.monitor), s)).collect();
+    all.sort_by_key(|x| x.0);
+    let chosen = st.lit.filter(|m| all.iter().any(|(_, s)| s.monitor == *m));
+    let mut well = a.cut_right(54.0 + 30.0 * all.len() as f32);
+    a.cut_right(6.0);
+    ui.p.fill(well, well.h / 2.0, ui.c.track);
+    well = well.inset(4.0, 4.0);
+    let mut cell = |r: Rect, text: &str, tip: String, on: bool, which| {
+        if on {
+            ui.p.fill(r, r.h / 2.0, ui.c.accent);
+        }
+        ui.center(text, r, 12.5, 600, if on { ui.c.on_accent } else { ui.c.dim });
+        let s = ui.spot(r, &tip, r.h / 2.0, Act::Lit(which));
+        (s.role, s.tip) = (Role::Radio(on), Some(tip));
+    };
+    cell(well.cut_left(46.0), "Hepsi", "Bütün ekranların parlaklığı birlikte".into(), chosen.is_none(), None);
+    // One without a bar is not known by its number.
+    let known = all.iter().all(|x| x.0.is_some());
+    for (i, (_, s)) in all.iter().enumerate() {
+        let n = if known { st.screen_of(s.monitor).number } else { i as u32 + 1 };
+        cell(well.cut_left(30.0), &n.to_string(), format!("{} parlaklığı, %{}", super::screen_name(st, n), (s.level * 100.0).round()), chosen == Some(s.monitor), Some(s.monitor));
+    }
 }
 
 #[test]
@@ -49,7 +81,12 @@ fn brightness_never_controls_a_different_screen() {
     st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
     assert!(brightness(&st, ctx).is_none());
     st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
-    assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
+    assert!((brightness(&st, ctx).unwrap() - 0.4).abs() < 1e-6, "all together");
+    assert_eq!(st.lit_from(1).len(), 2);
+    st.lit = Some(1);
+    assert_eq!(brightness(&st, ctx), Some(0.3));
+    st.lit = Some(7);
+    assert_eq!(st.lit_from(1).len(), 2, "one that was unplugged");
 }
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
@@ -218,8 +255,10 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
     a.cut_top(12.0);
-    if let Some(s) = brightness(st, ui.ctx) {
-        ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
+    if let Some(level) = brightness(st, ui.ctx) {
+        let mut r = a.cut_top(38.0);
+        lit(ui, &mut r);
+        ui.slider(r, level, Some(g::SUN), tr("Brightness"), Slide::Brightness(ui.ctx.monitor));
         a.cut_top(10.0);
     }
     let mut volume = a.cut_top(38.0);

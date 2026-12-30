@@ -65,32 +65,39 @@ pub fn shared() -> bool {
 pub fn watch(post: Post<InUse>) {
     crate::util::thread("privacy", move || unsafe {
         let mut k = HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(STORE), None, KEY_NOTIFY | KEY_READ, &mut k).is_err() {
-            return;
-        }
-        let (Ok(e), Ok(mic)) = (CreateEventW(None, false, false, None), CreateEventW(None, false, false, None)) else { return };
+        // Next to it is written down who asks for the place and much else, all the time.
+        let store = [format!(r"{STORE}\webcam"), STORE.into()];
+        let listed = store.iter().any(|p| RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(p), None, KEY_NOTIFY | KEY_READ, &mut k).is_ok());
+        let (Ok(cam), Ok(mic)) = (CreateEventW(None, false, false, None), CreateEventW(None, false, false, None)) else { return };
         // Not every version of Windows writes down who uses the microphone, so we check the sound system.
         let mut ears = Ears::new(move || drop(SetEvent(mic))).ok();
-        let mut last = InUse::default();
-        let mut written = true;
+        let (mut now, mut last) = (InUse::default(), InUse::default());
+        // What has changed since the last look. The microphones are only opened when they have something to say.
+        let (mut seen, mut heard) = (true, true);
         loop {
-            if written && RegNotifyChangeKeyValue(k, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(e), true).is_err() {
-                return;
+            if seen {
+                if listed && RegNotifyChangeKeyValue(k, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(cam), true).is_err() {
+                    return;
+                }
+                now.camera = using("webcam");
             }
-            let mut now = InUse { microphone: ears.as_mut().map(|e| e.recording()).unwrap_or_default(), camera: using("webcam") };
+            if heard {
+                now.microphone = ears.as_mut().map(|e| e.recording()).unwrap_or_default();
+            }
             // Windows' own parts are not worth an alert.
             for v in [&mut now.microphone, &mut now.camera] {
                 v.retain(|p| !p.to_lowercase().contains("\\windows\\system32\\"));
             }
             if now != last {
                 last = now.clone();
-                post(now);
+                post(now.clone());
             }
-            let woke = WaitForMultipleObjects(&[e, mic], false, INFINITE);
+            let woke = WaitForMultipleObjects(&[cam, mic], false, INFINITE);
             if woke == WAIT_FAILED {
                 return;
             }
-            written = woke == WAIT_OBJECT_0;
+            seen = woke == WAIT_OBJECT_0;
+            heard = !seen;
         }
     });
 }

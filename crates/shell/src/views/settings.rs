@@ -394,7 +394,7 @@ fn island_sub(i: Island) -> &'static str {
         Island::Timer => "Çalışınca müzik adasının yanında kendiliğinden çıkar. Başka yerde istersen seç",
         Island::Clock => "Yalnızca saat ve tarih. Açıkken öbür adadaki saat gizlenir",
         Island::Rates => "Serbest piyasa, TCMB ya da Altınkaynak. Adaya tıklayıp seç",
-        Island::Battery => "Kulaklık, fare ve telefon. Pillerine 5 dakikada bir bakar",
+        Island::Battery => "Kulaklık, fare ve telefon. Aşağıdan saatin yanına da alabilirsin",
         Island::Lights => "Philips Hue ve Govee. Ayarı Işıklar sayfasında",
         Island::Diary => "Yeri \"Genel > Günlük\" altında",
         Island::Discord => "Ses kanalındayken ya da oda düğmesi varsa görünür. Ayarı Discord sayfasında",
@@ -696,7 +696,11 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section("Ayrıntılar");
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            l.toggle("Saatin yanında pil halkaları", "Kulaklık, fare ve telefon. %30'da turuncu, %15'te kırmızı olur", cfg.bar.battery_rings, |c| c.bar.battery_rings ^= true);
+            l.pick(
+                "Saatin yanında piller",
+                "Kulaklık, fare ve telefon saatin adasında durur. Kapalıyken pillerin kendi adası olur",
+                picks!(cfg.bar.batteries, bar.batteries; "Kapalı" => Beside::Off, "Halkalar" => Beside::Rings, "Piller" => Beside::Cells),
+            );
             if st.shows(Island::Gpu) {
                 l.pick("Ekran kartı adasında", "", picks!(cfg.bar.gpu, bar.gpu; "Yük" => GpuShows::Load, "Bellek" => GpuShows::Memory, "Sıcaklık" => GpuShows::Temperature));
             }

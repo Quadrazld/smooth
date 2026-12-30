@@ -154,6 +154,11 @@ impl App {
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
                 wins::close(h);
+                if matches!(self.panel(), Some(What::Windows(_))) {
+                    // It may ask whether to save first, so its picture stays until it is really gone.
+                    self.after(Tick::Windows, 200);
+                    return;
+                }
                 self.st.wins.retain(|x| x.hwnd != h);
                 self.st.switch.retain(|x| *x != h);
                 self.switch_all.retain(|x| *x != h);
@@ -388,6 +393,10 @@ impl App {
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
+                self.dirty |= topic::SOUND;
+            }
+            Act::Lit(m) => {
+                self.st.lit = m;
                 self.dirty |= topic::SOUND;
             }
             Act::Mixer => {
@@ -660,7 +669,7 @@ impl App {
                 // Windows usually starts it again by itself.
                 std::thread::sleep(Duration::from_secs(3));
                 if taskbar::explorer_bars().is_empty() {
-                    util::run("explorer.exe", "", false);
+                    util::run(&util::explorer(), "", false);
                 }
             }),
         }

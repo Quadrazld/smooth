@@ -1,11 +1,13 @@
 //! Small helpers shared by the other modules.
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Time::*;
 use windows::Win32::UI::HiDpi::*;
@@ -22,6 +24,15 @@ pub fn id(h: HWND) -> isize {
 /// Text of a fixed-size, zero-terminated buffer.
 pub fn text(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(buf.len())])
+}
+/// A file that another program keeps. Nobody promises how long it is, and one that is far too long is as good as none.
+pub fn read(path: impl AsRef<Path>) -> Option<String> {
+    read_up_to(path.as_ref(), 8 << 20)
+}
+fn read_up_to(path: &Path, most: u64) -> Option<String> {
+    let mut b = vec![];
+    std::fs::File::open(path).ok()?.take(most + 1).read_to_end(&mut b).ok()?;
+    (b.len() as u64 <= most).then(|| String::from_utf8_lossy(&b).into_owned())
 }
 /// Take over a string allocated by COM.
 pub fn take(p: PWSTR) -> String {
@@ -311,9 +322,22 @@ pub fn run_in(target: &str, args: &str, dir: &str) -> bool {
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
+/// The full path of a program that comes with Windows. By its name alone Windows would look next to our own file first,
+/// and that may still be in the folder for downloads.
+pub fn system(name: &str) -> String {
+    let mut b = [0u16; 260];
+    unsafe { GetSystemDirectoryW(Some(&mut b)) };
+    format!("{}\\{name}", text(&b))
+}
+/// Explorer is the one that lies elsewhere.
+pub fn explorer() -> String {
+    let mut b = [0u16; 260];
+    unsafe { GetSystemWindowsDirectoryW(Some(&mut b)) };
+    format!("{}\\explorer.exe", text(&b))
+}
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
-    run("explorer.exe", &format!("/select,\"{path}\""), false);
+    run(&explorer(), &format!("/select,\"{path}\""), false);
 }
 
 /// Bring a window to the front and give it the keyboard.
@@ -464,9 +488,23 @@ pub fn utf16(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_file_that_is_too_long_is_not_read() {
+        let p = std::env::temp_dir().join(format!("smooth-read-{}", std::process::id()));
+        std::fs::write(&p, "12345").unwrap();
+        assert_eq!((super::read_up_to(&p, 5).as_deref(), super::read_up_to(&p, 4)), (Some("12345"), None));
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(super::read(&p), None);
+    }
+    #[test]
     fn knows_the_language_of_windows() {
         let name = super::ui_language();
         assert!(name.len() >= 2 && name.is_ascii(), "{name}");
+    }
+    #[test]
+    fn programs_of_windows_are_where_they_should_be() {
+        for f in ["cmd.exe", "taskmgr.exe", "DisplaySwitch.exe", r"WindowsPowerShell\v1.0\powershell.exe"].map(super::system).into_iter().chain([super::explorer()]) {
+            assert!(std::path::Path::new(&f).is_absolute() && std::path::Path::new(&f).is_file(), "{f}");
+        }
     }
     #[test]
     fn sums() {

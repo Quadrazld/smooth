@@ -27,6 +27,9 @@ pub fn cornered(st: &State) -> bool {
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let screen = st.screen_of(ctx.monitor);
     let mut order = st.cfg.bar.order_for(screen).to_vec();
+    if st.cfg.bar.batteries_beside(screen) {
+        order.retain(|i| *i != Island::Battery);
+    }
     // It is there only while it runs, so nobody has to choose it before. Its place is beside the pill.
     let guest = !order.contains(&Island::Timer);
     if let Some(n) = order.iter().position(|i| *i == Island::Pill).filter(|_| guest) {

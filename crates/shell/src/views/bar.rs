@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::battery::{Gauge, Kind as Device, State as Charge};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, GpuShows, Island};
+use smooth_core::config::{Ai, Beside, Count, Detail, DiskShows, GpuShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -122,6 +122,10 @@ pub fn offered(st: &State) -> Option<u64> {
     st.stash.items.iter().find(|i| matches!(&i.kind, StashKind::Files(f) if f[..] == [p.clone()])).map(|i| i.id)
 }
 
+/// The meters that need no new picture while what they say stays the same.
+pub fn meters(st: &State) -> [String; 3] {
+    [Island::Memory, Island::Disk, Island::Network].map(|i| detail(st, i))
+}
 /// What an island says, in words.
 fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
@@ -329,27 +333,36 @@ fn timer(f: &mut Flow, st: &State) {
     f.gap(6.0);
 }
 /// The battery of every device, small and beside the time. A ring has no colour until there is something to do.
-fn rings(f: &mut Flow, st: &State) {
-    use smooth_core::battery::Call;
-    if !st.cfg.bar.battery_rings {
-        return;
+fn beside(f: &mut Flow, st: &State) {
+    match st.cfg.bar.batteries {
+        Beside::Off => {}
+        Beside::Cells => batteries(f, st),
+        Beside::Rings => rings(f, st),
     }
-    for d in st.gauges.iter().take(4) {
+}
+fn rings(f: &mut Flow, st: &State) {
+    for d in &st.gauges {
         f.gap(5.0);
-        f.add(24.0, |ui, r| {
+        f.add(if d.power.charging { 35.0 } else { 24.0 }, |ui, all| {
             let c = ui.c;
-            let col = match d.power.call() {
-                Call::Quiet => c.text.alpha(0.75),
-                Call::Charging => c.good,
-                Call::Soon => c.warn,
-                Call::Now => c.bad,
-            };
-            ui.p.ring(r.cx(), r.cy(), 11.0, 2.2, d.power.percent as f32 / 100.0, col, c.track);
-            ui.p.icon(device_glyph(d.kind), r, 12.5, c.text);
-            let s = ui.spot(r.inset(-2.0, 6.0), &d.said(), 12.0, Act::Toggle(What::Home));
+            let r = rect(all.x, all.y, 24.0, all.h);
+            ui.p.ring(r.cx(), r.cy(), 11.0, 2.2, d.power.percent as f32 / 100.0, charge_color(&c, d), c.track);
+            let (sign, col) = if d.muted { (g::MIC_OFF, c.bad) } else { (device_glyph(d.kind), c.text) };
+            ui.p.icon(sign, r, 12.5, col);
+            if d.power.charging {
+                ui.p.icon(g::BOLT, rect(r.right() + 1.0, r.y, 10.0, r.h), 10.0, c.good);
+            }
+            let s = ui.spot(all.inset(-2.0, 6.0), &d.said(), 12.0, Act::None);
             s.alt = Act::Open(What::Menu(Menu::Battery));
             s.tip = Some(d.said());
         });
+    }
+}
+fn charge_color(c: &Palette, d: &Gauge) -> Color {
+    match d.power.state() {
+        Charge::Good => c.good,
+        Charge::Fair => c.warn,
+        Charge::Poor => c.bad,
     }
 }
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -689,11 +702,7 @@ fn five_bars(ui: &mut Ui, r: Rect, d: &Gauge) {
     let case = rect(r.x, (r.cy() - 9.0).round(), 11.0, 18.0);
     ui.p.stroke(case, 2.5, 1.0, c.dim);
     ui.p.fill(rect(case.x + 3.0, case.y - 1.0, 5.0, 1.0), 0.5, c.dim);
-    let col = match d.power.state() {
-        Charge::Good => c.good,
-        Charge::Fair => c.warn,
-        Charge::Poor => c.bad,
-    };
+    let col = charge_color(&c, d);
     for n in 0..d.power.bars() {
         ui.p.fill(rect(case.x + 2.0, case.bottom() - 4.0 - n as f32 * 3.0, 7.0, 2.0), 0.5, col);
     }
@@ -818,7 +827,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(7.0);
                     f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
                 });
-                rings(f, st);
+                beside(f, st);
             }
             f.gap(6.0);
             return;
@@ -837,8 +846,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 ui.center(&time, rect(r.x, r.y + 4.0, r.w, 18.0), 13.5, 600, ui.c.text);
                 ui.center(&date, rect(r.x, r.y + 21.0, r.w, 14.0), 10.5, 400, ui.c.dim);
             });
-            rings(f, st);
-            f.gap(11.0);
+            beside(f, st);
+            f.gap(if st.cfg.bar.batteries == Beside::Cells && !st.gauges.is_empty() { 4.0 } else { 11.0 });
             return;
         }
         Island::Memory => {
@@ -1580,6 +1589,21 @@ fn heaven(ui: &mut Ui, r: Rect, s: &smooth_core::night::Sky) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_meter_is_painted_again_only_when_it_says_something_else() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        (st.stats.mem_total, st.stats.mem_used) = (32 << 30, 8 << 30);
+        let was = meters(&st);
+        st.stats.mem_used += 1000;
+        assert_eq!(meters(&st), was);
+        st.stats.mem_used += 1 << 30;
+        let now = meters(&st);
+        assert_ne!(now[0], was[0]);
+        assert_eq!(now[1..], was[1..]);
+    }
+
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

@@ -42,9 +42,8 @@ pub enum Note {
 pub struct Release {
     pub version: Version,
     pub notes: Vec<Note>,
-    /// Where the program can be fetched, and the same for somebody who has signed in.
+    /// Where the program can be fetched.
     pub url: String,
-    pub api: String,
     pub size: u64,
     /// SHA-256 in small hexadecimal letters.
     pub sum: String,
@@ -65,14 +64,11 @@ pub fn read(json: &str) -> Option<Release> {
         version: Version::parse(&tag)?,
         notes: notes(&text(&v, "body")),
         url: text(file, "browser_download_url"),
-        api: text(file, "url"),
         size: file.get("size")?.as_u64()?,
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url == format!("https://github.com/{REPO}/releases/download/{tag}/{FILE}")
-        && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
-        && r.page == format!("https://github.com/{REPO}/releases/tag/{tag}");
+    let ours = r.url == format!("https://github.com/{REPO}/releases/download/{tag}/{FILE}") && r.page == format!("https://github.com/{REPO}/releases/tag/{tag}");
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
     (ours && whole).then_some(r)
 }
@@ -207,7 +203,6 @@ mod tests {
         let page = |v: &mut Value| v["html_url"] = theirs(&v["html_url"]);
         let file = |v: &mut Value, k: &str| v["assets"][0][k] = theirs(&v["assets"][0][k]);
         assert_eq!(answer(|v| page(v)), None);
-        assert_eq!(answer(|v| file(v, "url")), None);
         assert_eq!(answer(|v| file(v, "browser_download_url")), None);
         let all = |v: &mut Value| {
             page(v);

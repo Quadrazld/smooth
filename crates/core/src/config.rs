@@ -53,6 +53,10 @@ choice!(
     /// What the island of the graphics card tells.
     GpuShows { Load, Memory, Temperature }
 );
+choice!(
+    /// How the batteries stand beside the time, if they do. They have no island of their own then.
+    Beside { Off, Rings, Cells }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -332,8 +336,7 @@ pub struct Bar {
     pub labels: bool,
     pub disk: DiskShows,
     pub gpu: GpuShows,
-    /// A small ring beside the time for the battery of every device that is known.
-    pub battery_rings: bool,
+    pub batteries: Beside,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -346,6 +349,10 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// Are the batteries on that screen shown beside the time? Only where there is one.
+    pub fn batteries_beside(&self, screen: Screen) -> bool {
+        self.batteries != Beside::Off && self.order_for(screen).iter().any(|i| matches!(i, Island::Clock | Island::Status))
+    }
     /// Its own islands, if it has any. The main screen is never left without a bar, or nobody would find the settings again.
     fn own_of(&self, s: Screen) -> Option<&Own> {
         self.screens.get(s.key).filter(|o| !s.main || !o.order.is_empty())
@@ -795,7 +802,7 @@ impl Default for Bar {
             labels: true,
             disk: DiskShows::Free,
             gpu: GpuShows::Load,
-            battery_rings: false,
+            batteries: Beside::Off,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -864,14 +871,24 @@ impl Config {
             if let Ok(x) = v.clone().try_into() {
                 return x;
             }
-            // Drop the keys that do not parse, keep the rest.
+            // Drop the keys that do not parse, keep the rest. A list only loses the entries that do not.
+            let one = |k: &str, v: &toml::Value| toml::Value::Table(toml::Table::from_iter([(k.to_string(), v.clone())]));
             let mut good = toml::Table::new();
             for (key, val) in v.as_table().into_iter().flatten() {
-                let mut one = toml::Table::new();
-                one.insert(key.clone(), val.clone());
-                if toml::Value::Table(one).try_into::<T>().is_ok() {
-                    good.insert(key.clone(), val.clone());
+                let fits = |v: &toml::Value| one(key, v).try_into::<T>().is_ok();
+                let mut val = val.clone();
+                if !fits(&val) {
+                    match &mut val {
+                        toml::Value::Array(a) => a.retain(|x| fits(&toml::Value::Array(vec![x.clone()]))),
+                        toml::Value::Table(t) => t.retain(|k, x| fits(&one(k, x))),
+                        _ => continue,
+                    }
+                    // With nothing left it says nothing.
+                    if val.as_array().is_some_and(|a| a.is_empty()) || !fits(&val) {
+                        continue;
+                    }
                 }
+                good.insert(key.clone(), val);
             }
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
@@ -1279,6 +1296,18 @@ mod tests {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn one_unknown_entry_does_not_cost_the_list() {
+        // An island of a newer version, after going back to this one.
+        let c = Config::parse("[bar]\norder = [\"tray\", \"status\", \"from-tomorrow\", \"apps\", \"pill\"]\npins = [\"a\", 7, \"b\"]\n");
+        assert_eq!(c.bar.order, [Island::Tray, Island::Status, Island::Apps, Island::Pill]);
+        assert_eq!(c.bar.pins, Some(vec!["a".into(), "b".into()]));
+        let c = Config::parse("[ai.accounts]\nclaude = \"hidden\"\ncodex = \"somewhere\"\n");
+        assert_eq!(c.ai.accounts, BTreeMap::from([("claude".into(), Seat::Hidden)]));
+        // Nothing in it makes sense, or it is only whole with all its parts.
+        assert_eq!(Config::parse("[bar]\norder = [\"x\", 1]\n").bar.order, Bar::default().order);
+        assert_eq!(Config::parse("[weather.town]\nname = \"Rome\"\nregion = \"\"\nlat = \"x\"\nlon = 1.0\n").weather.town, None);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

@@ -24,17 +24,32 @@ those who use Smooth: what they will notice, in plain words.
 - Uygulama simgelerinde okunmamış sayısı ve kopyalama ya da indirme ilerlemesi görünür. Ayarlardan kapatılır.
 - Biten indirme müzik adasında bekler: tıklayınca açılır, adadan çekip başka bir pencereye bırakabilirsin.
 - Ekran kartı adası: yük, bellek ya da sıcaklık. Ayarlar > Adalar'dan eklenir.
-- Saatin yanında pil halkaları: kulaklık, fare ve telefon için küçük halkalar; %30'da turuncu, %15'te kırmızı olur. Ayarlar > Adalar'dan açılır.
+- Piller saatin yanında: kulaklık, fare ve telefon saatin adasında halka ya da pil olarak durur, şarja göre yeşil, turuncu ve kırmızı olur. Ayarlar > Adalar'dan seçilir; açıkken ayrı pil adası çıkmaz.
 - Pano listesindeki bir resmin içindeki yazı, resmi seçince çıkan Yazıyı kopyala düğmesiyle kopyalanabilir; resim bilgisayardan çıkmaz. Kopyalanan bir link kare kod olarak gösterilip telefonla okutulabilir.
 - Takılı USB bellek ve diskler hızlı ayarlarda görünür, oradan güvenle çıkarılır.
 - Kronometre: ana paneldeki Kronometre düğmesiyle başlar. Kronometre ve zamanlayıcı artık müzik adasında değil, onun yanında çıkan kendi küçük adasında durur; duraklatma, tur alma ve bitirme düğmeleri oradadır. Adaya basınca turların listesi açılır, en hızlısı yeşil, en yavaşı kırmızıdır.
 
+- Birden fazla ekranda parlaklık: hızlı ayarlarda çubuğun yanındaki Hepsi, 1, 2 düğmeleriyle bütün ekranlar birlikte ya da tek tek ayarlanır.
+
 ### Farklı
+
+- Bilgisayar kapalı ya da uykudayken kumanda siyah ekranda beklemez; Bilgisayara ulaşılamıyor yazar ve bilgisayar gelince kendiliğinden açılır.
 
 - Telefondan ses değiştirince yalnızca şarkının sesi değişir, oyun ve Discord aynı kalır. "Telefondan en yüksek ses" ayarı bu yüzden kalktı.
 - Telefonda tek bir Ses düğmesi yeter: listeden Sustur, %25, %50 gibi bir satır seçilir. Tarifi Ayarlar > Telefon > Talimatları aç'ta.
 - Pano listesi ve içindeki yeni resimler diske şifreli yazılır, yalnızca senin Windows hesabın açabilir. Şifre ve erişim anahtarına benzeyen yazılar listeye alınmaz. Daha önce kopyalanmış resimler olduğu gibi kalır. Eski bir sürüme dönersen pano listesi orada boş görünür.
 - Ekran paylaşılırken ya da kaydedilirken bildirimler adada çıkmaz. Ayarlardan kapatılır.
+
+### Düzeltilen
+
+- Smooth üst üste üç kez çökerse yeniden açılmaz, Windows'un görev çubuğunu geri verir.
+- Açılışta ve gizli simgeler alınırken büyütülmüş pencereler artık defalarca yer değiştirmez.
+- Yapılacaklar, pano ya da ayarlar dosyasındaki tek bozuk kayıt bütün listeyi boşaltmaz; o anda meşgul olan bir dosyanın üstüne boş liste yazılmaz. Telefon, ışıklar ve Discord eşleşmesi de bu yüzden kaybolmaz.
+- Yanıt vermeyen bir müzik programı müzik adasını kilitlemez.
+- Boyutunu olduğundan çok büyük gösteren bir resim Smooth'u kapatmaz.
+- Ekran kapanıp açılınca adalar yerine oturur; çizilemeyen bir ada ötekileri bozmaz.
+- Daha az iş: mikrofonlar gereksiz yere açılmaz, başlığı sürekli değişen pencereler listeyi yormaz, monitöre her parlaklık adımında soru sorulmaz, sayısı değişmeyen ölçümler ve söz değişince pil adası yeniden çizilmez, ekran kapalıyken seyrek bakılır.
+- Windows programları tam adresiyle başlatılır; güncelleme için dışarıdan bir program çağrılmaz.
 
 ## 1.4.5
 

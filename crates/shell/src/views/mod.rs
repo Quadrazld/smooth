@@ -47,7 +47,7 @@ pub mod topic {
     pub const RATES: u32 = 1 << 25;
     pub const BATTERIES: u32 = 1 << 26;
     /// Another line of a song, or other words. The pill hears of it as `PILL`, if it shows them.
-    pub const LYRICS: u32 = 1 << 26;
+    pub const LYRICS: u32 = 1 << 31;
     pub const LAMPS: u32 = 1 << 27;
     pub const VOICE: u32 = 1 << 28;
     pub const PAYMENTS: u32 = 1 << 29;

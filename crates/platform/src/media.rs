@@ -4,7 +4,7 @@ use crate::Post;
 use smooth_core::aeri::Repeat;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
@@ -173,16 +173,42 @@ impl Drop for Transport {
     }
 }
 
+/// The answer of a player or of Windows. One that hangs must not keep this thread for ever.
+macro_rules! answer {
+    ($asked:expr) => {
+        $asked.and_then(|asked| {
+            let until = Instant::now() + Duration::from_secs(3);
+            // 0: it has started and is not done.
+            while asked.Status()?.0 == 0 {
+                if Instant::now() > until {
+                    let _ = asked.Cancel();
+                    return Err(Error::from_hresult(windows::Win32::Foundation::E_ABORT));
+                }
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            asked.GetResults()
+        })
+    };
+}
+
+/// Windows refuses while players come and go. Without another try there would be no music until the next start.
+fn manager() -> Option<Manager> {
+    [0, 1, 2, 5, 15, 60, 300].into_iter().find_map(|wait| {
+        std::thread::sleep(Duration::from_secs(wait));
+        answer!(Manager::RequestAsync()).ok()
+    })
+}
+
 const TICKS: f64 = 1e7;
 
 fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
-    let s = r.OpenReadAsync().ok()?.join().ok()?;
+    let s = answer!(r.OpenReadAsync()).ok()?;
     let n = s.Size().ok()?;
     if n == 0 || n > 20_000_000 {
         return None;
     }
     let rd = DataReader::CreateDataReader(&s.GetInputStreamAt(0).ok()?).ok()?;
-    rd.LoadAsync(n as u32).ok()?.join().ok()?;
+    answer!(rd.LoadAsync(n as u32)).ok()?;
     let mut b = vec![0u8; n as usize];
     rd.ReadBytes(&mut b).ok()?;
     image::decode(&b, 400).ok()
@@ -254,7 +280,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
-        let Ok(m) = Manager::RequestAsync().and_then(|a| a.join()) else { return };
+        let Some(m) = manager() else { return };
         let send = own.clone();
         let _ = m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
             let _ = send.send(Cmd::Sessions);
@@ -338,7 +364,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     _ => Ok(()),
                 };
                 if cmd == Cmd::Song {
-                    if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
+                    if let Ok(p) = answer!(s.TryGetMediaPropertiesAsync()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
                         let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
                         let new = p.Thumbnail().ok().and_then(|t| cover(&t));

@@ -196,6 +196,7 @@ pub enum Hits {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
     Volume,
+    /// Of all screens whose number is chosen beside it, or of this one if there is nothing to choose.
     Brightness(isize),
     App(String),
     /// The volume Aeri has of its own.
@@ -324,6 +325,8 @@ pub enum Act {
     Disconnect,
     Output(String),
     Mixer,
+    /// Turn the brightness of this screen, or of all together.
+    Lit(Option<isize>),
     Mute,
     MuteApp(String, bool),
     /// The player may be heard again.
@@ -761,6 +764,8 @@ pub struct State {
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
+    /// The one the brightness is turned for; all of them together if none is chosen.
+    pub lit: Option<isize>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
@@ -883,6 +888,15 @@ pub struct State {
 }
 
 impl State {
+    /// The screens the brightness is turned for in a panel on the screen `at`. With one that can be turned there is nothing to
+    /// choose, and it is only offered on that one itself.
+    pub fn lit_from(&self, at: isize) -> Vec<&os::power::Screen> {
+        match (&self.screens[..], self.lit) {
+            ([_, _, ..], Some(m)) if self.screens.iter().any(|s| s.monitor == m) => self.screens.iter().filter(|s| s.monitor == m).collect(),
+            ([_, _, ..], _) => self.screens.iter().collect(),
+            _ => self.screens.iter().filter(|s| s.monitor == at).collect(),
+        }
+    }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -918,6 +932,7 @@ impl State {
             net: Default::default(),
             battery: None,
             screens: vec![],
+            lit: None,
             mode: None,
             plans: vec![],
             in_use: Default::default(),

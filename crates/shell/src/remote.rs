@@ -66,7 +66,7 @@ impl App {
         }
         if !self.page.looked {
             self.page.looked = true;
-            self.page.kept = std::fs::read(file(FILE)).ok().and_then(|b| remote::unlock(&b));
+            self.page.kept = smooth_core::store::read_kept(&file(FILE)).and_then(|b| remote::unlock(&b));
             self.dirty |= topic::VIEW;
         }
         if self.page.line.is_none() && !self.page.stuck {

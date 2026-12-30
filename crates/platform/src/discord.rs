@@ -136,7 +136,7 @@ fn proof() -> Option<Proof> {
 fn kept(file: &Path) -> Option<Tokens> {
     // A few hundred bytes. Anything else is not ours.
     std::fs::metadata(file).ok().filter(|m| m.len() < 64 << 10)?;
-    Tokens::read(&vault::unlock(&std::fs::read(file).ok()?, PURPOSE)?)
+    Tokens::read(&vault::unlock(&smooth_core::store::read_kept(file)?, PURPOSE)?)
 }
 
 struct Serve {

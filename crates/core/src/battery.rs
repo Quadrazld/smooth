@@ -34,25 +34,9 @@ impl Power {
     fn rough(&self) -> bool {
         self.charging && !self.exact
     }
-    pub fn call(&self) -> Call {
-        match self.percent {
-            _ if self.charging => Call::Charging,
-            31.. => Call::Quiet,
-            16.. => Call::Soon,
-            _ => Call::Now,
-        }
-    }
     pub fn low(&self) -> bool {
         self.bars() == 1 && !self.charging
     }
-}
-/// What a small ring says about a battery. It has no colour until there is something to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Call {
-    Quiet,
-    Charging,
-    Soon,
-    Now,
 }
 /// How well off a battery is, for its colour. The word about a low one comes later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -415,12 +399,6 @@ pub fn bluetooth(sides: &[Side], parts: &[(String, u8)]) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn a_ring_calls_only_when_there_is_something_to_do() {
-        let at = |percent, charging| Power { percent, exact: true, charging }.call();
-        assert_eq!([at(100, false), at(31, false), at(30, false), at(16, false), at(15, false), at(0, false)], [Call::Quiet, Call::Quiet, Call::Soon, Call::Soon, Call::Now, Call::Now]);
-        assert_eq!(at(5, true), Call::Charging);
-    }
 
     fn long(start: &[u8], n: usize) -> Vec<u8> {
         let mut v = start.to_vec();
