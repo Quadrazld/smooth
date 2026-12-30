@@ -1,5 +1,5 @@
 //! Settings. Each page is a list of rows; every change applies at once.
-use super::bar::{limit, utc};
+use super::bar::{limit, percent, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
@@ -55,7 +55,7 @@ fn also(p: Page) -> &'static str {
         Page::Bar => "görev çubuğu taskbar gizle ikon simge",
         Page::Islands => "ada saat ses çıkışı kulaklık hoparlör monitör şarj pil halka çubuk dolan simge kronometre zamanlayıcı ekran kartı gpu kurlar dolar altın işlemci bellek",
         Page::Search => "kısayol tuş klavye alt tab windows",
-        Page::Alerts => "rahatsız etme sessiz bildirim indirme steam qbittorrent torrent",
+        Page::Alerts => "rahatsız etme sessiz bildirim sesi ses yükseklik saat adası indirme steam qbittorrent torrent",
         Page::Home => "zamanlayıcı odak pano yapılacaklar",
         Page::Music => "şarkı spotify aeri apple music lyrics romanization türkçe okunuş",
         Page::Feeds => "hava durumu şehir takvim ödeme github",
@@ -639,7 +639,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
-            l.toggle("Açılışta karşıla", "Oturum açınca adada bir kez “İyi akşamlar” gibi bir selam", cfg.general.greets, |c| c.general.greets ^= true);
+            l.toggle("Açılışta karşıla", "Oturum açınca, uykudan ya da yarım saatlik aradan dönünce adada bir selam", cfg.general.greets, |c| c.general.greets ^= true);
             diary(l);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
@@ -835,7 +835,24 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle("Ekran paylaşırken sus", "Yayında, kayıtta ya da projektörde hapta yazı çıkmaz, hepsi ana panelde bekler", cfg.alerts.quiet_shared, |c| c.alerts.quiet_shared ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.toggle(
+                "Saatin adasında göster",
+                "Ada mesaj sığacak kadar genişler, müzik adası rahat kalır. Kapalıyken ya da saatsiz bir ekran varsa müzik adasında çıkar",
+                cfg.alerts.with_clock,
+                |c| c.alerts.with_clock ^= true,
+            );
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+            l.toggle("Bildirim sesi", "Kısa ve yumuşak iki nota. Rahatsız etme açıkken ve ekran paylaşırken çalmaz", cfg.alerts.sound, |c| c.alerts.sound ^= true);
+            if cfg.alerts.sound {
+                if let Some(q) = l.row("Sesin yüksekliği", "Kaydırırken çalar", 300.0) {
+                    let level = cfg.alerts.sound_level;
+                    l.ui.slider(rect(q.right() - 290.0, q.cy() - 14.0, 160.0, 28.0), level, None, "Bildirim sesinin yüksekliği", Slide::Chime);
+                    let color = l.ui.c.text;
+                    l.ui.right(&percent(level), rect(q.right() - 126.0, q.y, 46.0, q.h), 12.5, 400, color);
+                    l.ui.button(rect(q.right() - 68.0, q.cy() - 15.0, 68.0, 30.0), None, "Dinle", Kind::Normal, Act::Chime);
+                }
+                l.note("Programlar kendi sesini de çalıyorsa iki ses duyarsın. Windows'unkini kapatmak için: Windows Ayarları > Sistem > Bildirimler > Bildirimlerin ses çalmasına izin ver.");
+            }
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle("İndirme adası", "Tarayıcı, Steam ve qBittorrent indirmeleri. Hangi ekranda duracağı Adalar'da seçilir", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
             if cfg.alerts.downloads {

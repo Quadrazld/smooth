@@ -2,9 +2,9 @@
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
 use crate::util::{process_path, take};
 use crate::Post;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{E_ACCESSDENIED, PROPERTYKEY};
@@ -359,7 +359,33 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
 pub const BANDS: usize = 7;
 static LISTENING: AtomicU32 = AtomicU32::new(0);
 
-/// Listen to what `app` plays and report how much each band moves, about 30 times a second. `app` is the name the
+/// How loud the next one is, as the bits of a number, and whether one is heard.
+static CHIME: AtomicU32 = AtomicU32::new(0);
+static CHIMES: AtomicBool = AtomicBool::new(false);
+/// The sound of a notification. Asked again while it is heard, it is not begun anew, but follows once more if it is to be louder or softer
+/// by now: so a slider can be tried without a pause.
+pub fn chime(level: f32) {
+    CHIME.store(level.to_bits(), Relaxed);
+    if CHIMES.swap(true, Relaxed) {
+        return;
+    }
+    crate::util::thread("chime", || {
+        loop {
+            let now = CHIME.load(Relaxed);
+            let wav = smooth_core::chime::wav(f32::from_bits(now));
+            // It is done with the memory when it comes back. As one of the sounds of Windows, it brings no line of its own to the mixer.
+            unsafe { _ = PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT | SND_SYSTEM) };
+            if CHIME.load(Relaxed) == now {
+                break;
+            }
+        }
+        CHIMES.store(false, Relaxed);
+    });
+}
+
+/// So often the bars move.
+pub const PACE: Duration = Duration::from_millis(16);
+/// Listen to what `app` plays and report how much each band moves, about 60 times a second. `app` is the name the
 /// player has in the media controls.
 /// Only the levels leave this function; the sound itself is thrown away.
 pub fn listen(app: String, post: Post<[f32; BANDS]>) {
@@ -437,8 +463,9 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
         let mut ring = vec![0f32; N];
         let mut at = 0;
         let mut dance = Dance::default();
+        let (mut last, mut heard) = (Instant::now(), None::<Instant>);
         while LISTENING.load(Relaxed) == me {
-            std::thread::sleep(Duration::from_millis(33));
+            std::thread::sleep(PACE);
             if LISTENING.load(Relaxed) != me {
                 break;
             }
@@ -455,14 +482,21 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
                 any |= n > 0 && !silent;
                 cap.ReleaseBuffer(n)?;
             }
-            if let Some(levels) = dance.step(if any { bands(&ring, at, rate) } else { [SILENCE; BANDS] }) {
+            // Sound comes in packets of some ten milliseconds, so one look without any is no silence yet.
+            let now = Instant::now();
+            if any {
+                heard = Some(now);
+            }
+            let sounds = heard.is_some_and(|t| now - t < Duration::from_millis(60));
+            let gone = std::mem::replace(&mut last, now);
+            if let Some(levels) = dance.step(if sounds { bands(&ring, at, rate) } else { [SILENCE; BANDS] }, (now - gone).as_secs_f32()) {
                 if LISTENING.load(Relaxed) == me {
                     *flat = levels == [0.0; BANDS];
                     post(levels);
                 }
             }
             // Nothing to hear for two seconds: is it playing somewhere else by now?
-            if dance.quiet > 0 && dance.quiet % 60 == 0 && take(output_of(&e, app)?.GetId()?) != here {
+            if dance.quiet >= 2.0 && std::mem::take(&mut dance.quiet) > 0.0 && take(output_of(&e, app)?.GetId()?) != here {
                 break;
             }
         }
@@ -476,41 +510,62 @@ const SILENCE: f32 = -120.0;
 const SPAN: f32 = 22.0;
 /// Anything whose peaks are lower than this is shown as quiet, not blown up.
 const FAINT: f32 = -38.0;
+/// So much louder than a moment ago, in dB, is a full beat.
+const BEAT: f32 = 9.0;
 
 /// Turns loudness into the height of the bars.
 struct Dance {
     /// The loudest each band has been lately.
     top: [f32; BANDS],
     out: [f32; BANDS],
-    quiet: u32,
+    /// How fast each bar falls, in heights a second.
+    falls: [f32; BANDS],
+    /// How loud each band was a moment ago, in dB: what stands out from that is a beat.
+    before: [f32; BANDS],
+    /// Seconds without a sound, and whether that has been told.
+    quiet: f32,
+    flat: bool,
 }
 impl Default for Dance {
     fn default() -> Dance {
-        Dance { top: [FAINT; BANDS], out: [0.0; BANDS], quiet: 0 }
+        Dance { top: [FAINT; BANDS], out: [0.0; BANDS], falls: [0.0; BANDS], before: [SILENCE; BANDS], quiet: 0.0, flat: false }
     }
 }
 impl Dance {
-    /// Called about 30 times a second. `None`: still flat, nothing new to show.
-    fn step(&mut self, db: [f32; BANDS]) -> Option<[f32; BANDS]> {
+    /// `dt`: seconds since the last time. `None`: still flat, nothing new to show.
+    fn step(&mut self, db: [f32; BANDS], dt: f32) -> Option<[f32; BANDS]> {
+        let dt = dt.clamp(0.0, 0.1);
         for (t, db) in self.top.iter_mut().zip(db) {
             // It takes some ten seconds to get used to a quieter song.
-            *t = (*t - 0.1).max(db).max(FAINT);
+            *t = (*t - 3.0 * dt).max(db).max(FAINT);
         }
         let loudest = self.top.iter().copied().fold(FAINT, f32::max);
-        for ((o, db), t) in self.out.iter_mut().zip(db).zip(self.top) {
+        for b in 0..BANDS {
             // Mostly against its own peaks, and a little against the loudest band, so that a deep voice still looks deep.
-            let top = t * 0.8 + loudest * 0.2;
-            let now = ((db - top) / SPAN + 1.0).clamp(0.0, 1.0);
-            // Up at once, down gently.
-            *o = if now > *o { *o + (now - *o) * 0.65 } else { *o * 0.7 + now * 0.3 };
+            let top = self.top[b] * 0.8 + loudest * 0.2;
+            let level = ((db[b] - top) / SPAN + 1.0).clamp(0.0, 1.0);
+            // What goes on evenly stays low, so that there is room to leap; what is suddenly louder than a moment ago is the beat.
+            let beat = ((db[b] - self.before[b]) / BEAT).clamp(0.0, 1.0);
+            self.before[b] += (db[b] - self.before[b]) * (1.0 - (-dt / 0.12).exp());
+            let to = level * (0.62 + 0.38 * beat);
+            let o = &mut self.out[b];
+            if to >= *o {
+                // Up at once.
+                *o += (to - *o) * (1.0 - (-dt / 0.012).exp());
+                self.falls[b] = 0.0;
+            } else {
+                // Down like something that was thrown: slowly at first, then faster, never below what still sounds.
+                self.falls[b] = (self.falls[b] + 9.0 * dt).min(4.0);
+                *o = (*o - self.falls[b] * dt).max(to);
+            }
         }
         if self.out.iter().all(|v| *v < 0.01) {
             self.out = [0.0; BANDS];
-            self.quiet = self.quiet.saturating_add(1);
-        } else {
-            self.quiet = 0;
+            self.quiet += dt;
+            return (!std::mem::replace(&mut self.flat, true)).then_some(self.out);
         }
-        (self.quiet <= 1).then_some(self.out)
+        (self.quiet, self.flat) = (0.0, false);
+        Some(self.out)
     }
 }
 
@@ -577,24 +632,35 @@ mod tests {
     #[test]
     fn silence_settles_to_exact_zero_and_goes_idle() {
         let mut d = Dance { out: [0.8, 0.6, 0.9, 0.4, 0.5, 0.7, 0.3], ..Default::default() };
-        let sent: Vec<_> = (0..40).filter_map(|_| d.step([SILENCE; BANDS])).collect();
+        let sent: Vec<_> = (0..120).filter_map(|_| d.step([SILENCE; BANDS], 0.016)).collect();
         assert_eq!(sent.last().copied(), Some([0.0; BANDS]));
-        assert_eq!(d.step([SILENCE; BANDS]), None);
+        assert_eq!(d.step([SILENCE; BANDS], 0.016), None);
     }
     #[test]
     fn the_bars_move_as_much_in_a_quiet_song_as_in_a_loud_one() {
         // A beat twice a second that falls by 12 dB in between, after the bars got used to a loud one.
         let swing = |level: f32| {
             let mut d = Dance { top: [0.0; BANDS], ..Default::default() };
-            let heights: Vec<f32> = (0..900).filter_map(|i| d.step([level - (i % 15) as f32 * 0.8; BANDS])).skip(600).map(|v| v[0]).collect();
+            let heights: Vec<f32> = (0..900).filter_map(|i| d.step([level - (i % 15) as f32 * 0.8; BANDS], 0.033)).skip(600).map(|v| v[0]).collect();
             heights.iter().copied().fold(0.0, f32::max) - heights.iter().copied().fold(1.0, f32::min)
         };
         let (loud, quiet) = (swing(-6.0), swing(-26.0));
         assert!(loud > 0.25 && (loud - quiet).abs() < 0.05, "{loud} {quiet}");
         // But a whisper stays a whisper.
         let mut d = Dance::default();
-        let v = (0..90).filter_map(|_| d.step([-55.0; BANDS])).last().unwrap();
+        let v = (0..90).filter_map(|_| d.step([-55.0; BANDS], 0.033)).last().unwrap();
         assert!(v[0] < 0.3, "{v:?}");
+    }
+    #[test]
+    fn a_beat_leaps_and_falls_like_a_stone() {
+        let mut d = Dance { top: [-10.0; BANDS], ..Default::default() };
+        // Something that goes on evenly, then a drum of 30 ms on top of it.
+        let even = (0..60).filter_map(|_| d.step([-20.0; BANDS], 0.016)).last().unwrap()[0];
+        let leap = (0..3).filter_map(|_| d.step([-8.0; BANDS], 0.016)).last().unwrap()[0];
+        assert!(leap > even + 0.4, "{even} {leap}");
+        let falls: Vec<f32> = (0..12).filter_map(|_| d.step([-20.0; BANDS], 0.016)).map(|v| v[0]).collect();
+        assert!(falls[0] - falls[1] < falls[5] - falls[6], "{falls:?}");
+        assert!(falls.windows(2).all(|w| w[1] <= w[0]) && falls[11] >= even - 0.01, "{falls:?}");
     }
     #[test]
     fn the_player_decides_which_output() {

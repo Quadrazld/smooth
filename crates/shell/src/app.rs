@@ -17,6 +17,7 @@ use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::jumplist::{self, Entry, Section};
+use smooth_core::line::Due;
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::shutdown;
 use smooth_core::stash::StashKind;
@@ -184,7 +185,6 @@ const VOICES: Duration = Duration::from_millis(200);
 /// For so long what was changed here counts more than what the bridge says.
 const HUE_LATE: Duration = Duration::from_millis(2500);
 /// How long a login code is offered.
-const CODE: Duration = Duration::from_secs(45);
 /// How long prices are good for. The source works them out about every ten minutes.
 /// And not sooner again than this, however often somebody asks.
 const RATES_LEAST: Duration = Duration::from_secs(5);
@@ -419,6 +419,10 @@ pub struct App {
     /// The taskbar of Explorer that knows of us.
     explorer: isize,
     visible: bool,
+    /// Since when nobody can see anything, and whether the computer was asleep meanwhile; for `greet`.
+    left: (Option<i64>, bool),
+    /// Somebody has come back and is to be greeted.
+    back: bool,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
@@ -626,6 +630,8 @@ impl App {
             game: false,
             explorer: taskbar::main_bar(),
             visible: true,
+            left: (None, false),
+            back: false,
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -1828,7 +1834,7 @@ impl App {
         self.follow_discord();
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.code.as_ref().map(|c| c.leads()), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -1930,7 +1936,13 @@ impl App {
                 let now = Instant::now();
                 self.loosen_pill(matches!(self.hover, Some((_, Slot::Bar(Island::Pill | Island::Status), _))));
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
-                    self.st.toast = None;
+                    // Who points at it is still reading, unless the mouse just lies there.
+                    let tells = |i| if self.st.beside_music() { self.st.displays.iter().any(|d| self.st.tells(d.0, i)) || matches!(i, Island::Clock | Island::Status) } else { i == Island::Pill };
+                    let read = matches!(&self.hover, Some((_, Slot::Bar(i), _)) if tells(*i)) && util::idle_seconds() < 10;
+                    match &mut self.st.toast {
+                        Some(t) if read => t.until = now + Duration::from_secs(1),
+                        _ => self.next_toast(),
+                    }
                 }
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
@@ -2233,6 +2245,8 @@ impl App {
             Ev::Plugged => self.after(Tick::Drives, 500),
             Ev::Resumed => {
                 self.look_off();
+                self.left.1 = true;
+                self.welcome();
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -2252,7 +2266,10 @@ impl App {
                     self.guard_diary();
                 }
                 self.dirty |= topic::CLOCK;
-                if on {
+                if !on {
+                    self.left.0.get_or_insert_with(util::now);
+                } else {
+                    self.welcome();
                     self.after(Tick::Display, 1500);
                     self.after(Tick::Look, 0);
                     if self.st.cfg.alerts.agents != Agents::Off {
@@ -2534,7 +2551,7 @@ impl App {
                 st.levels = v;
                 let flat = v == [0.0; os::audio::BANDS];
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
-                    s.levels(&v, Duration::from_millis(60), self.motion.reduced);
+                    s.levels(&v, os::audio::PACE * 2, self.motion.reduced);
                 }
                 self.show_bars();
             }
@@ -3333,7 +3350,8 @@ impl App {
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
+                // In the island of the clock a message brings the whole bar.
+                used: panel == Some(false) && !shot || panel.is_none() && menu || !full && self.st.beside_music() && self.tells_now(),
                 middle: panel == Some(true) || under || cargo || self.shown.numbers || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
@@ -3350,11 +3368,15 @@ impl App {
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
+        let shot = st.shot.is_some_and(|s| s.until > now);
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || !st.beside_music() && self.tells_now())
+    }
+    fn tells_now(&self) -> bool {
+        let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.toast.as_ref().is_some_and(|t| t.until > now) || code
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -3642,6 +3664,7 @@ impl App {
                 p.from = r;
             }
             self.close(true);
+            self.st.pinned_high = smooth_core::config::Home::WORDS_MAX;
             self.shown.pinned = Some(p);
         }
         self.st.pinned = self.shown.pinned.is_some();
@@ -3868,6 +3891,11 @@ impl App {
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
+                // One for all that came at once, and none while they are to wait quietly.
+                let shown = self.st.toast.is_some();
+                if !fresh.is_empty() && self.st.toasts.rings(Instant::now(), shown) && self.st.cfg.alerts.sound && !self.quiet() {
+                    os::audio::chime(self.st.cfg.alerts.sound_level);
+                }
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
                 }
@@ -3889,7 +3917,8 @@ impl App {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
         let text = format!("{}\n{}", n.title, n.body);
-        let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
+        let twin = |t: &Toast| t.note.aumid != n.aumid && t.note.title == n.title && t.note.body == n.body;
+        let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4) || self.st.toast.iter().chain(self.st.toasts.iter()).any(twin);
         self.said = (text, Instant::now());
         if again || self.told_by_shot(&n.aumid) || smooth_core::door::echo(&n.aumid, self.door_heard.map(|t| t.elapsed().as_secs_f32())) {
             return;
@@ -3898,7 +3927,6 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -3906,14 +3934,53 @@ impl App {
                 if self.seen_by_others() {
                     return;
                 }
-                self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
-                self.dirty |= topic::PILL;
+                let code = Code { digits: d, from, copied: false, until: Instant::now() + CODE };
+                // It goes first; what it covers gets its time afterwards.
+                if let Some(t) = &mut self.st.toast {
+                    t.until = t.until.max(code.leads() + Duration::from_secs(3));
+                }
+                self.st.code = Some(code);
+                self.dirty |= topic::PILL | topic::NOTES;
                 return;
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+            let t = Toast { note: n, until: Instant::now(), to: To::Sender };
+            if self.st.toast.is_some() {
+                self.st.toasts.add(t);
+            } else {
+                self.show_toast(t);
+            }
             self.dirty |= topic::NOTES;
+        }
+    }
+    fn show_toast(&mut self, mut t: Toast) {
+        let wished = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+        let letters = t.note.title.chars().count() + t.note.body.chars().count();
+        let from = self.st.code.as_ref().map_or(Instant::now(), |c| c.leads().max(Instant::now()));
+        t.until = from + smooth_core::line::stay(letters, wished, self.st.toasts.left() > 0);
+        self.st.toast_no = self.st.toast_no.wrapping_add(1);
+        self.st.toast = Some(t);
+        self.dirty |= topic::NOTES;
+    }
+    /// The one that is shown is done with. What waited must not be seen any more if others look on by now.
+    pub fn next_toast(&mut self) {
+        if let Some(t) = self.st.toast.take().filter(|t| t.note.body.len() > self.st.toast_past.len()) {
+            self.st.toast_past = t.note.body;
+        }
+        self.dirty |= topic::NOTES;
+        if self.st.toasts.left() > 0 && self.quiet() {
+            self.st.toasts.clear();
+        }
+        match self.st.toasts.turn() {
+            Some(Due::One(t)) => self.show_toast(t),
+            Some(Due::More(n)) => {
+                self.say(&format!("{n} bildirim daha geldi"), "Hepsi ana panelde, görmek için tıkla");
+                if let Some(t) = &mut self.st.toast {
+                    t.to = To::Home;
+                }
+            }
+            None => self.st.toast_past.clear(),
         }
     }
     /// What is due has a sign on the bar until somebody clicks it or has paid. A message says it once, only while somebody is there to see it.
@@ -4005,6 +4072,11 @@ impl App {
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
         let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, click: None, source: None };
+        // Whoever is interrupted has another turn.
+        if let Some(t) = self.st.toast.take().filter(|t| t.note.id != 0 && t.until > Instant::now()) {
+            self.st.toasts.back(t);
+        }
+        self.st.toast_no = self.st.toast_no.wrapping_add(1);
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -4253,16 +4325,29 @@ impl App {
             None => {}
         }
     }
-    /// Once for every time somebody signs in, and not when Smooth itself starts again.
+    /// The screen is on again, or the computer awake. While it is locked nobody would see a greeting: unlocking comes here once more.
+    fn welcome(&mut self) {
+        if !self.visible || !os::door::unlocked() {
+            return;
+        }
+        let (dark, slept) = std::mem::take(&mut self.left);
+        if self.st.cfg.general.greets && !self.run.hands_off && smooth_core::logon::returns(slept, dark, util::now()) {
+            self.back = true;
+            // The screens need a moment to be there again.
+            self.after(Tick::Greet, 3000);
+        }
+    }
+    /// Once for every time somebody signs in or comes back, and not when Smooth itself starts again.
     fn greet(&mut self) {
         let (at, kept) = (util::signed_in().unwrap_or(0), file("greeted.json"));
-        if !smooth_core::logon::greets(at, util::now(), store::load(&kept)) {
+        if !self.back && !smooth_core::logon::greets(at, util::now(), store::load(&kept)) {
             return;
         }
         // What has something to tell goes first.
         if self.st.toast.is_some() || self.st.code.is_some() {
             return self.after(Tick::Greet, 2000);
         }
+        self.back = false;
         let _ = store::save(&kept, &at);
         if self.quiet() {
             return;

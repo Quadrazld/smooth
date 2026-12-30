@@ -194,19 +194,17 @@ function behind(u) {
 let webbed = false, before = false
 function paint() {
   const n = now
-  $('title').textContent = n.title || (n.players.length ? 'Bir şey çalmıyor' : 'Müzik programı açık değil')
-  $('artist').textContent = n.artist
-  B.classList.toggle('off', !n.playing)
+    B.classList.toggle('off', !n.playing)
   if ($('toggle').dataset.is != '' + n.playing) { $('toggle').dataset.is = n.playing; $('toggle').innerHTML = n.playing ? PAUSE : PLAY; if (!calm.matches) $('toggle').firstChild.animate([{ transform: 'scale(.5)', opacity: 0 }, { transform: 'scale(1.12)', opacity: 1, offset: .6 }, { transform: 'none' }], 260) }
   $('toggle').ariaLabel = n.playing ? 'Duraklat' : 'Oynat'
   const none = !n.players.length
-  for (const b of ['toggle', 'prev', 'next', 'mute']) $(b).disabled = none
+  for (const b of ['toggle', 'prev', 'next', 'mute', 'hush']) $(b).disabled = none
   $('like').hidden = n.liked == null; $('like').classList.toggle('on', !!n.liked); $('like').ariaLabel = n.liked ? 'Beğeniyi kaldır' : 'Beğen'
   $('shuffle').classList.toggle('none', n.shuffle == null); $('shuffle').classList.toggle('on', !!n.shuffle); $('shuffle').ariaPressed = !!n.shuffle
   $('repeat').classList.toggle('none', n.repeat == null); $('repeat').classList.toggle('on', n.repeat > 0); $('repeat').ariaLabel = ['Tekrarla', 'Hepsi tekrarlanıyor', 'Bu şarkı tekrarlanıyor'][n.repeat || 0]
   $('repeat').innerHTML = svg(24, '<path d="M4 11V9a3 3 0 0 1 3-3h12M16.5 3.5L19 6l-2.5 2.5M20 13v2a3 3 0 0 1-3 3H5M7.5 20.5L5 18l2.5-2.5"/>' + (n.repeat == 2 ? '<path d="M11 10.5l1.2-.8v4.8"/>' : ''))
   $('here').disabled = !n.url
-  document.querySelector('.low').hidden = n.web
+  document.querySelector('.low').hidden = $('here').hidden = n.web
   if (n.web && $('sheet').classList.contains('up')) shut()
   $('addto').hidden = $('dislike').hidden = !n.aeri || !n.title
   $('t-recent').hidden = !n.recent; $('web').ariaChecked = n.browsers
@@ -220,25 +218,26 @@ function paint() {
   }
   const u = n.cover ? '/cover?' + n.cover : ''
   if (($('img').getAttribute('src') || '') != u) {
-    if (u) { $('img').src = u; $('mini').src = u } else { $('img').removeAttribute('src'); $('mini').removeAttribute('src') }
+    if (u) { $('img').src = $('mini').src = $('thumb').src = u } else { $('img').removeAttribute('src'); $('mini').removeAttribute('src'); $('thumb').removeAttribute('src') }
     behind(u)
   }
-  $('img').hidden = !n.cover; $('mini').style.visibility = n.cover ? '' : 'hidden'
+  $('img').hidden = !n.cover; $('thumb').hidden = !n.cover; if ([called($('title'), n.title || (n.players.length ? 'Bir şey çalmıyor' : 'Müzik programı açık değil')), called($('artist'), n.artist || '')].includes(true)) { changed = Date.now(); seat(); runs(); bare() } $('mini').style.visibility = n.cover ? '' : 'hidden'
   if (n.colours.length) { const s = document.documentElement.style; s.setProperty('--c1', dim(n.colours[0], 78)); s.setProperty('--c2', dim(n.colours[1] || n.colours[0], 44)); s.setProperty('--a', bright(n.colours[0])) }
   if (!n.playing) dance([])
   loud(); film(); tick()
   // What a browser plays has no words and hardly a cover: its picture goes up by itself, and afterwards all is as it was.
   if (n.web != webbed) {
     webbed = n.web; B.classList.toggle('web', webbed)
-    if (webbed) { before = B.classList.contains('sing'); turned(true) } else turned(before)
+    if (webbed) { vast(false); before = B.classList.contains('sing'); turned(true) } else turned(before)
   }
 }
 function loud() {
   const n = now, v = n.muted ? 0 : n.volume ?? 0, off = n.muted
   $('volume').querySelector('i').style.width = v + '%'; $('volume').querySelector('b').textContent = off ? 'Sessiz' : n.volume == null ? '' : '%' + n.volume
   $('volume').ariaValueNow = v
-  $('mute').innerHTML = svg(28, SOUND + (off ? '<path d="M15 9.5l5 5M20 9.5l-5 5"/>' : '<path d="M15.500 9.500a4 4 0 0 1 0 5M18 7a7.500 7.500 0 0 1 0 10"/>'))
-  $('mute').classList.toggle('on', off); $('mute').ariaLabel = off ? 'Sesi aç' : 'Sustur'
+  // A finger may be on it: only the picture is changed, and only for another one.
+  for (const b of [$('mute'), $('hush')]) if (b.dataset.is != '' + off) { b.dataset.is = off; b.querySelector('svg')?.remove(); b.insertAdjacentHTML('afterbegin', svg(28, SOUND + (off ? '<path d="M15 9.5l5 5M20 9.5l-5 5"/>' : '<path d="M15.500 9.500a4 4 0 0 1 0 5M18 7a7.500 7.500 0 0 1 0 10"/>'))) }
+  for (const b of [$('mute'), $('hush')]) { b.classList.toggle('on', off); b.ariaLabel = b.id == 'hush' ? 'Ses' : off ? 'Sesi aç' : 'Sustur' }
 }
 function tick() {
   if (!now) return
@@ -258,7 +257,7 @@ function film() {
   $('moving').ariaChecked = film_on
   if (url != shown) { shown = url; B.classList.remove('moves'); if (url) v.src = url; else { v.removeAttribute('src'); v.load() } }
   if (!url) return
-  if (now.playing && !document.hidden && !B.classList.contains('sing')) v.play().catch(() => { }); else v.pause()
+  if (now.playing && !document.hidden && (!B.classList.contains('sing') || B.classList.contains('bare'))) v.play().catch(() => { }); else v.pause()
 }
 $('clip').onplaying = () => { if (shown) B.classList.add('moves') }
 $('clip').onerror = () => B.classList.remove('moves')
@@ -321,7 +320,7 @@ function sing() {
   const all = words && words.lines || []
   w.classList.toggle('plain', !words || !words.timed); reads = 0
   w.replaceChildren(...(all.length ? all : [{ t: 'Bu şarkının sözü yok' }]).map(l => { const p = el('p', '', l.t || '♪'); if (l.s) p.append(el('small', '', l.s)); if (l.at != null) p.onclick = () => begin(p, l.at); return p }))
-  w.scrollTop = 0; follow(true)
+  w.scrollTop = 0; follow(true); bare()
 }
 function follow(at_once) {
   if (!B.classList.contains('sing') || !words || !words.timed) return
@@ -343,30 +342,262 @@ for (const n of ['touchmove', 'wheel']) $('words').addEventListener(n, () => rea
 function begin(p, at) {
   if (!now.seek) return tell('Bu şarkı sarılamıyor')
   if (!calm.matches) p.animate([{ transform: 'scale(.96)' }, { transform: 'none' }], { duration: 260, easing: 'ease-out' })
-  reads = 0; now.position = at; now.at = Date.now() + ahead; touch('seek'); tick(); follow(true); ask({ c: 'seek', v: at })
+  reads = 0; go_to(at)
 }
 
-// The cover flies into the island at the top, where the music dances as in the bar of Smooth; a touch there brings it back.
-let flight = null
-function turned(on) {
-  if (on == B.classList.contains('sing')) return
-  const art = document.querySelector('.art'), far = art.getAnimations().find(a => a == flight)
-  B.classList.toggle('sing', on); film(); follow(true)
-  $('cover').tabIndex = on ? -1 : 0; $('isle').ariaLabel = on ? 'Kapağı göster' : 'Kapağı buraya al'
-  if (calm.matches) return
-  // Turned back halfway, it flies back from where it is.
-  if (far) return flight.reverse()
-  const c = $('cover').getBoundingClientRect(), m = $('mini').getBoundingClientRect(), size = m.width / art.offsetWidth
-  const rest = B.classList.contains('off') ? 'scale(.9)' : 'scale(1)'
-  const there = `translate(${m.left + m.width / 2 - c.left - c.width / 2}px,${m.top + m.height / 2 - c.top - c.height / 2}px) scale(${size})`
-  const way = [{ transform: rest, borderRadius: '22px' }, { transform: there, borderRadius: 9 / size + 'px' }]
-  B.classList.add('flies')
-  flight = art.animate(on ? way : way.reverse(), { duration: 480, easing: 'cubic-bezier(.35,.85,.3,1)' })
-  flight.onfinish = () => { flight = null; B.classList.remove('flies') }
+// A spring from where the finger left it, as fast as the finger was. Gives back what stops it.
+function glide(x, to, v, put, done) {
+  let last = performance.now(), id = 0
+  const from = x < to ? 1 : -1
+  const run = t => {
+    let left = Math.min(.05, Math.max(0, (t - last) / 1000)); last = t
+    for (; left > 0; left -= .004) { const d = Math.min(left, .004); v += (210 * (to - x) - 28 * v) * d; x += v * d }
+    if (Math.abs(to - x) < .002 && Math.abs(v) < .03 || (x - to) * from > 0) { put(to); return done && done() }
+    put(x); id = requestAnimationFrame(run)
+  }
+  id = requestAnimationFrame(run)
+  return () => cancelAnimationFrame(id)
 }
-$('cover').onclick = () => turned(true)
+// The last places of a finger, and how fast it was with them, in pixels a millisecond.
+function pace(ways, v, at) { ways.push([v.timeStamp, at]); if (ways.length > 5) ways.shift() }
+function speed(ways, v, at) { const w = ways[0], t = w ? v.timeStamp - w[0] : 0; return t > 0 && t < 160 ? (at - w[1]) / t : 0 }
+
+// The cover flies into the island at the top, where the music dances as in the bar of Smooth, and the words take its place. `f` says how far it is; a finger can throw it there and pull it back.
+let f = 0, takes = false, landing = () => { }
+const art = document.querySelector('.art')
+const middle = r => [r.left + r.width / 2, r.top + r.height / 2]
+function fly(v) {
+  f = v
+  const flies = v > 0 && v < 1
+  B.classList.toggle('flies', flies)
+  if (!flies) { art.style.transform = art.style.borderRadius = ''; return }
+  // Taken along by the name it becomes the small picture beside it, else the one in the island.
+  const m = $('mini').getBoundingClientRect(), t = $('thumb').getBoundingClientRect(), n = $('name').getBoundingClientRect(), [x, y] = middle($('cover').getBoundingClientRect())
+  const [mx, my] = !takes ? middle(m) : $('thumb').hidden ? [n.left + 26, n.top + 26] : middle(t)
+  const size = (takes ? 52 : m.width) / art.offsetWidth, rest = B.classList.contains('off') ? .9 : 1, now = rest + (size - rest) * v
+  art.style.transform = `translate(${(mx - x) * v}px,${(my - y) * v}px) scale(${now})`
+  art.style.borderRadius = (22 + (9 - 22) * v) / now + 'px'
+}
+function sings(on) {
+  B.classList.toggle('sing', on); film(); follow(true)
+  $('verse').ariaPressed = on; $('cover').tabIndex = on ? -1 : 0; $('isle').ariaLabel = on ? 'Kapağı göster' : 'Kapağı buraya al'
+}
+function turned(on, v = 0) {
+  landing(); landing = () => { }; if (slid) slide_to(0)
+  if (on != B.classList.contains('sing')) { if (!f && !on) f = 1; sings(on) }
+  if (calm.matches || document.hidden || f == (on ? 1 : 0) && !v) return fly(on ? 1 : 0)
+  landing = glide(f, on ? 1 : 0, v, fly)
+}
+// The words grow down over what one does not need while reading. `g` says how far they have, and the page follows it: see `--g`.
+let g = 0, going = () => { }
+function put(v) {
+  const was = g; g = v
+  B.style.setProperty('--g', v); B.classList.toggle('vast', v == 1); B.classList.toggle('grows', v > 0 && v < 1)
+  if (v != 1) softer()
+  if (!was && v) bare()
+  if (takes) {
+    fly(v)
+    if (!v || v == 1) { takes = false; B.classList.remove('takes'); if (!v) sings(false) }
+  }
+  // Without words it was the cover that stood there, and so it stays.
+  if (!v && B.classList.contains('bare')) { B.classList.remove('bare'); sings(false); fly(0) }
+  if ((v == 1) != (was == 1)) { $('grow').ariaExpanded = v == 1; $('grow').ariaLabel = v == 1 ? 'Sözleri küçült' : 'Sözleri büyüt'; runs() }
+  // The line that is sung stays in the middle.
+  const w = $('words'), p = w.children[Math.max(0, line)]
+  if (p && words && words.timed && Date.now() > reads) w.scrollTop = p.offsetTop - w.clientHeight / 2 + p.offsetHeight / 2
+}
+function vast(on, v = 0) {
+  going()
+  const to = on ? 1 : 0
+  if (g == to) return
+  if (calm.matches || document.hidden) return put(to)
+  seat(); going = glide(g, to, v, put)
+}
+// Around the arrow and at the name of the song the finger takes them along.
+for (const e of [$('pull'), $('name'), art]) {
+  let id = null, x = 0, y = 0, from = 0, far = 0, on = false, ways = []
+  e.addEventListener('pointerdown', v => {
+    if (!now || webbed || !v.isPrimary || v.button) return
+    id = v.pointerId; x = v.clientX; y = v.clientY; on = false; ways = []
+  })
+  e.addEventListener('touchmove', v => { if (on && v.cancelable) v.preventDefault() }, { passive: false })
+  addEventListener('pointermove', v => {
+    if (v.pointerId !== id) return
+    if (!on) {
+      const dx = v.clientX - x, dy = v.clientY - y
+      if (Math.hypot(dx, dy) < 8) return
+      if (Math.abs(dx) > Math.abs(dy)) return id = null
+      // From the cover there is only the way down: the words come, and it goes beside the name. Without words it stays.
+      if (!B.classList.contains('sing')) {
+        if (dy < 0) return id = null
+        landing(); landing = () => { }; if (slid) slide_to(0)
+        if (f) fly(0)
+        sings(true)
+        if (wordless()) B.classList.add('bare'); else { takes = true; B.classList.add('takes') }
+      } else if (f != 1) { landing(); landing = () => { }; fly(1) }
+      on = true; going(); y = v.clientY; from = g; seat()
+      // So far the name goes from one end to the other.
+      const top = x => { B.style.setProperty('--g', x); return $('name').getBoundingClientRect().top }
+      far = Math.max(140, -top(0) + top(1)); top(g)
+    }
+    pace(ways, v, v.clientY)
+    // Not quite to either end: what is done there waits for the finger to let go.
+    put(Math.min(.999, Math.max(.001, from + (v.clientY - y) / far)))
+  })
+  const end = v => {
+    if (v.pointerId !== id) return
+    id = null
+    if (!on) return
+    on = false; drawn = v.timeStamp
+    const fast = speed(ways, v, v.clientY)
+    vast(Math.abs(fast) > .35 ? fast > 0 : g > .5, fast * 1000 / far)
+  }
+  addEventListener('pointerup', end); addEventListener('pointercancel', end)
+}
+// Whoever has pulled did not mean the button under the finger.
+let drawn = 0
+document.addEventListener('click', v => { if (v.isTrusted && drawn && v.timeStamp - drawn < 350) { v.stopPropagation(); v.preventDefault() } }, true)
+$('grow').onclick = e => { e.stopPropagation(); vast(g < .5) }
+
+// Nothing to sing: while the words are grown, the cover takes their place. It waits a moment, since the words come after the song.
+let bares = 0, changed = 0
+const wordless = () => !(words && words.lines && words.lines.some(l => /[^\s♪]/.test(l.t || '')))
+function bare() {
+  clearTimeout(bares)
+  if (!wordless()) return B.classList.remove('bare')
+  if (!g || webbed || !now) return
+  const wait = changed + 900 - Date.now()
+  if (wait > 0 && !B.classList.contains('bare')) bares = setTimeout(bare, wait); else { B.classList.add('bare'); film() }
+}
+
+// What a finger does elsewhere: the cover thrown up goes into the island, pulled aside it brings the next song or the one before;
+// pulled down from the edge above the words it comes back; and the songs rise from the keys.
+let slid = 0
+function slide_to(x) { slid = x; art.classList.toggle('slides', x != 0); art.style.transform = x ? `translateX(${x}px) rotate(${x / 45}deg) scale(${B.classList.contains('off') ? .9 : 1})` : ''; art.style.opacity = x ? Math.max(0, 1 - Math.abs(x) / innerWidth) : '' }
+function next_song(way, v) {
+  const far = innerWidth * 1.05, was = $('img').getAttribute('src'), come = () => { slide_to(way * far * .6); landing = glide(way * .6, 0, 0, x => slide_to(x * far)) }
+  buzz(); ask({ c: way > 0 ? 'next' : 'prev' })
+  if (calm.matches) return slide_to(0)
+  landing = glide(slid / far, -way, v * 1000 / far, x => slide_to(x * far), () => {
+    // The new cover comes from the other side. If there is none, the old one does.
+    const end = Date.now() + 1100, wait = setInterval(() => { if ($('img').getAttribute('src') != was && $('img').complete || Date.now() > end) { clearInterval(wait); come() } }, 40)
+    landing = () => clearInterval(wait)
+  })
+}
+{
+  let id = null, x = 0, y = 0, what = '', whose = 'queue', way = '', far = 1, ways = [], from = 0
+  const reset = () => { id = null; way = '' }
+  document.addEventListener('pointerdown', v => {
+    if (!v.isPrimary) return
+    reset()
+    const t = v.target
+    if (!now || !now.players.length || v.button || !(t instanceof Element) || !t.closest('main') || /over|lost|pair|wait/.test(B.className)) return
+    const sing = B.classList.contains('sing'), bared = B.classList.contains('bare')
+    what = t.closest('.art') && (!sing || bared) ? 'art' : t.closest('.keys,.low') && !webbed ? 'songs' : sing && !webbed && v.clientY < $('words').getBoundingClientRect().top + 12 ? 'top' : ''
+    whose = t.closest('#mine') ? 'lists' : 'queue'
+    if (what) { id = v.pointerId; x = v.clientX; y = v.clientY; ways = [] }
+  })
+  document.addEventListener('touchmove', v => { if (id != null && what && v.cancelable) v.preventDefault() }, { passive: false })
+  addEventListener('pointermove', v => {
+    if (v.pointerId !== id) return
+    let dx = v.clientX - x, dy = v.clientY - y
+    if (!way) {
+      if (Math.hypot(dx, dy) < 9) return
+      const side = Math.abs(dx) > Math.abs(dy)
+      way = what == 'art' ? side ? 'side' : dy < 0 && !g ? 'up' : '' : what == 'top' ? !side && dy > 0 ? 'down' : '' : !side && dy < 0 ? 'songs' : ''
+      if (!way) return reset()
+      x = v.clientX; y = v.clientY; dx = dy = 0; landing(); landing = () => { }
+      if (way == 'side') from = slid
+      if (way == 'up') { slide_to(0); from = f; sings(true); far = Math.max(120, middle($('cover').getBoundingClientRect())[1] - middle($('mini').getBoundingClientRect())[1]) }
+      if (way == 'down') { going(); far = g ? 300 : Math.max(120, middle($('cover').getBoundingClientRect())[1] - middle($('mini').getBoundingClientRect())[1]); from = g; if (!f) f = 1; sings(false) }
+      if (way == 'songs') { turn(whose); rise($('sheet')); $('sheet').classList.add('pulls'); far = $('sheet').offsetHeight }
+    }
+    pace(ways, v, way == 'side' ? v.clientX : v.clientY)
+    if (way == 'side') slide_to(from + dx || .01)
+    if (way == 'up') fly(Math.min(.999, Math.max(.001, from - dy / far)))
+    if (way == 'down') { const p = Math.min(.999, Math.max(.001, dy / far)); if (from) put(from * (1 - p)); fly(1 - p) }
+    if (way == 'songs') $('sheet').style.transform = `translateY(${Math.min(far, Math.max(0, far + dy))}px)`
+  })
+  const end = v => {
+    if (v.pointerId !== id) return
+    const was = way, side = was == 'side', fast = speed(ways, v, side ? v.clientX : v.clientY), quick = Math.abs(fast) > .35 && v.type == 'pointerup'
+    reset()
+    if (!was) return
+    drawn = v.timeStamp
+    if (side) {
+      const go = quick ? fast * slid > 0 : v.type == 'pointerup' && Math.abs(slid) > innerWidth * .3
+      if (go) return next_song(slid < 0 ? 1 : -1, fast)
+      const wide = innerWidth; landing = glide(slid / wide, 0, fast * 1000 / wide, p => slide_to(p * wide))
+    }
+    if (was == 'up') turned(quick ? fast < 0 : f > .4, -fast * 1000 / far)
+    if (was == 'down') { const back = quick ? fast > 0 : f < .6; if (from) vast(!back); turned(!back, -fast * 1000 / far) }
+    if (was == 'songs') {
+      const s = $('sheet'), up = quick ? fast < 0 : y - v.clientY > far * .3
+      s.classList.remove('pulls'); s.getBoundingClientRect(); s.style.transform = ''
+      if (!up) shut()
+    }
+  }
+  addEventListener('pointerup', end); addEventListener('pointercancel', end)
+}
+
+// Below the grown words the song stands in the middle with its picture, or on the left if it needs the room. What does not fit there either runs.
+function called(e, text) { if (e.dataset.t == text) return false; e.dataset.t = text; const s = el('span', '', text); s.dataset.t = text; e.replaceChildren(s); return true }
+// How wide it is below the grown words. Measured apart: a name that is cut off tells an iPhone only what is seen of it.
+const gauge = document.body.appendChild(el('span', 'gauge'))
+function wide(e) { gauge.className = 'gauge ' + e.id; gauge.textContent = e.dataset.t || ''; return Math.ceil(gauge.getBoundingClientRect().width) }
+let mid = 0
+function seat() {
+  const all = Math.max(wide($('title')), wide($('artist'))) + 1 + ($('thumb').hidden ? 0 : 64)
+  mid = Math.max(0, ($('name').clientWidth - all) / 2); B.style.setProperty('--mid', mid + 'px')
+}
+function runs() {
+  for (const e of [$('title'), $('artist')]) {
+    e.classList.remove('runs'); const s = e.firstChild
+    if (!s) continue
+    s.getAnimations().forEach(a => a.cancel())
+    if (g != 1 || calm.matches) continue
+    const long = wide(e)
+    // It may still be on its way to its place, so what it has now does not count.
+    if (long <= $('name').clientWidth - mid - ($('thumb').hidden ? 0 : 64) + 1) continue
+    e.classList.add('runs')
+    const all = 2400 + (long + 48) * 26
+    s.animate([{ transform: 'none' }, { transform: 'none', offset: 2400 / all }, { transform: `translateX(${-long - 48}px)` }], { duration: all, iterations: Infinity })
+  }
+}
+addEventListener('resize', () => { seat(); runs() })
+
+// The button for silence first brings the bar, whose own button is then under the finger and does it. The bar goes by itself, or with a touch elsewhere.
+let soft = 0
+function softer() { clearTimeout(soft); B.classList.remove('louder') }
+const stays = () => { clearTimeout(soft); soft = setTimeout(softer, 3500) }
+$('hush').onclick = () => { B.classList.add('louder'); stays() }
+addEventListener('pointerdown', v => { if (!B.classList.contains('louder')) return; if (v.target instanceof Element && v.target.closest('.vol')) clearTimeout(soft); else softer() }, true)
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => { if (B.classList.contains('louder')) stays() }, true)
+// One tap on the cover brings the words, two take the song ten seconds on or back, by the side; every further one adds ten. The first
+// waits for a second one only where the song can be moved.
+let taps = 0, tapped = 0, leaps = 0, leapt = 0
+const leap = art.appendChild(el('b', 'leap'))
+function skips(way) {
+  if (leapt * way < 0) leapt = 0
+  const at = place(), to = Math.min(now.duration, Math.max(0, at + 10 * way))
+  leapt += 10 * way; go_to(to)
+  leap.className = 'leap up ' + (way > 0 ? 'fore' : 'aft'); leap.textContent = (way > 0 ? '+' : '−') + Math.abs(leapt) + ' sn'
+  clearTimeout(leaps); leaps = setTimeout(() => { leapt = 0; leap.classList.remove('up') }, 700)
+}
+$('cover').onclick = v => {
+  const bared = B.classList.contains('bare'), sing = B.classList.contains('sing')
+  if (sing && !bared) return
+  const r = art.getBoundingClientRect(), way = v.clientX < r.left + r.width / 2 ? -1 : 1
+  if (now && now.seek && now.duration && v.detail && art.contains(v.target)) {
+    clearTimeout(taps)
+    const again = v.timeStamp - tapped < (leapt ? 700 : 300)
+    tapped = v.timeStamp
+    if (again) return skips(way)
+    if (!sing) taps = setTimeout(() => { if (!B.classList.contains('sing') && !B.classList.contains('over')) turned(true) }, 300)
+  } else if (!sing) turned(true)
+}
 $('cover').onkeydown = k => { if (k.target == $('cover') && (k.key == 'Enter' || k.key == ' ')) { k.preventDefault(); turned(true) } }
-$('isle').onclick = () => turned(!B.classList.contains('sing'))
+$('isle').onclick = $('verse').onclick = () => turned(!B.classList.contains('sing'))
 
 // How loud it is comes from the computer, as long as this page can be seen. Their colours go on from bar to bar as there.
 const bars = [...$('wave').children]
@@ -390,7 +621,7 @@ function slider(e, can, moved) {
   let down = false, box, held, step
   // As it was before it grew under the finger.
   const at = v => { const x = Math.min(1, Math.max(0, (v.clientX - box.left) / box.width)), says = moved(x, false), n = Math.round(x * 10); if (says) tip(e, x, says); if (n != step) { if (step != null) held.tick(); step = n } }
-  e.onpointerdown = v => { if (!now || !can()) return; down = true; held = hold(e); step = null; box = e.getBoundingClientRect(); e.classList.add('grab'); try { e.setPointerCapture(v.pointerId) } catch { } at(v) }
+  e.onpointerdown = v => { if (!now || !can()) return; down = true; held = hold(e); step = null; box = e.querySelector('.bar').getBoundingClientRect(); e.classList.add('grab'); try { e.setPointerCapture(v.pointerId) } catch { } at(v) }
   e.onpointermove = v => { if (down) at(v) }
   e.onpointerup = e.onpointercancel = () => { if (down) { down = false; held.end(); e.classList.remove('grab'); $('tip').classList.remove('up'); moved(null, true) } }
 }
@@ -405,7 +636,8 @@ slider($('seek'), () => now.seek && now.duration, (x, end) => {
 })
 const arrows = (e, f) => e.onkeydown = k => { const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[k.key]; if (d && now) { k.preventDefault(); f(d) } }
 arrows($('volume'), d => volume(Math.min(100, Math.max(0, (now.volume ?? 0) + 5 * d))))
-arrows($('seek'), d => { if (now.seek) { now.position = Math.min(now.duration, Math.max(0, place() + 5 * d)); now.at = Date.now() + ahead; touch('seek'); tick(); ask({ c: 'seek', v: now.position }) } })
+function go_to(at) { now.position = at; now.at = Date.now() + ahead; touch('seek'); tick(); follow(true); ask({ c: 'seek', v: at }) }
+arrows($('seek'), d => { if (now.seek) go_to(Math.min(now.duration, Math.max(0, place() + 5 * d))) })
 
 // A heart given jumps and throws sparks; one taken back only sinks for a moment.
 function pop(b, yes) {
@@ -430,22 +662,48 @@ $('mute').onclick = () => { if (!now) return; touch('volume'); now.muted = !now.
 $('like').onclick = () => { now.liked = !now.liked; paint(); pop($('like'), now.liked); ask({ c: 'like', v: now.liked }) }
 $('shuffle').onclick = () => ask({ c: 'shuffle' })
 $('repeat').onclick = () => ask({ c: 'repeat' })
-$('here').onclick = () => { if (now && /^https:\/\/(music\.youtube\.com|open\.spotify\.com|music\.apple\.com)\//.test(now.url)) window.open(now.url, '_blank', 'noopener') }
+$('here').onclick = () => { shut(); if (now && /^https:\/\/(music\.youtube\.com|open\.spotify\.com|music\.apple\.com)\//.test(now.url)) window.open(now.url, '_blank', 'noopener') }
 
 const shut = () => { B.classList.remove('over'); document.querySelectorAll('.sheet').forEach(s => s.classList.remove('up')); if (document.activeElement) document.activeElement.blur() }
-const rise = s => { s.classList.add('up'); B.classList.add('over') }
+const rise = s => { s.classList.remove('high'); s.scrollTop = 0; s.classList.add('up'); B.classList.add('over') }
 $('shade').onclick = shut
 addEventListener('keydown', k => { if (k.key == 'Escape') shut() })
-// A sheet can be pulled down by its head.
+// A sheet can be pulled down by its head, the songs also up; a card with choices wherever one holds it, unless there is more to scroll to.
 document.querySelectorAll('.sheet').forEach(s => {
-  const h = s.querySelector('header'); let from = null, at = 0, far = 0
-  h.onpointerdown = e => { if (e.target.closest('[data-close]') || held) return; from = e.clientY; far = 0; at = e.timeStamp }
-  addEventListener('pointermove', e => { if (from == null) return; far = Math.max(0, e.clientY - from); if (far > 6) s.classList.add('pulls'); s.style.transform = far > 6 ? `translateY(${far}px)` : '' })
-  const end = e => { if (from == null) return; from = null; s.classList.remove('pulls'); s.style.transform = ''; if (e.type == 'pointerup' && (far > 90 || far > 30 && far / (e.timeStamp - at) > .5)) shut() }
+  const h = s.querySelector('header'), menu = s.classList.contains('menu'); let from = null, at = 0, far = 0, free = false, high = 0, moved = 0
+  s.addEventListener('pointerdown', e => {
+    if (e.target.closest('[data-close],.wheels') || held) return
+    free = h.contains(e.target) || menu && s.scrollHeight <= s.clientHeight + 1
+    if (!free && (!menu || s.scrollTop > 0)) return
+    from = e.clientY; far = 0; at = e.timeStamp; high = s.offsetHeight
+  })
+  // Otherwise the phone would take the pull for its own.
+  s.addEventListener('touchmove', e => { const y = from == null ? 0 : e.touches[0].clientY - from; if (e.cancelable && (free ? Math.abs(y) > 6 : y > 0)) e.preventDefault() }, { passive: false })
+  addEventListener('pointermove', e => {
+    if (from == null) return
+    far = e.clientY - from
+    if (!free && far < 0) far = 0
+    const goes = Math.abs(far) > 6
+    if (goes) s.classList.add('pulls')
+    s.style.transform = goes && (far > 0 || menu) ? `translateY(${far > 0 ? far : -Math.min(18, Math.sqrt(-far) * 1.6)}px)` : ''
+    s.style.height = goes && far < 0 && !menu ? Math.min(innerHeight * .94, high - far) + 'px' : ''
+  })
+  const end = e => {
+    if (from == null) return
+    from = null; s.classList.remove('pulls'); s.style.transform = s.style.height = ''
+    if (Math.abs(far) > 6) moved = e.timeStamp
+    if (e.type != 'pointerup') return
+    const fast = Math.abs(far) > 30 && Math.abs(far) / (e.timeStamp - at) > .5
+    if (far > 90 || far > 0 && fast) { if (s.classList.contains('high') && far < 260) s.classList.remove('high'); else shut() }
+    else if (!menu && (far < -50 || far < 0 && fast)) s.classList.add('high')
+  }
   addEventListener('pointerup', end); addEventListener('pointercancel', end)
+  // Whoever has pulled did not mean the line under the finger.
+  s.addEventListener('click', e => { if (e.timeStamp - moved < 350 && moved) { e.stopPropagation(); e.preventDefault() } }, true)
 })
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = shut)
-$('songs').onclick = () => { list(); rise($('sheet')) }
+$('songs').onclick = () => { turn('queue'); rise($('sheet')) }
+$('mine').onclick = () => { turn('lists'); rise($('sheet')) }
 $('more').onclick = () => { $('choices').hidden = false; $('lists').replaceChildren(); $('menu-name').textContent = 'Diğer'; rise($('menu')) }
 function turn(t) { tab = t; $('t-queue').ariaSelected = t == 'queue'; $('t-recent').ariaSelected = t == 'recent'; $('t-lists').ariaSelected = t == 'lists'; $('t-find').ariaSelected = t == 'find'; $('seeks').hidden = t != 'find'; $('find').hidden = t != 'recent';  $('sheet').scrollTop = 0; list(true); if (t == 'lists') ask({ c: 'mine' }); if (t == 'find' && !found.length) $('seeks').focus() }
 // Songs by words, while one types. The computer asks YouTube Music, and only once the fingers rest for a moment.
@@ -803,10 +1061,12 @@ $('web').onclick = () => { if (!now) return; touch('browsers'); now.browsers = !
 const HEARD = { h: '<path d="M5 13.500v-2a7 7 0 0 1 14 0v2"/><rect x="3" y="13.500" width="4" height="6" rx="1.600"/><rect x="17" y="13.500" width="4" height="6" rx="1.600"/>', s: '<rect x="3" y="4" width="18" height="12" rx="2.200"/><path d="M9 20h6M12 16v4"/>', '': '<rect x="6" y="3" width="12" height="18" rx="2.500"/><circle cx="12" cy="14.500" r="3"/><path d="M12 7.500h0"/>' }
 let choosing = false
 function outlet() {
-  const all = now.outputs || [], me = all.find(o => o[2]), b = $('out'), is = me ? me[1] : ''
-  b.hidden = !all.length
-  if (b.dataset.is != is) { b.dataset.is = is; b.innerHTML = svg(28, HEARD[is]) }
-  b.ariaLabel = 'Ses çıkışı' + (me ? ': ' + me[0] : '')
+  const all = now.outputs || [], me = all.find(o => o[2]), is = me ? me[1] : ''
+  for (const b of [$('out'), $('exit')]) {
+    b.hidden = !all.length
+    if (b.dataset.is != is) { b.dataset.is = is; b.innerHTML = svg(28, HEARD[is]) }
+    b.ariaLabel = 'Ses çıkışı' + (me ? ': ' + me[0] : '')
+  }
   if (choosing && $('menu').classList.contains('up') && $('menu-name').textContent == 'Bilgisayarın sesi nereden çıksın?') outlets()
   else choosing = false
 }
@@ -822,7 +1082,7 @@ function outlets() {
     return b
   }))
 }
-$('out').onclick = () => { if (!now) return; $('choices').hidden = true; $('menu-name').textContent = 'Bilgisayarın sesi nereden çıksın?'; choosing = false; outlets(); rise($('menu')) }
+$('out').onclick = $('exit').onclick = () => { if (!now) return; $('choices').hidden = true; $('menu-name').textContent = 'Bilgisayarın sesi nereden çıksın?'; choosing = false; outlets(); rise($('menu')) }
 $('dislike').onclick = () => { shut(); ask({ c: 'dislike' }, 'Beğenmediğin kaydedildi') }
 $('addto').onclick = async () => {
   $('choices').hidden = true; $('menu-name').textContent = 'Hangi listeye?'; $('lists').replaceChildren(el('p', 'empty', 'Listelerin alınıyor'))

@@ -20,9 +20,11 @@ pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// The arrow that leaves out the apps without a window.
-pub const ARROW: f32 = 18.0;
+pub const ARROW: f32 = 22.0;
 /// The room for a line of a song in the pill.
 const LINE_W: f32 = 264.0;
+/// The pill of a song with words and every button there can be: what it always takes while the panel of the music is pinned.
+pub const PINNED_W: f32 = 8.0 + 30.0 + 10.0 + LINE_W + 12.0 + 26.0 + 6.0 + 4.0 * 26.0 + 24.0 + 8.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -64,8 +66,12 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = height(st, i);
+    let h = height(st, sh, ctx.monitor, i);
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    if st.tells(ctx.monitor, i) {
+        message(&mut f, st, true);
+        return (f.x.ceil(), h);
+    }
     island(&mut f, st, ctx, i);
     let least = st.wide_on(ctx.monitor).filter(|_| i == Island::Pill).unwrap_or(0.0);
     (f.x.ceil().max(least), h)
@@ -78,12 +84,28 @@ pub fn at_rest(i: Island) -> f32 {
         H
     }
 }
-pub fn height(st: &State, i: Island) -> f32 {
-    if i == Island::Pill {
+pub fn height(st: &State, sh: &Shared, monitor: isize, i: Island) -> f32 {
+    if st.tells(monitor, i) {
+        // The same for all that come together, so that it does not grow and shrink from one to the next.
+        let long = |s: &str| sh.measure(&one_line(s), 12.5, 400, None).0 > TEXT_W;
+        if st.told() != Some(Pill::Toast) {
+            PILL_H
+        } else if long(&st.toast_past) || st.toast.iter().chain(st.toasts.iter()).any(|t| long(&t.note.body)) {
+            TALL
+        } else {
+            62.0
+        }
+    } else if i == Island::Pill {
         pill_height(st)
     } else {
         at_rest(i)
     }
+}
+/// A message in the place of the clock: as high as this if it has two lines, and all as wide, so that they can pass by one after another.
+pub const TALL: f32 = 78.0;
+const TEXT_W: f32 = 310.0;
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
@@ -95,11 +117,11 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
     let (own, i) = (i, st.face(ctx.monitor, i));
-    if let Some(whole) = whole(st, i) {
+    if let Some(whole) = whole(st, ctx.monitor, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Island(i)));
-        s.detail = detail(st, i);
+        s.detail = if st.tells(ctx.monitor, i) { String::new() } else { detail(st, i) };
         s.take = match st.pill() {
             _ if i != Island::Pill => None,
             Pill::Shot => st.shot.map(|s| s.id),
@@ -118,11 +140,20 @@ pub fn draw(ui: &mut Ui, i: Island) {
     }
     let wide = ui.p.area().w;
     let mut f = Flow { ui: Some(ui), sh, c, x: 0.0, h };
+    if st.tells(ctx.monitor, i) {
+        return message(&mut f, st, true);
+    }
     if own != i {
         return downloads(&mut f, st, Some(wide));
     }
     if let (Island::Status, Some(d), Some(ui)) = (i, st.outlet_shown(), &mut f.ui) {
         return outlet(ui, d);
+    }
+    // Kept wider than what it shows, it has that in its middle. Songs and the volume fill it by themselves.
+    if i == Island::Pill && st.pinned && !matches!(st.pill(), Pill::Media | Pill::Volume) {
+        let mut own = Flow { ui: None, sh, c, x: 0.0, h };
+        island(&mut own, st, ctx, i);
+        f.gap(((wide - own.x) / 2.0).max(0.0).floor());
     }
     island(&mut f, st, ctx, i);
     // The clock is in front, and a line below it says that there is something behind.
@@ -194,31 +225,36 @@ fn when(st: &State) -> String {
     smooth_core::i18n::long_date(Date::of(st.now)) + ", " + &st.clock(minutes(st.now))
 }
 
+/// What a message says in one line, and what a click on it does.
+fn answer(st: &State) -> Option<(String, Act)> {
+    if st.told() == Some(Pill::Code) {
+        return Some((format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode));
+    }
+    let t = st.toast.as_ref()?;
+    let act = match &t.to {
+        To::Sender => Act::NoteOpen(t.note.id),
+        To::Nobody => Act::NoteDismiss(t.note.id),
+        To::Thread(id) => Act::Agent(id.clone()),
+        To::Update => Act::Open(What::Update),
+        To::Home => Act::Open(What::Home),
+        To::Payments => Act::PaymentsSeen,
+    };
+    Some((format!("{}: {}. {}", t.note.app, t.note.title, t.note.body), act))
+}
 /// Islands that are one big button: what they are called and what they open.
-fn whole(st: &State, i: Island) -> Option<(String, Act)> {
+fn whole(st: &State, monitor: isize, i: Island) -> Option<(String, Act)> {
+    if st.tells(monitor, i) {
+        return answer(st);
+    }
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
-            Pill::Toast => {
-                let t = st.toast.as_ref()?;
-                (
-                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
-                    match &t.to {
-                        To::Sender => Act::NoteOpen(t.note.id),
-                        To::Nobody => Act::NoteDismiss(t.note.id),
-                        To::Thread(id) => Act::Agent(id.clone()),
-                        To::Update => Act::Open(What::Update),
-                        To::Home => Act::Open(What::Home),
-                        To::Payments => Act::PaymentsSeen,
-                    },
-                )
-            }
+            Pill::Toast | Pill::Code => return answer(st),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
-            Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Music)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
@@ -896,7 +932,7 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
         return;
     }
     for (n, pair) in room.people.chunks(2).enumerate() {
-        f.gap(if n > 0 { 9.0 } else { 2.0 });
+        f.gap(if n > 0 { 9.0 } else { 5.0 });
         let w = pair.iter().map(|p| f.sh.measure(&p.name, 11.5, 500, None).0.ceil() + 1.0).fold(0.0, f32::max).min(MOST);
         f.add(DOT + w, |ui, r| {
             let c = ui.c;
@@ -912,7 +948,7 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
                 };
                 // Oneself leads to the channel, as the names of both do.
                 let to = p.link.as_ref().or(room.link.as_ref());
-                let s = ui.spot(rect(q.x - 2.0, q.y, q.w + 4.0, q.h), &said, 6.0, to.map_or(Act::None, |l| Act::Url(l.address())));
+                let s = ui.spot(rect(q.x - 4.0, q.y, q.w + 8.0, q.h), &said, 6.0, to.map_or(Act::None, |l| Act::Url(l.address())));
                 s.alt = Act::Open(What::Menu(p.who.clone().map_or(Menu::Voice, Menu::Person)));
                 s.tip = Some(if p.link.is_some() { format!("{said}. Sağ tık: ses ve susturma") } else { said });
                 // Full while they speak, else only its edge, as Discord does it.
@@ -931,7 +967,7 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
         });
     }
     if room.more > 0 {
-        f.gap(6.0);
+        f.gap(8.0);
         let more = format!("+{}", room.more);
         let w = f.sh.measure(&more, 11.5, 600, None).0.ceil() + 1.0;
         f.add(w, |ui, r| {
@@ -941,7 +977,7 @@ fn people(f: &mut Flow, room: &smooth_core::discord::Room) {
             s.tip = Some("Kanaldaki diğerleri".into());
         });
     }
-    f.gap(4.0);
+    f.gap(5.0);
 }
 /// How wide the drawing in the sign is at the size of the island. All signs take the same room in the font, which would leave gaps of any width.
 fn device_width(k: Device) -> f32 {
@@ -1378,6 +1414,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     if smooth_core::tasks::any_shut(&st.all_tasks_on(ctx.monitor)) {
         f.add(ARROW, |ui, r| {
             let said = if few { "Bütün uygulamaları göster" } else { "Yalnızca açık olanları göster" };
+            // Apart from the light of the last app.
+            let r = rect(r.x + 3.0, r.y, r.w - 3.0, r.h);
             ui.p.icon(if few { g::RIGHT } else { g::LEFT }, r, 9.5, c.dim);
             let s = ui.spot(r.inset(0.0, 5.0), said, 8.0, Act::Set(std::rc::Rc::new(|c| c.bar.only_open ^= true)));
             s.role = Role::Toggle(few);
@@ -1459,6 +1497,67 @@ pub fn next_words(st: &State, sh: &Shared) -> Option<f64> {
         Some((_, p)) => p.left,
         None => st.pill_words()?.first_in(sung_at(st)),
     }
+}
+
+/// A notification or a code. `apart`: in the place of the clock.
+fn message(f: &mut Flow, st: &State, apart: bool) {
+    let c = f.c;
+    if st.told() == Some(Pill::Code) {
+        let Some(k) = &st.code else { return };
+        f.gap(18.0);
+        f.icon(g::KEY, 14.0, c.dim);
+        f.gap(9.0);
+        f.text(&spaced(&k.digits), 16.0, 600, c.text);
+        f.gap(10.0);
+        f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
+        f.gap(18.0);
+        return;
+    }
+    let Some(Toast { note: n, .. }) = &st.toast else { return };
+    f.gap(16.0);
+    f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
+        Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+        None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+    });
+    f.gap(13.0);
+    let title = if n.title.is_empty() { &n.app } else { &n.title };
+    if apart {
+        let (body, left) = (one_line(&n.body), st.toasts.left());
+        let two = f.sh.measure(&body, 12.5, 400, None).0 > TEXT_W;
+        let y = ((f.h - if two { TALL } else { 62.0 }) / 2.0).max(0.0);
+        f.add(TEXT_W, |ui, r| {
+            let mut top = rect(r.x, y + if two { 9.0 } else { 11.0 }, r.w, 20.0);
+            // How many are still to come.
+            if left > 0 {
+                let s = format!("+{left}");
+                let w = ui.p.measure(&s, 11.5, 600) + 14.0;
+                let q = rect(top.right() - w, top.y + 1.0, w, 18.0);
+                ui.p.fill(q, 9.0, c.track);
+                ui.center(&s, q, 11.5, 600, c.dim);
+                top.w -= w + 8.0;
+            }
+            ui.text(title, top, 13.5, 600, c.text);
+            if two {
+                ui.para(&body, rect(r.x, y + 29.0, r.w, 36.0), 12.5, c.dim);
+            } else {
+                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, y + 31.0, r.w, 18.0), 12.5, 400, c.dim);
+            }
+        });
+    } else {
+        let body = n.body.replace('\n', " · ");
+        let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+        f.add(w, |ui, r| {
+            ui.text(title, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+            ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+        });
+    }
+    f.gap(8.0);
+    f.add(30.0, |ui, r| {
+        ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    });
+    f.gap(12.0);
 }
 
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
@@ -1555,6 +1654,20 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             // Where words may come it always has the room for them, or it would grow and shrink with every song.
             let steady = st.cfg.lyrics.pill;
             let shown = if steady { LINE_W } else { w.clamp(60.0, 210.0) };
+            use smooth_platform::media::Cmd;
+            // Close together: the words need the room more. If only one of them works at the moment, the other keeps its place, but not in a
+            // browser: there most pages never have it, and what would be left is a hole.
+            let web = smooth_core::song::browser(&t.app);
+            let turns = steady || st.pinned || t.can_prev || t.can_next;
+            let takes = |there: bool| turns && (there || !web);
+            let heart = st.aeri_volume().is_some();
+            // While it is pinned the text has the room of the buttons that are not there.
+            let shown = if st.pinned {
+                let missing = [!takes(t.can_prev), !takes(t.can_next), !heart].into_iter().filter(|m| *m).count();
+                LINE_W + 26.0 * missing as f32 + if t.sources > 1 { 0.0 } else { 24.0 }
+            } else {
+                shown
+            };
             let sung = sung(st, f.sh).filter(|s| !s.0.is_empty());
             let at = sung_at(st);
             let wind = st.wind.map(|w| w.2);
@@ -1630,31 +1743,23 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 }
             });
             f.gap(6.0);
-            use smooth_platform::media::Cmd;
-            // Close together: the words need the room more. If only one of them works at the moment, the other keeps its place, but not in a
-            // browser: there most pages never have it, and what would be left is a hole.
-            let web = smooth_core::song::browser(&t.app);
             let mut key = |glyph, label, cmd, there| {
-                if web && !there {
-                    return;
-                }
                 f.add(26.0, |ui, r| {
                     if there {
                         ui.icon_button(r.center(26.0, 30.0), glyph, label, Act::Media(cmd));
                     }
                 })
             };
-            let turns = steady || t.can_prev || t.can_next;
-            if turns {
+            if takes(t.can_prev) {
                 key(g::PREV, tr("Previous"), Cmd::Prev, t.can_prev);
             }
             let (glyph, label) = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
             key(glyph, label, Cmd::Toggle, true);
-            if turns {
+            if takes(t.can_next) {
                 key(g::NEXT, tr("Next"), Cmd::Next, t.can_next);
             }
             // Aeri and Windows name the next song at different moments; the pill does not move for that.
-            if st.aeri_volume().is_some() {
+            if heart {
                 f.add(26.0, |ui, r| super::home::heart(ui, r.center(26.0, 30.0)));
             }
             // Smaller than the others, as it is seldom needed, and only where there is something to turn to.
@@ -1667,28 +1772,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             }
             f.gap(8.0);
         }
-        Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
-            f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
-            });
-            f.gap(13.0);
-            let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
-            f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
-            });
-            f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-            });
-            f.gap(12.0);
-        }
+        Pill::Toast | Pill::Code => message(f, st, false),
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
             f.gap(SHOT_GAP);
@@ -1711,16 +1795,6 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
             });
             f.gap(20.0);
-        }
-        Pill::Code => {
-            let Some(k) = &st.code else { return };
-            f.gap(18.0);
-            f.icon(g::KEY, 14.0, c.dim);
-            f.gap(9.0);
-            f.text(&spaced(&k.digits), 16.0, 600, c.text);
-            f.gap(10.0);
-            f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
-            f.gap(18.0);
         }
         Pill::Volume => {
             // The player alone, with its picture; or everything.
@@ -1886,7 +1960,7 @@ mod tests {
         use super::*;
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
-        assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+        assert!(matches!(whole(&st, 0, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
     }
 
     #[test]

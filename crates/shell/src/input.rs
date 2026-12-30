@@ -356,13 +356,18 @@ impl App {
                         return self.tow(n, x - (px - r.cx()));
                     }
                 }
-                if !crate::views::home::stretches(&self.st) {
+                if !self.st.pinned && !crate::views::home::stretches(&self.st) {
                     return;
                 }
                 self.grab = Grab::Stretch((px, py), was, true);
                 self.st.stretching = true;
                 let up = if self.st.cfg.bar.edge == smooth_core::config::Edge::Top { y - py } else { py - y };
-                self.set(|c| c.home.words = was + up);
+                if self.st.pinned {
+                    use smooth_core::config::Home;
+                    self.st.pinned_high = (was + up).clamp(Home::WORDS_MIN, Home::WORDS_MAX);
+                } else {
+                    self.set(|c| c.home.words = was + up);
+                }
                 self.dirty |= topic::VIEW;
             }
             &(Grab::Dial(px, py) | Grab::Sky(px, py) | Grab::Logo(px, py) | Grab::Outlet(px, py) | Grab::Peek(px, py) | Grab::Fetches(px, py, ..)) => {
@@ -689,7 +694,7 @@ impl App {
                     Grab::None
                 }
             }
-            (Act::Stretch, Button::Left) => Grab::Stretch((x, y), crate::views::home::box_height(&self.st, self.screens[n].ctx), false),
+            (Act::Stretch, Button::Left) => Grab::Stretch((x, y), crate::views::home::words_height(&self.st, self.screens[n].ctx), false),
             _ => {
                 if button == Button::Left && matches!(slot, Slot::Bar(_)) {
                     self.squeeze(n, slot, true);
@@ -921,6 +926,10 @@ impl App {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());
                     self.dirty |= topic::MEDIA;
                 }
+            }
+            Slide::Chime => {
+                self.set(|c| c.alerts.sound_level = v);
+                audio::chime(v);
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
@@ -1318,7 +1327,7 @@ impl App {
     fn fetch_way(&self, n: usize, slot: Slot, aside: bool) -> Option<bool> {
         let Slot::Bar(i) = slot else { return None };
         let m = self.screens[n].m.id;
-        if self.screens[n].surface(slot).map(|s| &s.what) != Some(&What::Island(i)) {
+        if self.st.tells(m, i) || self.screens[n].surface(slot).map(|s| &s.what) != Some(&What::Island(i)) {
             return None;
         }
         if !aside && i != Island::Downloads && self.st.fetch_host(m) == Some(i) {

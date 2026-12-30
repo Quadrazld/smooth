@@ -86,7 +86,7 @@ fn masks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
     }
 }
 /// Whether somebody is at the computer who could see what happens. When there is no telling, nobody is.
-pub(crate) fn unlocked() -> bool {
+pub fn unlocked() -> bool {
     unsafe {
         let mut p = windows::core::PWSTR::null();
         let mut n = 0;

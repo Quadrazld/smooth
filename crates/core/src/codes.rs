@@ -30,6 +30,7 @@ const HINTS: &[&str] = &[
     "kód",
     "doğrulama",
     "şifre",
+    "parola",
     "mã xác",
     "验证码",
     "校验码",
@@ -154,6 +155,18 @@ mod tests {
             "Váš ověřovací kód je 482913",
             "Doğrulama kodunuz: 482913",
             "Mã xác minh của bạn là 482913",
+        ] {
+            assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
+        }
+    }
+    #[test]
+    fn what_shops_and_mail_in_turkish_say() {
+        for t in [
+            "Onay kodunuz: 482913. Kimseyle paylaşmayın.",
+            "482913 tek kullanımlık şifreniz ile giriş yapabilirsiniz. B001",
+            "Tek kullanımlık parolanız 482913, 3 dk geçerlidir",
+            "Hesabınıza giriş için güvenlik kodu 482913",
+            "Giriş kodun\n482913",
         ] {
             assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
         }

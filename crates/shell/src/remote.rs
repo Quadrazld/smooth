@@ -29,6 +29,8 @@ pub struct Page {
     bare: bool,
     /// Its bars dance, and when they were last told how.
     waves: bool,
+    /// The highest each bar has been since the page heard of them.
+    highest: [f32; os::audio::BANDS],
     danced: Option<Instant>,
     cover: (u64, Option<Arc<image::Pixels>>),
     /// The song whose moving picture was asked for, and what that is.
@@ -374,12 +376,20 @@ impl App {
     /// The bars of the page. Half as often as here: the phone draws what is in between.
     pub fn show_bars(&mut self) {
         let flat = self.st.levels.iter().all(|l| *l == 0.0);
-        if !self.page.waves || !flat && self.page.danced.is_some_and(|t| t.elapsed() < Duration::from_millis(55)) {
+        if !self.page.waves {
             return;
         }
+        // A beat that falls between two of them must not be lost.
+        for (h, l) in self.page.highest.iter_mut().zip(self.st.levels) {
+            *h = h.max(l);
+        }
+        if !flat && self.page.danced.is_some_and(|t| t.elapsed() < Duration::from_millis(55)) {
+            return;
+        }
+        let highest = std::mem::take(&mut self.page.highest);
         self.page.danced = Some(Instant::now());
         if let Some(l) = &self.page.line {
-            l.board().put(Part::Wave, rules::bars(&self.st.levels));
+            l.board().put(Part::Wave, rules::bars(if flat { &self.st.levels } else { &highest }));
         }
     }
     /// Which of the players the page is about: a browser only if that is wished.

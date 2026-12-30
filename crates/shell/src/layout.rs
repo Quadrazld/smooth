@@ -119,7 +119,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let rest = bar::at_rest(p.kind);
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
-            _ => bar::height(st, p.kind),
+            _ => bar::height(st, sh, ctx.monitor, p.kind),
         };
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
@@ -130,7 +130,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = MARGIN + bar::pill_height(st) + gap;
+    let told = if st.beside_music() && st.told() == Some(crate::state::Pill::Toast) { bar::TALL } else { 0.0 };
+    let inset = MARGIN + bar::pill_height(st).max(told) + gap;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -286,6 +287,34 @@ mod tests {
         let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
+    }
+    #[test]
+    fn a_message_takes_the_place_of_the_clock() {
+        use crate::state::{Pill, To, Toast};
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let host = crate::overlay::clock_on(&st, ctx.monitor);
+        st.displays = vec![(ctx.monitor, st.screen_of(ctx.monitor))];
+        let of = |st: &State, ctx: &mut Ctx, i| islands(st, &sh, ctx, None).into_iter().find(|x| x.0 == i).unwrap().1;
+        let (clock, music) = (of(&st, &mut ctx, host), st.pill());
+        let soon = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let note = smooth_platform::notify::Note { id: 5, app: "Mail".into(), aumid: "m".into(), title: "A".into(), body: "word ".repeat(40), at: 0, face: None, click: None, source: None };
+        st.toast = Some(Toast { note, until: soon, to: To::Sender });
+        let told = of(&st, &mut ctx, host);
+        assert!(st.tells(ctx.monitor, host) && told.w > clock.w.min(350.0) && told.h == bar::TALL && told.bottom() == clock.bottom());
+        assert_eq!(st.pill(), music, "the music goes on");
+        // All are as wide, so that they can pass by.
+        st.toast.as_mut().unwrap().note.body = "ok".into();
+        assert_eq!(of(&st, &mut ctx, host).w, told.w);
+        assert!(of(&st, &mut ctx, host).h < bar::TALL);
+        // Nor does it change its height among those that come together.
+        st.toast_past = "word ".repeat(40);
+        assert_eq!(of(&st, &mut ctx, host), told);
+        st.toast_past.clear();
+        // Switched off, or with a screen that has no clock, they are in the pill as before.
+        st.cfg.alerts.with_clock = false;
+        assert!(st.pill() == Pill::Toast && !st.tells(ctx.monitor, host));
+        assert_eq!(of(&st, &mut ctx, host).w, clock.w);
     }
     #[test]
     fn a_timer_comes_beside_the_pill_by_itself() {

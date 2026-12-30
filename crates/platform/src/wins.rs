@@ -678,6 +678,7 @@ pub fn watch(post: Post<Change>) {
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
+                    "#32770" => return crate::taskbar::close_clash(h),
                     "SDL_app" if steam_note(h) => return tell(Change::Steam(id(h))),
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ => return,

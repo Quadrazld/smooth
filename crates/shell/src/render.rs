@@ -27,7 +27,8 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [spots] [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `spots` lights everything that can be pressed, as the pointer would, and tells which of these lights touch each other or the edge.
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -68,7 +69,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, scale, has("spots"))?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -87,7 +88,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
-        "bar" => return Some(vec![]),
+        "bar" => {
+            st.code = None;
+            return Some(vec![]);
+        }
+        // A message in the place of the clock: `news-long`, `news-many` with others that wait, `news-code`.
+        _ if name.split('-').next() == Some("news") => {
+            let soon = Instant::now() + Duration::from_secs(60);
+            let long = "Yarınki toplantıyı saat on dörde aldık, sunumun son hâlini akşama kadar gönderebilir misin? Kahveler benden, görüşürüz.";
+            let mut note = st.notes[0].clone();
+            if name != "news-code" {
+                st.code = None;
+            }
+            if matches!(name, "news-long" | "news-many") {
+                note.body = long.into();
+            }
+            let t = Toast { note, until: soon, to: To::Sender };
+            if name == "news-past" {
+                st.toast_past = long.into();
+            }
+            (0..if name == "news-many" { 99 } else { 0 }).for_each(|_| st.toasts.add(t.clone()));
+            st.toast = (name != "news-code").then_some(t);
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "music" => What::Music,
         "payments-soon" | "payments-due" | "payments-lit" => {
@@ -417,6 +440,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.folds.insert(crate::views::settings::part(Page::Phone, "Kumanda sayfası"), true);
             What::Settings(Page::Phone)
         }
+        "alerts-settings" => {
+            st.cfg.alerts.sound = true;
+            st.folds.insert(crate::views::settings::part(Page::Alerts, tr("Notifications")), true);
+            What::Settings(Page::Alerts)
+        }
         "outputs-settings" => {
             (st.cfg.bar.outputs, st.sound.devices[1].name) = (true, "G27Q2 (NVIDIA High Definition Audio)".into());
             for (group, open) in [("Temel", false), ("Bilgisayar", false), ("Takip", false), ("Bağlantılar", false), ("Ayrıntılar", true)] {
@@ -497,6 +525,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Island(Island::Pill)
         }
+        // Below the pinned panel: always as wide, whatever plays.
+        "pill-pinned" | "pill-pinned-web" | "pill-pinned-idle" => {
+            (st.code, st.pinned) = (None, true);
+            if name == "pill-pinned-idle" {
+                st.track = None;
+            } else if let (Some(t), true) = (&mut st.track, name == "pill-pinned-web") {
+                (t.app, t.can_prev, t.can_next) = ("Brave".into(), false, false);
+            }
+            What::Island(Island::Pill)
+        }
         "web-50" | "web-100" => {
             st.code = None;
             let win = st.wins.iter().find(|w| st.owner.contains_key(&w.hwnd)).map(|w| w.hwnd);
@@ -525,10 +563,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Music
             }
         }
-        "aeri-queue" | "aeri-carried" | "aeri-lists" | "aeri-find" | "aeri-again" | "aeri-lyrics" | "music-pinned" => {
+        "aeri-queue" | "aeri-carried" | "aeri-lists" | "aeri-find" | "aeri-again" | "aeri-lyrics" | "music-pinned" | "music-pinned-bare" => {
             sing(st, name);
-            st.pinned = name == "music-pinned";
+            st.pinned = name.starts_with("music-pinned");
             aeri(st, true);
+            // The same height with nothing to show in it.
+            if name == "music-pinned-bare" {
+                (st.aeri, st.words.search) = (None, Search::Nothing);
+            }
             st.on_lists = name == "aeri-lists";
             if name == "aeri-again" {
                 st.finding = true;
@@ -682,6 +724,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 if mode != "music" {
                     st.track = None;
                 }
+                st.cfg.alerts.with_clock = false;
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
@@ -1212,7 +1255,24 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+/// The lights of what can be pressed. One that holds others, like a whole island, is left out.
+fn lit(p: &mut Painter, st: &State, r: Rect, out: &Out) {
+    let holds = |a: Rect, b: Rect| a.x <= b.x && a.y <= b.y && a.right() >= b.right() && a.bottom() >= b.bottom();
+    let all: Vec<_> = out.spots.iter().enumerate().filter(|(i, s)| !out.spots.iter().enumerate().any(|(k, o)| k != *i && holds(s.r, o.r))).map(|(_, s)| s).collect();
+    p.inner(r, |p| {
+        for (i, s) in all.iter().enumerate() {
+            p.fill(s.r, s.glow.unwrap_or(0.0), st.pal.glow);
+            p.stroke(s.r, s.glow.unwrap_or(0.0), 0.5, st.pal.warn);
+            if s.r.x < 0.0 || s.r.y < 0.0 || s.r.right() > r.w || s.r.bottom() > r.h {
+                eprintln!("over the edge: {}", s.label);
+            }
+            for o in all[i + 1..].iter().filter(|o| s.r.x.max(o.r.x) + 0.1 < s.r.right().min(o.r.right()) && s.r.y.max(o.r.y) + 0.1 < s.r.bottom().min(o.r.bottom())) {
+                eprintln!("on each other: {} / {}", s.label, o.label);
+            }
+        }
+    });
+}
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, spots: bool) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
@@ -1235,13 +1295,19 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
                     glass(p, st, r, views::radius(&what, r.h));
-                    view(p, st, ctx, &what, r);
+                    let out = view(p, st, ctx, &what, r);
+                    if spots {
+                        lit(p, st, r, &out);
+                    }
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
                 glass(p, st, r, views::radius(x, r.h));
-                view(p, st, ctx, x, r);
+                let out = view(p, st, ctx, x, r);
+                if spots {
+                    lit(p, st, r, &out);
+                }
             }
         }
     })?;

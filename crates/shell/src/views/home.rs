@@ -57,6 +57,9 @@ pub fn card(st: &State) -> Option<Rect> {
     st.track.is_some().then(|| rect(PAD, PAD, W - 2.0 * PAD, media_height(st)))
 }
 pub fn music_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if st.pinned {
+        return (W, FULL + words_height(st, ctx));
+    }
     if st.track.is_none() {
         return (W, 2.0 * PAD + 120.0);
     }
@@ -137,12 +140,24 @@ fn words_found(st: &State) -> Option<&lyrics::Lyrics> {
 pub fn stretches(st: &State) -> bool {
     st.track.is_some() && (queue(st) || lists(st) || finding(st) || words_found(st).is_some())
 }
+/// All there can be above the words, and the margins.
+const FULL: f32 = 2.0 * PAD + 116.0 + 38.0 + 10.0 + CHOICE + 10.0;
+/// What there is of that now.
+fn above(st: &State) -> f32 {
+    2.0 * PAD + media_height(st) + if chooses(st) { CHOICE + 10.0 } else { 0.0 } + 10.0
+}
+/// How high the words were made. On a low screen they end before the edge.
+pub fn words_height(st: &State, ctx: Ctx) -> f32 {
+    let (want, rest) = if st.pinned { (st.pinned_high, FULL) } else { (st.cfg.home.words, above(st)) };
+    want.min(ctx.h - 90.0 - rest).max(smooth_core::config::Home::WORDS_MIN)
+}
 /// How high the box under the player is; 0 if there is nothing for it.
 pub fn box_height(st: &State, ctx: Ctx) -> f32 {
-    if stretches(st) {
-        // On a low screen it ends before the edge.
-        let rest = 2.0 * PAD + media_height(st) + if chooses(st) { CHOICE + 10.0 } else { 0.0 } + 10.0;
-        st.cfg.home.words.min(ctx.h - 90.0 - rest).max(smooth_core::config::Home::WORDS_MIN)
+    if st.pinned {
+        // The panel keeps one height whatever plays, and the box has all that is left.
+        FULL - above(st) + words_height(st, ctx)
+    } else if stretches(st) {
+        words_height(st, ctx)
     } else if st.words.song.is_empty() {
         0.0
     } else {
@@ -475,6 +490,7 @@ fn under(ui: &mut Ui, r: Rect) {
         }
     } else {
         let say = match &st.words.search {
+            _ if st.words.song.is_empty() => "Bu parçada söz yok",
             Search::Waiting | Search::Asking => "Sözler aranıyor…",
             Search::Nothing => "Bu şarkının sözleri bulunamadı",
             Search::Found(_) => "Bu parçada söz yok",

@@ -276,8 +276,7 @@ impl App {
             }
             Act::Agent(id) => {
                 if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
-                    self.st.toast = None;
-                    self.dirty |= topic::NOTES;
+                    self.next_toast();
                 }
                 if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
@@ -297,6 +296,8 @@ impl App {
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.toasts.clear();
+                self.st.toast_past.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
@@ -507,10 +508,16 @@ impl App {
             Act::Repeat(r) => {
                 let _ = self.to.media.send(media::Cmd::Repeat(r));
             }
+            Act::Chime => audio::chime(self.st.cfg.alerts.sound_level),
             Act::Stretch if !crate::views::home::stretches(&self.st) => {}
             Act::Stretch => {
                 use smooth_core::config::Home;
-                self.set(|c| c.home.words = if c.home.words < (Home::WORDS_MIN + Home::WORDS_MAX) / 2.0 { Home::WORDS_MAX } else { Home::WORDS_MIN });
+                let other = |h: f32| if h < (Home::WORDS_MIN + Home::WORDS_MAX) / 2.0 { Home::WORDS_MAX } else { Home::WORDS_MIN };
+                if self.st.pinned {
+                    self.st.pinned_high = other(self.st.pinned_high);
+                } else {
+                    self.set(|c| c.home.words = other(c.home.words));
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::Queue(on) => {
@@ -905,8 +912,9 @@ impl App {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
+        self.st.toasts.drop_if(|t| id != 0 && t.note.id == id);
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
-            self.st.toast = None;
+            self.next_toast();
         }
         self.dirty |= topic::NOTES;
     }

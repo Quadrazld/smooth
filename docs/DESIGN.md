@@ -69,6 +69,7 @@ Three things move on layers of their own, so that they never have to know about 
 - Apps that are left out by the arrow go into the mark of Start and come out of it (`Page::sprites`, `few`). One that is opened or closed stays where it stands: only what is put away has a place to go to.
 - One song in the pill follows another as if they lay side by side on a belt (`Surface::pass`). The belt has one spring, so turning again before it rests goes on from there.
 - Pulled aside and held for half a second, the player winds the song (`song::Wind`). Only what is shown moves meanwhile; the player is told once, on letting go.
+- The bars leap within a frame and fall like something thrown (`Dance` in `platform/audio.rs`), 60 times a second. What goes on evenly stays at two thirds, so that a beat has room above it.
 - The bars of the wave wear the two colours of the cover (`color::colors`; shades if there is one hue, greys if there is none, and deeper ones if it is dark), two bars in the main one for every bar in the other. These pass from bar to bar in steps that come with the levels, so they rest when the music does, and with reduced motion.
 - Behind what the pill says of a song it fills with the main colour of the cover as the song goes on. It is drawn again only when that is a step more (`song::next_step`),
   at most once a second, and not at all while the pill cannot be seen or the song is stopped.
@@ -192,6 +193,8 @@ request there and goes on, even if Explorer never answers. On the way out it wai
 The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
+
+Explorer is told to let its taskbar hide itself only while it does not (`aside`). With two screens that wake one after the other there are for a moment two taskbars on one edge, and Explorer says in a box that a toolbar is already hidden there. It can do so without us too, so that box is closed (`close_clash`): only Explorer's, only with these words, only while the taskbar is hidden by us.
 
 ## Hiding
 
@@ -449,6 +452,7 @@ The first is bound by critical name constraints to `<computer>.local` and this o
 A code has six digits, is good for ten minutes, one phone and five tries. The phone then holds 256 bits of chance in a cookie (`__Host-`, `Secure`, `HttpOnly`, `SameSite=Strict`), of which only the SHA-256 is kept, with DPAPI in `remote.bin`. There is one phone; the next takes its place.
 Requests are taken from neighbours only, with exactly our name as `Host`, and whatever changes something needs our own `Origin` and JSON of at most 1 KB. `Ask` is the whole list of what can be asked for, and all of it is music. While Windows is locked nothing is told and nothing works.
 At most 24 lines at a time and 12 from one address; five seconds to greet or to finish a request. The page is told what changes over one line that stays open (`Board`, server-sent events), with a beat every 20 seconds; the app puts something up there only while somebody looks. The bars in its island are those of the pill: their levels go there about 16 times a second, and only while the page says that they can be seen. Browsers are left alone as with shortcuts, unless `remote.browsers` is on, which the page itself can turn as well; opening the page does not turn the pill.
+The words grow by one number, `--g` in `kumanda.css`: every measure is worked out from it, so finger, spring and arrow drive the same thing and nothing can be left behind halfway.
 The sleep timer runs here (`Tick::Sleep`), so it pauses the players also when the phone is gone; browsers only if they belong to the page. The card on the phone's lock screen is off by default: the page has to play silence for it, and stays connected out of sight only as long as that sounds. Playlists (`core/playlist.rs`) are those of Aeri's sidebar that the user made, read from `account_cache` in its `app.ron` when they are looked at; nothing else of that file is kept. Aeri names them itself from 0.5.2 on, and without either they can be added by their link; what a list is called, its picture and one song of it YouTube says to everybody by oEmbed, at most once for each while Smooth runs and only when they are looked at. Aeri has no command for them, so it is started with the link of that song and its list, which it hands to the copy that runs (Liked Music and private ones it only shows); its window comes to the front then. They are kept in `lists.json`, and the panel of the music shows the same. Moving covers are Apple's: Smooth reads the address Aeri has found, and the phone gets the film from Apple itself. Names of songs only ever become text on the page, which may load nothing but its own files and such films. With `SMOOTH_TEST` it is on 127.0.0.1:26562 and 26563, with a key of another name.
 
 The lights of Govee are spoken to directly, over the LAN API they describe (`core/govee.rs`, `platform/govee.rs`), and only if that is turned on and the panel is open. Smooth asks the group 239.255.255.250 who is there, and
@@ -610,7 +614,7 @@ The phone gets names and places, never the ids of Windows.
 A task of the user (`platform/logon.rs`), since the programs in the `Run` list are started one after another: Smooth came up to three minutes after signing in.
 No administrator is needed for it. A task has a priority of 7 unless told otherwise, which slows down the program and all it starts. The entry in the list goes
 once there is a task, and is used again where none can be made.
-The greeting goes by the time of signing in (`util::signed_in`), not by how long the computer has been on: with fast startup that goes on over night.
+The greeting goes by the time of signing in (`util::signed_in`), not by how long the computer has been on: with fast startup that goes on over night. It comes again after sleep, and after half an hour of darkness (`logon::returns`): a screen goes dark by itself after minutes, also while somebody only reads.
 
 ## Uninstalling
 

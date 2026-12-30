@@ -157,9 +157,40 @@ pub fn hide() {
         RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
         cover();
-        set_state(ABS_AUTOHIDE);
+        aside();
         cover();
     });
+}
+/// Let it hide itself, which gives its room back. Only when it does not yet: told once more while the screens come and go, Explorer
+/// finds two taskbars on one edge and says so in a box.
+fn aside() {
+    let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32;
+    if state & ABS_AUTOHIDE == 0 {
+        set_state(ABS_AUTOHIDE);
+    }
+}
+/// What Explorer says in that box, in the languages it was looked up in.
+const CLASH: [&str; 2] = ["A toolbar is already hidden on this side", "Ekranınızın bu kenarında zaten gizlenmiş bir araç çubuğu"];
+/// Is this the box? With two screens Explorer also shows it by itself when they wake one after the other. Nothing can be decided in
+/// it, and it is about taskbars nobody sees.
+pub(crate) fn clash(h: HWND) -> bool {
+    let mut after = None;
+    while let Ok(c) = unsafe { FindWindowExW(Some(h), after, w!("Static"), None) } {
+        let says = crate::wins::title(c.0 as isize);
+        if CLASH.iter().any(|t| says.starts_with(t)) {
+            return true;
+        }
+        after = Some(c);
+    }
+    false
+}
+/// Press its only button, if it is the box of Explorer and the taskbar is hidden by us.
+pub(crate) fn close_clash(h: HWND) {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    if clash(h) && hidden() && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\explorer.exe")) {
+        let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
 }
 /// Hide what Explorer has shown again.
 pub fn cover() {
@@ -180,7 +211,7 @@ pub fn cover_again() {
     cover();
     ask(|| {
         if !RETURNED.load(SeqCst) && hidden() {
-            set_state(ABS_AUTOHIDE);
+            aside();
             cover();
         }
     });
@@ -305,6 +336,22 @@ impl Drop for Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "shows a box for a moment"]
+    fn the_box_about_two_taskbars_is_known_and_closes() {
+        for (text, ours) in [("A toolbar is already hidden on this side of your screen.\nYou can have only one auto-hide toolbar per side.", true), ("Something else", false)] {
+            let asked = std::thread::spawn(move || unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Smooth clash test"), MB_OK) });
+            std::thread::sleep(Duration::from_millis(400));
+            let h = unsafe { FindWindowW(w!("#32770"), w!("Smooth clash test")) }.unwrap();
+            assert_eq!(clash(h), ours);
+            close_clash(h);
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(unsafe { IsWindow(Some(h)) }.as_bool(), "it is not from Explorer");
+            unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
+            asked.join().unwrap();
+        }
+    }
 
     #[test]
     #[ignore = "shows the real desktop twice, run with Smooth replacing the taskbar"]

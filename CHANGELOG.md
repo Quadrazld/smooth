@@ -9,8 +9,14 @@ those who use Smooth: what they will notice, in plain words.
 
 - Ses çıkışı adada: ses simgesini yukarı ya da aşağı çekince ses kulaklıktan monitöre, monitörden kulaklığa geçer. Hangi cihazların sırada olacağını sen seçersin. Simge, sesin nereden çıktığını gösterir: kulaklıkta ses dalgalı kulaklık, monitörde hoparlörlü ekran. Ayarlar > Adalar > Ayrıntılar'dan açılır, başlangıçta kapalıdır.
 - Kumandada ses çıkışı: telefondan bilgisayarın sesinin hangi cihazdan çıkacağını seçersin. Ayarlar > Telefon'dan açılır, başlangıçta kapalıdır.
-- Açılışta karşılama: oturum açınca müzik adasında bir kez, 4-5 saniye “İyi akşamlar” gibi adınla bir selam çıkar. Ayarlar > Genel > Temel'den açılır, başlangıçta kapalıdır.
+- Karşılama: oturum açınca, bilgisayar uykudan uyanınca ya da ekran yarım saatten uzun kapalı kaldıktan sonra açılınca müzik adasında 4-5 saniye “İyi akşamlar” gibi adınla bir selam çıkar. Ayarlar > Genel > Temel'den açılır, başlangıçta kapalıdır.
 - Kur adasında yön okları TCMB ve Altınkaynak'ta da var. TCMB bir önceki iş gününün kuruyla, Altınkaynak önceki günün son fiyatıyla karşılaştırılır; panelin altında hangi güne ve saate göre olduğu yazar.
+- Kumandada sözleri büyüt: sözlerin altındaki okla ya da okun çevresini, şarkının adını aşağı çekerek sözler büyür, yukarı çekince küçülür; her şey parmağını izler. Altta kapak, şarkının adı, önceki, durdur, sonraki, ses ve ses çıkışı kalır. Ses düğmesine bir kez dokununca ses çubuğu gelir, bir daha dokununca ses susar. Uzun şarkı adları kayar. Kapak açıkken de şarkının adından ya da kapaktan aşağı çekmek yeter; kapak şarkının adının yanına iner. Şarkının sözü yoksa yerinde kapak durur.
+- Kumandada parmakla: kapağı yukarı fırlatınca yukarıdaki adaya uçar ve sözler gelir, en üstten aşağı çekince geri döner. Kapağı yana kaydırınca sonraki ya da önceki şarkıya geçer. Düğmelerin olduğu yerden yukarı çekince şarkı listesi açılır.
+- Bildirimler saatin adasında: ada mesaj sığacak kadar genişler, uzun mesaj iki satır olur, müzik adası rahat kalır. Art arda gelenler sıraya girer ve tek tek geçer, köşede kaç tane kaldığı yazar. Fareyi üstünde tutarsan bekler. Bir anda çok gelirse ilk altısı gösterilir, kalanı “94 bildirim daha geldi” diye tek satırda söylenir; hepsi ana panelde durur. Ayarlar > Bildirimler'den kapatılıp müzik adasına alınabilir.
+- Bildirim sesi: kısa ve yumuşak iki nota, hiçbir ayarda çok yükselmez. Yüksekliğini kaydırırken duyarsın. Art arda gelenler için bir kez çalar, rahatsız etme açıkken ve ekran paylaşırken çalmaz. Ayarlar > Bildirimler'den açılır, başlangıçta kapalıdır.
+- Kumandada altta üç sekme: Sırada, Sözler ve Listeler, başparmağının altında. Sırada ve Listeler yukarı çekince de açılır. “Telefonda aç” üç nokta menüsüne taşındı.
+- Kumandada kapağın sağ yarısına çift dokununca şarkı 10 saniye ileri, sol yarısına dokununca 10 saniye geri gider; dokunmaya devam ettikçe 10'ar saniye eklenir.
 - Smooth'u yeniden başlat: Ayarlar > Hakkında'da ve sağ tık menüsünde. Kapanıp hemen geri açılır, süren zamanlayıcı devam eder.
 
 ### Değişen
@@ -20,7 +26,15 @@ those who use Smooth: what they will notice, in plain words.
 - İndirme adasını hızlıca yana çekmek biten dosyalarda da öncekine ve sonrakine geçer. Dosyayı adadan almak için önce kısa bir an basılı tut; tek indirme varsa beklemeden çekebilirsin.
 - Uygulama adasını daraltınca kapalı uygulamalar soldaki dört karenin içine uçar, genişletince oradan çıkar. Açılan ve kapanan uygulamalar yerinde, daha yumuşak gelip gider.
 - Tarayıcıda önceki ya da sonraki düğmesi yoksa müzik adasında yeri boş kalmaz.
+- Ses dalgası vuruşlara daha hızlı sıçrar, sonra yumuşakça düşer.
+- Müzik panelini iğneleyince panel kendiliğinden en uzun boyuna gelir ve öyle kalır; şarkı sözü olmasa da küçülüp büyümez. Boyunu yine çekerek değiştirebilirsin.
+- Panellerin köşesindeki küçültme oku ve adalardaki düğmeler artık yanlarındakinin üstüne taşmaz.
+- Kumandada sessiz düğmesi, ses çubuğu ve ses çıkışı tek parça oldu. Alttan açılan kutular artık bütün bir kart; neresinden tutarsan tut aşağı çekince kapanır. Şarkı listesi başlığından yukarı çekilince büyür.
 - Ses çıkışını çekip bıraktıktan sonra adanın eski hâline dönmesini beklemen gerekmez, üstüne tıklaman yeter.
+
+### Düzelen
+
+- Ekran kapanıp açılınca çıkan "A toolbar is already hidden" (Taskbar) kutusu artık çıkmıyor.
 
 ## 1.4.6
 

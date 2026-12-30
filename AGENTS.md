@@ -135,6 +135,7 @@ The user runs Smooth from this checkout while you work, so its `.exe` is locked,
 - Build elsewhere: `cargo build -p smooth-shell --profile fast --target-dir target/lyrics-dene2` (or `-dene3`; not the one that runs: `Get-Process smooth | select Path`). Do not make more target folders, each takes gigabytes.
 - Before handing over: `cargo fmt --all`, `cargo clippy --workspace --all-targets --target-dir target/lyrics-clippy -- -D warnings`, `cargo test --workspace --target-dir target/lyrics`.
 - Picture without touching the screen (bash): `SMOOTH_TEST=1 SMOOTH_HOME=<empty folder> target/lyrics-dene2/fast/smooth.exe --render <view> out.png [light] [scale=1.5]`. Views are the arms in `render.rs`. Look at dark, `light` and 1.5.
+- `--render <view> out.png spots` lights every place that can be pressed and names those that overlap; run it after adding a button. (later)
 - A live copy of your own needs its own `SMOOTH_HOME` and `SMOOTH_TEST=1`, and still sees the real players, volume and lights: do not press or turn those. Stop only what you started.
 - **Never send clicks, keys or drags to the user's running Smooth** (one joined a Discord channel). Looking at the screen is allowed; the rest the user tries. (later)
 - Never kill the user's Smooth. A trial start is `smooth.exe --quit` on the running one, then the new build; tell the user that and when you did it.
@@ -144,6 +145,7 @@ The user runs Smooth from this checkout while you work, so its `.exe` is locked,
 What the user's words mean: "kapat ve dene" = trial start as above. "commitle" = local commit. "commit + push" = no install. "commit + kur" = commit, push, install, no release.
 "kur ve yayınla" = all of it with a release. Without such words: none of these. Never install what the user has not tried.
 "hepsini yap" = "kur ve yayınla". Order: commit, build here with the new version number (`--release`), install that with `--install`, and only then push the tag. Never download the release to install it. ★
+When a step is built and checked, make the trial start at once without being asked, say what to try, and only then ask how to go on (commit, install, fix). The user wants this every time; it allows the trial start only. (later)
 
 ## ★ 7. Checklist before you say it is done
 

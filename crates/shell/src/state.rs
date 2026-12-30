@@ -204,6 +204,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    /// How loud a notification is. It is heard while it is moved.
+    Chime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -344,6 +346,8 @@ pub enum Act {
     Verse(usize),
     /// The panel of the music as high as it gets, or as low. Dragged, it takes any height between.
     Stretch,
+    /// Hear the sound of a notification.
+    Chime,
     /// Keep the panel of the music open, or close it again.
     PinMusic,
     /// Play a song of the queue of Aeri: its place there, and which it is.
@@ -730,7 +734,7 @@ impl State {
     }
     /// What the place of an island is about on a screen: itself, or the downloads.
     pub fn face(&self, monitor: isize, i: Island) -> Island {
-        if self.fetch_face && matches!(i, Island::Clock | Island::Status) && self.fetched().next().is_some() && self.fetch_host(monitor) == Some(i) {
+        if self.fetch_face && !self.tells(monitor, i) && matches!(i, Island::Clock | Island::Status) && self.fetched().next().is_some() && self.fetch_host(monitor) == Some(i) {
             Island::Downloads
         } else {
             i
@@ -933,6 +937,15 @@ pub struct Code {
     pub copied: bool,
     pub until: Instant,
 }
+/// So long a code is offered, and so long it goes before everything else.
+pub const CODE: Duration = Duration::from_secs(45);
+const LEADS: Duration = Duration::from_secs(8);
+impl Code {
+    /// Until when nothing else is shown.
+    pub fn leads(&self) -> Instant {
+        self.until - (CODE - LEADS)
+    }
+}
 
 /// A screenshot the pill has on offer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -975,6 +988,8 @@ pub struct State {
     pub sheet_by: (f32, f32),
     /// The panel of the music is being dragged higher or lower, so it stays right under the pointer.
     pub stretching: bool,
+    /// How high the words in the pinned panel are. It begins as high as it gets, and is not kept.
+    pub pinned_high: f32,
     /// The panel of the music stays until the pin is taken out.
     pub pinned: bool,
     /// It was taken to another place along the bar, together with its pill: the screen, and where its middle is.
@@ -1063,6 +1078,12 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    /// What came while another was shown.
+    pub toasts: smooth_core::line::Line<Toast>,
+    /// How many were shown so far: one after another they pass by.
+    pub toast_no: i32,
+    /// The longest of those shown since the island was a clock. It keeps the height that one needed until all are through.
+    pub toast_past: String,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -1243,6 +1264,9 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            toasts: Default::default(),
+            toast_no: 0,
+            toast_past: String::new(),
             code: None,
             shot: None,
             volume_until: None,
@@ -1258,6 +1282,7 @@ impl State {
             screen_tab: 0,
             sheet_by: (0.0, 0.0),
             stretching: false,
+            pinned_high: smooth_core::config::Home::WORDS_MAX,
             pinned: false,
             away: None,
             towing: false,
@@ -1448,19 +1473,38 @@ impl State {
         // A player that asks its server takes a while.
         self.turned.filter(|t| t.1.elapsed() < Duration::from_secs(4)).map_or(smooth_core::song::Turn::Next, |t| t.0)
     }
+    /// The message there is to be read: a code for the first moments, then the notifications, then the code again.
+    pub fn told(&self) -> Option<Pill> {
+        let now = Instant::now();
+        let code = self.code.as_ref().filter(|c| c.until > now);
+        if code.is_some_and(|c| c.copied || c.leads() > now) {
+            Some(Pill::Code)
+        } else if self.toast.as_ref().is_some_and(|t| t.until > now) {
+            Some(Pill::Toast)
+        } else {
+            code.map(|_| Pill::Code)
+        }
+    }
+    /// Whether messages have the place of the clock. If one screen has no clock they stay in the pill, on all of them.
+    pub fn beside_music(&self) -> bool {
+        self.cfg.alerts.with_clock && self.displays.iter().all(|d| crate::overlay::clock_on(self, d.0) != Island::Pill)
+    }
+    /// Whether this island is the one that shows a message instead of what it is there for. The pill has its own way: `pill`.
+    pub fn tells(&self, monitor: isize, i: Island) -> bool {
+        matches!(i, Island::Clock | Island::Status) && self.told().is_some() && self.beside_music() && crate::overlay::clock_on(self, monitor) == i
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let told = self.told().filter(|_| !self.beside_music());
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && told.is_some());
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
-        } else if toast.is_some() {
-            Pill::Toast
-        } else if self.code.as_ref().is_some_and(|c| c.until > now) {
-            Pill::Code
+        } else if let Some(told) = told {
+            told
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
@@ -1573,7 +1617,9 @@ impl State {
     /// What it says of itself, while it is the player.
     /// How wide the pill has to stay on this screen.
     pub fn wide_on(&self, monitor: isize) -> Option<f32> {
-        self.kept_wide.iter().find(|k| k.0 == monitor).map(|k| k.1)
+        // Below its pinned panel it is always as wide as with everything on it.
+        let pinned = self.pinned.then_some(crate::views::bar::PINNED_W);
+        self.kept_wide.iter().find(|k| k.0 == monitor).map(|k| k.1).into_iter().chain(pinned).reduce(f32::max)
     }
     pub fn aeri_says(&self) -> Option<&smooth_core::aeri::Snapshot> {
         self.aeri.as_ref().filter(|_| self.aeri_plays())

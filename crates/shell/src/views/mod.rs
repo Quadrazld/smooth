@@ -88,8 +88,8 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | SONG | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Clock) => CLOCK | TIMER | MEDIA | BATTERIES,
-        What::Island(I::Status) => BATTERIES | TIMER | MEDIA | PAYMENTS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Clock) => NOTES | ICONS | CLOCK | TIMER | MEDIA | BATTERIES,
+        What::Island(I::Status) => NOTES | ICONS | BATTERIES | TIMER | MEDIA | PAYMENTS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::Diary) => 0,
         What::Island(I::ShowDesktop) => LAMPS,
@@ -161,13 +161,17 @@ pub fn passes(old: &Key, new: &Key) -> bool {
     let song = |k: &Key| k.shell.starts_with("m\n");
     song(old) && song(new) || turned(old, new).is_some()
 }
-/// The island of downloads was turned to another one, by so many: aside, or up and down.
+/// The island of downloads was turned to another one, by so many: aside, or up and down. Messages in the place of the clock follow each other like that too.
 fn turned(old: &Key, new: &Key) -> Option<(i32, i32)> {
     let read = |k: &Key| {
-        let mut parts = k.shell.strip_prefix("f\n")?.split('\n');
-        Some((parts.next()?.parse::<i32>().ok()?, parts.next()? == "aside"))
+        let mut parts = k.shell.split('\n');
+        let kind = parts.next().filter(|p| matches!(*p, "f" | "n"))?;
+        Some((kind == "n", parts.next()?.parse::<i32>().ok()?, parts.next()? == "aside"))
     };
-    let ((was, _), (now, aside)) = (read(old)?, read(new)?);
+    let ((a, was, _), (b, now, aside)) = (read(old)?, read(new)?);
+    if a != b {
+        return None;
+    }
     let by = now.wrapping_sub(was);
     (by != 0).then_some(if aside { (by, 0) } else { (0, by) })
 }
@@ -197,6 +201,8 @@ pub fn key(st: &State, monitor: isize, w: &What) -> Key {
             },
             String::new(),
         ),
+        What::Island(i) if st.tells(monitor, *i) && st.told() == Some(Pill::Toast) => (format!("n\n{}\n", st.toast_no), String::new()),
+        What::Island(i) if st.tells(monitor, *i) => ("code".into(), String::new()),
         What::Island(i) if st.face(monitor, *i) == I::Downloads => (turns(&st.fetch().map(Fetch::key)), String::new()),
         What::Island(I::Status) if st.cfg.bar.outputs => (outlet(if st.fetch_host(monitor) == Some(I::Status) { st.fetch_turn.by } else { 0 }), String::new()),
         // The other side of the same island: from one to the other they pass by.
@@ -316,12 +322,12 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Diary => diary::draw(ui),
     }
     if folds(w) {
-        // In the margin over the page, so no page has to make room for it.
+        // In the margin over the page, so no page has to make room for it. It ends above everything there is to press: see `--render .. spots`.
         let a = ui.p.area();
-        let r = smooth_core::rect(a.right() - 54.0, 1.0, 36.0, 17.0);
+        let r = smooth_core::rect(a.right() - 54.0, 1.0, 34.0, 12.0);
         let top = ui.st.cfg.bar.edge == smooth_core::config::Edge::Top;
-        ui.p.icon(if top { g::UP } else { g::DOWN }, r, 10.0, ui.c.dim);
-        ui.spot(r, "Küçült", 8.5, Act::Close).tip = Some("Küçült".into());
+        ui.p.icon(if top { g::UP } else { g::DOWN }, r, 9.0, ui.c.dim);
+        ui.spot(r, "Küçült", 6.0, Act::Close).tip = Some("Küçült".into());
     }
 }
 

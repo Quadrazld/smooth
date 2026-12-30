@@ -29,6 +29,13 @@ pub fn greets(signed_in: i64, now: i64, last: i64) -> bool {
     signed_in != last && (0..EARLY).contains(&(now - signed_in))
 }
 
+/// A screen that was dark for so long was left, in seconds. It goes dark by itself after a few minutes, also while somebody reads.
+const LEFT: i64 = 30 * 60;
+/// Has somebody come back? `slept`: the computer was asleep. `dark` is since when nobody could see anything.
+pub fn returns(slept: bool, dark: Option<i64>, now: i64) -> bool {
+    slept || dark.is_some_and(|d| now - d >= LEFT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,5 +56,13 @@ mod tests {
         assert!(!greets(at, at + 60, at), "it started again");
         assert!(!greets(at, at + 3600, 0), "in the middle of the day");
         assert!(!greets(at, at - 60, 0), "the clock was turned back");
+    }
+    #[test]
+    fn who_comes_back_is_greeted_again() {
+        let now = 1_800_000_000;
+        assert!(returns(true, None, now) && returns(true, Some(now - 60), now), "it was asleep");
+        assert!(returns(false, Some(now - 1800), now));
+        assert!(!returns(false, Some(now - 900), now), "only gone for a coffee");
+        assert!(!returns(false, None, now));
     }
 }

@@ -582,8 +582,13 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    /// They come in the island of the clock, if every screen has one, and leave the music alone.
+    pub with_clock: bool,
     pub codes: bool,
     pub seconds: u32,
+    /// A soft sound of our own, and how loud: 0 to 1. See `chime`.
+    pub sound: bool,
+    pub sound_level: f32,
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
@@ -891,8 +896,11 @@ impl Default for Alerts {
         Self {
             do_not_disturb: false,
             in_pill: true,
+            with_clock: true,
             codes: true,
             seconds: 6,
+            sound: false,
+            sound_level: 0.4,
             agents: Agents::Off,
             shots: true,
             battery: true,
@@ -1020,6 +1028,7 @@ impl Config {
         let mut seen = std::collections::HashSet::new();
         self.actions.retain(|a| !a.app.is_empty() && !a.label.is_empty() && !a.run.is_empty() && seen.insert((a.app.to_lowercase(), a.label.clone())));
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.alerts.sound_level = if self.alerts.sound_level.is_finite() { self.alerts.sound_level.clamp(0.0, 1.0) } else { 0.4 };
         self.discord.seconds = self.discord.seconds.clamp(2, 30);
         // Whatever else was put here, such as the secret next to it on Discord's page, is not kept.
         self.discord.client_id = crate::discord::id(&self.discord.client_id).unwrap_or("").to_owned();
