@@ -13,7 +13,7 @@ The user demands it of every agent: **do exactly what is written here, nothing o
 If a rule is in the way, or something not covered could touch the user's programs, accounts, music, lights or files: **stop and ask.** Only the user lifts a rule, for that one time.
 If you broke one, say so at once.
 
-**★ Golden rules:** everything in the sections marked ★, as the first agent wrote it (`git show 918835c:AGENTS.md`). Never delete, shorten or reword them.
+**★ Golden rules:** everything in the sections marked ★, as the first agent wrote it (`git show 918835c:AGENTS.md`), and every line ending in ★, which the user made golden. Never delete, shorten or reword them.
 Lines ending in "(later)" were added afterwards and may be tidied. If a new rule or wish conflicts with a golden one, **ask the user whether to change it**; until they say so, the golden rule holds.
 
 ## ★ 0. The way to work
@@ -143,6 +143,7 @@ The user runs Smooth from this checkout while you work, so its `.exe` is locked,
 
 What the user's words mean: "kapat ve dene" = trial start as above. "commitle" = local commit. "commit + push" = no install. "commit + kur" = commit, push, install, no release.
 "kur ve yayınla" = all of it with a release. Without such words: none of these. Never install what the user has not tried.
+"hepsini yap" = "kur ve yayınla". Order: commit, build here with the new version number (`--release`), install that with `--install`, and only then push the tag. Never download the release to install it. ★
 
 ## ★ 7. Checklist before you say it is done
 
