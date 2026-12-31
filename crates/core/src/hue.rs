@@ -401,6 +401,7 @@ impl Home {
                 let ids: Vec<String> = g.lights.iter().filter(|l| l.there && (all || l.on)).map(|l| l.id.clone()).collect();
                 self.lights_mut().filter(|l| ids.contains(&l.id)).for_each(|l| set(&mut l.on, &mut l.level, &mut l.tint));
                 self.groups.iter_mut().filter(|g| g.id != *id).for_each(Group::count);
+                self.groups.iter_mut().filter(|g| g.id == *id).for_each(Group::shine);
             }
             Target::Light(id) => {
                 self.lights_mut().filter(|l| l.id == *id).for_each(|l| set(&mut l.on, &mut l.level, &mut l.tint));
@@ -419,30 +420,35 @@ impl Group {
     }
     fn shine(&mut self) {
         if !self.lights.is_empty() {
-            (self.can, self.tint) = shades(self.lights.iter().filter(|l| l.there).map(|l| (l.can, l.tint)));
+            (self.can, self.tint) = shades(self.lights.iter().filter(|l| l.there).map(|l| (l.on, l.can, l.tint)));
         }
     }
 }
 
-/// What some of them can, and the colour they have in common.
-fn shades(all: impl Iterator<Item = (Can, Option<Tint>)>) -> (Can, Option<Tint>) {
-    let all: Vec<_> = all.filter(|s| s.0.any()).collect();
+/// What some of them can, and the colour they have in common. Those that are off do not count while others are on, as nothing is said to them.
+fn shades(all: impl Iterator<Item = (bool, Can, Option<Tint>)>) -> (Can, Option<Tint>) {
+    let all: Vec<_> = all.collect();
+    let any = all.iter().any(|s| s.0);
+    let all: Vec<_> = all.into_iter().filter(|s| s.0 == any && s.1.any()).map(|s| (s.1, s.2)).collect();
     let first = all.first().and_then(|s| s.1);
     let same = first.filter(|f| all.iter().all(|s| s.1.is_some_and(|t| t.like(*f))));
     (all.iter().fold(Can::default(), |a, s| a.or(s.0)), same)
 }
-/// The colour goes to every lamp by itself: not every bridge takes one for a room.
-fn paint(g: &Group, t: Tint) -> Vec<(Target, Change)> {
+/// The colour goes to every lamp by itself: not every bridge takes one for a room. `any`: some are on, and only those get it.
+fn paint(g: &Group, t: Tint, any: bool) -> Vec<(Target, Change)> {
+    if any && !g.on {
+        return vec![];
+    }
     if g.lights.is_empty() {
         return g.can.show(t).then(|| (Target::Group(g.id.clone()), Change::Tint(t, !g.on))).into_iter().collect();
     }
-    g.lights.iter().filter(|l| l.there && l.can.show(t)).map(|l| (Target::Light(l.id.clone()), Change::Tint(t, !l.on))).collect()
+    g.lights.iter().filter(|l| l.there && (l.on || !any) && l.can.show(t)).map(|l| (Target::Light(l.id.clone()), Change::Tint(t, !l.on))).collect()
 }
 /// What has to be said to whom, if it is not just this to `t`.
 pub fn spread<'a>(mut groups: impl Iterator<Item = &'a Group>, t: &Target, c: Change) -> Option<Vec<(Target, Change)>> {
     match (t, c) {
         (Target::Group(id), _) if id == ALL => Some(each(groups, c)),
-        (Target::Group(id), Change::Tint(tint, _)) => groups.find(|g| g.id == *id && !g.lights.is_empty()).map(|g| paint(g, tint)),
+        (Target::Group(id), Change::Tint(tint, _)) => groups.find(|g| g.id == *id && !g.lights.is_empty()).map(|g| paint(g, tint, g.on)),
         _ => None,
     }
 }
@@ -577,8 +583,10 @@ impl Merged {
             Change::Tint(t, _) => l.can.show(t).then_some(Change::Tint(t, !l.on)),
             Change::Show(..) | Change::Sides(_) | Change::Both(..) => l.can.color.then_some(c),
         };
-        let lights = self.group(groups.clone()).map_or(vec![], |g| g.lights);
-        lights.iter().filter(|l| l.there).filter_map(|l| Some((target(groups.clone(), &l.id), own(l)?))).collect()
+        // One that is off stays so while others are on.
+        let only = matches!(c, Change::Level(..) | Change::Tint(..));
+        let (any, lights) = self.group(groups.clone()).map_or((false, vec![]), |g| (g.on, g.lights));
+        lights.iter().filter(|l| l.there && (l.on || !any || !only)).filter_map(|l| Some((target(groups.clone(), &l.id), own(l)?))).collect()
     }
 }
 
@@ -602,19 +610,23 @@ pub fn together<'a>(groups: impl Iterator<Item = &'a Group>) -> Option<(usize, b
     (all.len() > 1).then_some((all.len(), on, level))
 }
 pub fn together_tint<'a>(groups: impl Iterator<Item = &'a Group>) -> (Can, Option<Tint>) {
-    shades(parts(groups).into_iter().map(|g| (g.can, g.tint)))
+    shades(parts(groups).into_iter().map(|g| (g.on, g.can, g.tint)))
 }
-/// What each of them has to be told for all to be the same. A level lights those that are off.
+/// What each of them has to be told for all to be the same. A level or a colour lights them only if all are off; else
+/// those that are off stay so.
 pub fn each<'a>(groups: impl Iterator<Item = &'a Group>, c: Change) -> Vec<(Target, Change)> {
+    let all = parts(groups);
+    let any = all.iter().any(|g| g.on);
     if let Change::Tint(t, _) = c {
-        return parts(groups).into_iter().flat_map(|g| paint(g, t)).collect();
+        return all.into_iter().flat_map(|g| paint(g, t, any)).collect();
     }
     let own = |g: &Group| match c {
+        Change::Level(..) if any && !g.on => None,
         Change::On(_) | Change::Tint(..) | Change::Show(..) | Change::Sides(_) | Change::Both(..) => Some(c),
         Change::Level(v, _) if g.level.is_some() => Some(Change::Level(v, !g.on)),
         Change::Level(..) => (!g.on).then_some(Change::On(true)),
     };
-    parts(groups).into_iter().filter_map(|g| Some((Target::Group(g.id.clone()), own(g)?))).collect()
+    all.into_iter().filter_map(|g| Some((Target::Group(g.id.clone()), own(g)?))).collect()
 }
 
 fn bright(on: bool, level: Option<f32>) -> f32 {
@@ -868,19 +880,23 @@ mod tests {
         };
         room.shine();
         assert_eq!((room.can, room.tint), (both, Some(warm)));
-        let lamp = Group { id: "A:1".into(), can: both, tint: Some(red), ..Default::default() };
+        let lamp = Group { id: "A:1".into(), on: true, can: both, tint: Some(red), ..Default::default() };
         let mut h = Home { groups: vec![room, lamp] };
         assert_eq!(together_tint(h.groups.iter()), (both, None), "they differ");
         let to = |id: &str, lit| (Target::Light(id.into()), Change::Tint(red, lit));
-        assert_eq!(spread(h.groups.iter(), &Target::Group("g".into()), Change::Tint(red, false)), Some(vec![to("a", false), to("b", true)]));
+        assert_eq!(spread(h.groups.iter(), &Target::Group("g".into()), Change::Tint(red, false)), Some(vec![to("a", false)]), "the one that is off stays off");
+        let mut dark = h.groups[0].clone();
+        dark.on = false;
+        dark.lights.iter_mut().for_each(|l| l.on = false);
+        assert_eq!(spread([dark].iter(), &Target::Group("g".into()), Change::Tint(red, false)), Some(vec![to("a", true), to("b", true)]));
         assert_eq!(spread(h.groups.iter(), &Target::Group("A:1".into()), Change::Tint(red, false)), None);
         assert_eq!(spread(h.groups.iter(), &Target::Group("g".into()), Change::On(true)), None);
         let all = spread(h.groups.iter(), &Target::Group(ALL.into()), Change::Tint(warm, false)).unwrap();
-        assert_eq!(all.len(), 4);
+        assert_eq!(all.len(), 3);
         for (t, c) in all {
             h.apply(&t, c);
         }
-        assert_eq!((together_tint(h.groups.iter()).1, h.groups[1].on), (Some(warm), true));
+        assert_eq!((together_tint(h.groups.iter()).1, h.groups[0].lights[1].on), (Some(warm), false));
         // Red but for the one that has only white.
         h.apply(&Target::Light("a".into()), Change::Tint(red, false));
         assert_eq!((h.groups[0].tint, h.groups[0].lights[0].tint), (None, Some(red)));
@@ -917,7 +933,9 @@ mod tests {
         assert_eq!((n, on, (level.unwrap() * 100.0).round()), (4, true, 60.0));
         let t = |id: &str| Target::Group(id.into());
         let level = |on| Change::Level(0.5, on);
-        assert_eq!(each(all.iter(), level(false)), [(t("room"), level(false)), (t("plug"), Change::On(true)), (t("A:1"), level(false)), (t("B:2"), level(true))]);
+        assert_eq!(each(all.iter(), level(false)), [(t("room"), level(false)), (t("A:1"), level(false))]);
+        let dark: Vec<_> = all.iter().cloned().map(|g| Group { on: false, ..g }).collect();
+        assert_eq!(each(dark.iter(), level(true)), [(t("room"), level(true)), (t("plug"), Change::On(true)), (t("A:1"), level(true)), (t("B:2"), level(true))]);
         assert_eq!(each(all.iter(), Change::On(false)).len(), 4);
         // Without a room the zones have to do; one alone needs nobody to go with.
         assert_eq!(each([&all[1], &all[3]].into_iter(), Change::On(true)).len(), 2);
@@ -1049,8 +1067,11 @@ mod tests {
         let g = m.group(all()).unwrap();
         assert_eq!((g.lights.len(), g.on, (g.level.unwrap() * 10.0).round()), (3, true, 6.0));
         let (l, bulb) = (|i: &str| Target::Light(i.into()), Target::Group("AA:BB".into()));
-        // What cannot be dimmed is lit, and nobody says anything to the rest of the home.
-        assert_eq!(m.each(all(), Change::Level(0.5, false)), [(l("a"), Change::Level(0.5, false)), (l("b"), Change::On(true)), (bulb.clone(), Change::Level(0.5, false))]);
+        // What is off stays off, and nobody says anything to the rest of the home.
+        assert_eq!(m.each(all(), Change::Level(0.5, false)), [(l("a"), Change::Level(0.5, false)), (bulb.clone(), Change::Level(0.5, false))]);
+        // Without any that is on they are lit, also what cannot be dimmed.
+        let dark = [room("room", false, vec![light("a", false, Some(0.4), true), light("b", false, None, true)])];
+        assert_eq!(m.each(dark.iter(), Change::Level(0.5, false)), [(l("a"), Change::Level(0.5, true)), (l("b"), Change::On(true))]);
         assert_eq!(m.each(all(), Change::On(false)), [(l("a"), Change::On(false)), (l("b"), Change::On(false)), (bulb, Change::On(false))]);
         assert!(of(&["d"]).each(all(), Change::On(true)).is_empty(), "it has no power");
         assert_eq!(of(&["gone"]).group(all()), None);

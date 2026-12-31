@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.0.3
+
+### Düzeltilen
+
+- Kapalı bir ışık, odanın, birleşik ışıkların ya da tüm ışıkların rengi veya parlaklığı değişince açılmaz, kapalı kalır. Hepsi kapalıysa hepsi yanar.
+
 ## 2.0.2
 
 ### Yeni

@@ -466,7 +466,7 @@ If nobody is found and the Windows firewall has a rule that blocks Smooth, the p
 Every card can be hidden or put first in the settings. What was found is remembered by its id and name for that (`LightsCfg`), so the choice stays when a light is away for a while.
 
 With more than one card there is one for all lights, of both makers. It is no group anywhere: `hue::each` says what every room and every light of Govee is told, and each goes its own way at the same time. A level makes all of
-them equally bright and lights those that are off. Zones are left out, as their lights are in a room already.
+them equally bright. Whatever is off stays off as long as anything it is changed with is on, for a level and for a colour; only when all are off are all lit. Zones are left out, as their lights are in a room already.
 
 Lights can be put together under a name (`hue::Merged` in `LightsCfg`), whoever made them. That too is no group anywhere: it is worked out from the lights each time (`Merged::group`), and every light is told by itself, never its room,
 because a level still waiting for one lamp could otherwise light it again after the room was switched off. A room that is all in it has no card of its own.
