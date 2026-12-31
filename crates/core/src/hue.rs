@@ -374,9 +374,9 @@ impl Home {
             Target::Group(id) => {
                 let Some(was) = old.groups.iter().find(|g| g.id == *id) else { return };
                 self.groups.iter_mut().filter(|g| g.id == *id).for_each(|g| (g.on, g.level, g.tint) = (was.on, was.level, was.tint));
-                // Its lights were switched with it.
+                // Its lights were switched and dimmed with it.
                 for l in &was.lights {
-                    self.lights_mut().filter(|x| x.id == l.id).for_each(|x| x.on = l.on);
+                    self.lights_mut().filter(|x| x.id == l.id).for_each(|x| (x.on, x.level) = (l.on, l.level));
                 }
             }
         }
@@ -394,10 +394,12 @@ impl Home {
         match t {
             Target::Group(id) => {
                 let Some(g) = self.groups.iter_mut().find(|g| g.id == *id) else { return };
+                let was = g.on;
                 set(&mut g.on, &mut g.level, &mut g.tint);
-                let on = g.on;
-                let ids: Vec<String> = g.lights.iter().filter(|l| l.there).map(|l| l.id.clone()).collect();
-                self.lights_mut().filter(|l| ids.contains(&l.id)).for_each(|l| l.on = on);
+                // A level does not light the ones that are off while others are on.
+                let all = !was || matches!(c, Change::On(_));
+                let ids: Vec<String> = g.lights.iter().filter(|l| l.there && (all || l.on)).map(|l| l.id.clone()).collect();
+                self.lights_mut().filter(|l| ids.contains(&l.id)).for_each(|l| set(&mut l.on, &mut l.level, &mut l.tint));
                 self.groups.iter_mut().filter(|g| g.id != *id).for_each(Group::count);
             }
             Target::Light(id) => {
@@ -946,6 +948,27 @@ mod tests {
         late.keep(&h, &Target::Group("g4".into()));
         assert_eq!(late.state(&Target::Group("g4".into())), Some((true, Some(0.1))));
         assert_eq!(late.state(&Target::Light("l3".into())), Some((true, None)));
+    }
+    #[test]
+    fn a_lamp_that_is_off_stays_off_when_its_room_is_dimmed() {
+        let l = |id: &str, on, level| Light { id: id.into(), on, level: Some(level), there: true, ..Default::default() };
+        let room = |id: &str, zone, on| Group { id: id.into(), zone, on, level: Some(0.8), lights: vec![l("a", on, 0.8), l("b", false, 0.3)], ..Default::default() };
+        let before = Home { groups: vec![room("g", false, true), room("z", true, true)] };
+        let lamps = |h: &Home| h.groups.iter().flat_map(|g| &g.lights).map(|l| (l.on, l.level.unwrap())).collect::<Vec<_>>();
+        let t = Target::Group("g".into());
+        let mut h = before.clone();
+        h.apply(&t, Change::Level(0.5, false));
+        assert_eq!((lamps(&h), h.state(&t)), ([(true, 0.5), (false, 0.3)].repeat(2), Some((true, Some(0.5)))));
+        // The bridge still tells how it was.
+        let mut late = before.clone();
+        late.keep(&h, &t);
+        assert_eq!(lamps(&late), lamps(&h));
+        // A room that is dark is lit as a whole, and so it is by its switch.
+        let mut dark = Home { groups: vec![room("g", false, false)] };
+        dark.apply(&t, Change::Level(0.5, true));
+        assert_eq!(lamps(&dark), [(true, 0.5), (true, 0.5)]);
+        h.apply(&t, Change::On(true));
+        assert_eq!(lamps(&h), [(true, 0.5), (true, 0.3)].repeat(2));
     }
     #[test]
     fn an_area_knows_its_lights_and_where_they_are() {

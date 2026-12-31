@@ -12,6 +12,7 @@ those who use Smooth: what they will notice, in plain words.
 ### Düzeltilen
 
 - Senkron kapanınca ışıklar renkleriyle birlikte eski parlaklıklarına da döner.
+- Bir odada tek bir ışık kapalıyken odanın parlaklığı değişince o ışık açılmış gibi görünmez.
 
 ## 2.0.1
 
