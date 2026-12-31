@@ -55,6 +55,26 @@ struct Synced {
     quick: bool,
 }
 impl Synced {
+    /// How it was, as it is told at once, or `again` a moment later. Orders get lost, most of all just after the bridge has let go of
+    /// a lamp, and then it had its colour back but not its level.
+    fn back(&self, again: bool) -> Vec<smooth_core::hue::Change> {
+        use smooth_core::hue::{Change, Target};
+        let level = self.was.level.map(|_| self.top);
+        match (&self.to, self.was.tint) {
+            // An order to go off would take the place of the others if it came at once.
+            _ if again && !self.was.on => vec![Change::On(false)],
+            (Target::Light(_), Some(t)) if level.is_some() => {
+                // A bridge that takes the lamp to be there already may keep the order to itself, so it is a different one.
+                let v = self.top - if again || !self.was.on { 0.0 } else { 0.01 };
+                vec![Change::Both(t, v.max(0.01))]
+            }
+            (_, tint) => {
+                let end = (self.pair() && !again).then_some(Change::Sides(None));
+                let tint = tint.filter(|_| !again || matches!(self.to, Target::Light(_))).map(|t| Change::Tint(t, false));
+                end.into_iter().chain(tint).chain(level.map(|v| Change::Level(v, false))).collect()
+            }
+        }
+    }
     /// Two bars that are one lamp.
     fn pair(&self) -> bool {
         matches!(self.to, smooth_core::hue::Target::Group(_)) && smooth_core::govee::pair(&self.was.name).is_some()
@@ -360,7 +380,8 @@ pub struct App {
     sync: Option<Sync>,
     sync_number: u32,
     /// They were off before, and are to be off again in a moment.
-    unlit: Vec<smooth_core::hue::Target>,
+    /// What went with the screen and still has to be told once more how it was.
+    unlit: Vec<Synced>,
     /// The page for the phone.
     pub page: crate::remote::Page,
     /// The door for the phone, and its number.
@@ -1183,6 +1204,11 @@ impl App {
         if let Some(all) = smooth_core::hue::spread(self.st.lamps.groups(), &t, c) {
             return all.into_iter().for_each(|(t, c)| self.light(t, c));
         }
+        if !self.unlit.is_empty() {
+            // Before this, not after it.
+            self.cancel(Tick::Unlit);
+            self.unlit();
+        }
         if !self.stays_synced(&t, c) {
             self.sync_ends();
         }
@@ -1224,14 +1250,21 @@ impl App {
         }
         // Some may still be on their way off from the last time.
         self.cancel(Tick::Unlit);
-        self.unlit.clear();
+        let before = std::mem::take(&mut self.unlit);
         self.sync_number = self.sync_number.wrapping_add(1);
         let (n, link) = (self.sync_number, self.link.clone());
         let main = self.st.cfg.lights.screen == smooth_core::config::LitBy::Main;
         for (to, _) in lamps.iter().filter(|l| !l.1.on) {
             self.tell_lamp(to.clone(), Change::On(true));
         }
-        let lamps: Vec<_> = lamps.into_iter().map(|(to, was)| Synced { to, top: was.level.unwrap_or(1.0).max(0.05), quick: false, was }).collect();
+        let lamps: Vec<_> = lamps
+            .into_iter()
+            .map(|(to, was)| match before.iter().find(|b| b.to == to) {
+                // It is not quite back yet, so how it is now is not how it was.
+                Some(b) => Synced { to, top: b.top, quick: false, was: b.was.clone() },
+                None => Synced { to, top: was.level.unwrap_or(1.0).max(0.05), quick: false, was },
+            })
+            .collect();
         let lights: std::collections::HashMap<_, _> = lamps.iter().filter(|l| matches!(l.to, Target::Light(_))).map(|l| (l.was.id.clone(), l.top)).collect();
         let secret = || store::read_kept(&file(HUE_KEY)).and_then(|b| os::hue::unlock(&b));
         let quick = smooth_core::hue::Lan::read(&self.st.cfg.hue.address).filter(|_| !lights.is_empty()).zip(secret()).map(|(at, secret)| os::ambient::Quick { at, secret, lights });
@@ -1247,16 +1280,21 @@ impl App {
         match s {
             Seen::Over => self.give_back(),
             _ if sync.eye.is_none() => {}
-            Seen::Shade([s, left, right]) => {
-                use smooth_core::config::Bars;
+            Seen::Shade(all) => {
+                let s = all.whole;
+                use smooth_core::{ambient::Shade, config::Bars, govee::Parts};
                 // On those that are known the right one comes first; whoever has them the other way round says so.
-                let two = [right, left].map(|s| s.dimmed(1.0).map(|v| (v * 255.0).round() as u8));
-                let two = match self.st.cfg.govee.bars {
-                    Bars::One => None,
-                    Bars::Sides => Some(two),
-                    Bars::Swapped => Some([two[1], two[0]]),
+                let g = &self.st.cfg.govee;
+                let (first, second) = if g.bars == Bars::Swapped { (0, 1) } else { (1, 0) };
+                let bytes = |s: Shade| s.dimmed(1.0).map(|v| (v * 255.0).round() as u8);
+                let (sides, rows) = ([first, second].map(|n| [bytes(all.sides[n])]), [first, second].map(|n| all.rows[n].map(bytes)));
+                let two = |l: &Synced| {
+                    let parts = smooth_core::govee::pair(&l.was.name).filter(|_| l.pair() && g.bars != Bars::One)?;
+                    Some(match g.stages.count() {
+                        None => Parts::new([&sides[0], &sides[1]], parts / 2, false),
+                        Some(each) => Parts::new([&rows[0], &rows[1]], each, g.flipped),
+                    })
                 };
-                let two = |l: &Synced| two.filter(|_| l.pair());
                 // A lamp of Govee keeps the brightness it has, and is only told a darker colour.
                 let level = |l: &Synced| if matches!(l.to, Target::Light(_)) { (s.level * l.top).max(0.01) } else { s.level };
                 let all: Vec<_> = sync.lamps.iter().filter(|l| !l.quick).map(|l| (l.to.clone(), two(l).map_or(Change::Show(s.bytes(), level(l), false), |c| Change::Sides(Some(c))))).collect();
@@ -1311,32 +1349,24 @@ impl App {
     }
     /// They get back what they had.
     fn give_back(&mut self) {
-        use smooth_core::hue::Change;
         let Some(sync) = self.sync.take() else { return };
         self.st.lamps.sync = None;
         self.dirty |= topic::LAMPS;
-        for l in sync.lamps {
-            if l.pair() {
-                self.tell_lamp(l.to.clone(), Change::Sides(None));
-            }
-            if let Some(t) = l.was.tint {
-                self.tell_lamp(l.to.clone(), Change::Tint(t, false));
-            }
-            if l.was.level.is_some() {
-                self.tell_lamp(l.to.clone(), Change::Level(l.top, false));
-            }
-            if !l.was.on {
-                self.unlit.push(l.to);
-            }
+        for l in &sync.lamps {
+            l.back(false).into_iter().for_each(|c| self.tell_lamp(l.to.clone(), c));
         }
+        // What somebody did by hand is not taken back.
+        let by_hand = !sync.then.is_empty();
         sync.then.into_iter().for_each(|(t, c)| self.tell_lamp(t, c));
-        // An order to go off would take the place of the others if it came at once.
+        self.unlit = sync.lamps.into_iter().filter(|l| !by_hand || !l.was.on).collect();
         if !self.unlit.is_empty() {
-            self.after(Tick::Unlit, 900);
+            self.after(Tick::Unlit, 1200);
         }
     }
     fn unlit(&mut self) {
-        std::mem::take(&mut self.unlit).into_iter().for_each(|t| self.tell_lamp(t, smooth_core::hue::Change::On(false)));
+        for l in std::mem::take(&mut self.unlit) {
+            l.back(true).into_iter().for_each(|c| self.tell_lamp(l.to.clone(), c));
+        }
     }
     pub fn pair_hue(&mut self) {
         if self.st.lamps.pairing {
@@ -4886,6 +4916,18 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_lamp_gets_its_level_back_with_its_colour() {
+        use smooth_core::hue::{Change, Light, Target};
+        use smooth_core::tint::Tint;
+        let lamp = |to: Target, name: &str, on| Synced { to, top: 0.47, quick: true, was: Light { name: name.into(), on, level: Some(0.47), tint: Some(Tint::White(2700)), ..Default::default() } };
+        let hue = |on| lamp(Target::Light("a".into()), "Abajur", on);
+        assert_eq!((hue(true).back(false), hue(true).back(true)), (vec![Change::Both(Tint::White(2700), 0.46)], vec![Change::Both(Tint::White(2700), 0.47)]));
+        assert_eq!((hue(false).back(false), hue(false).back(true)), (vec![Change::Both(Tint::White(2700), 0.47)], vec![Change::On(false)]));
+        let bars = lamp(Target::Group("b".into()), "H6056", true);
+        assert_eq!(bars.back(false), [Change::Sides(None), Change::Tint(Tint::White(2700), false), Change::Level(0.47, false)]);
+        assert_eq!(bars.back(true), [Change::Level(0.47, false)]);
+    }
 
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {

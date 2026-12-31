@@ -875,6 +875,7 @@ fn shine(st: &mut State, how: &str) {
     }
     if matches!(how, "lights-merged" | "hue-merged") {
         st.folds.insert(crate::views::settings::part(Page::Lights, "Ekranla senkron"), true);
+        (st.cfg.govee.bars, st.cfg.govee.stages) = (smooth_core::config::Bars::Sides, smooth_core::config::Stages::Five);
         let of = ["Abajur", "Kitaplığın arkasındaki uzun ışık şeridi", "Tavan", "H6076"].map(String::from).to_vec();
         st.cfg.lights.merge(smooth_core::hue::Merged { name: "Çalışma odası".into(), of, whole: vec!["H6076".into()], ..Default::default() });
         st.lamps.open = Some("merged-1".into());

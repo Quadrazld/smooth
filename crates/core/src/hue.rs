@@ -108,8 +108,10 @@ pub enum Change {
     Tint(Tint, bool),
     /// Colour and level at once, for lights that go with a screen, where the next one is never far.
     Show([u8; 3], f32, bool),
-    /// The same for a pair of bars that is one lamp, the first bar and the second; `None` when that is over (`govee::Pairs`).
-    Sides(Option<[[u8; 3]; 2]>),
+    /// The same for a pair of bars that is one lamp, a colour for each part; `None` when that is over (`govee::Pairs`).
+    Sides(Option<crate::govee::Parts>),
+    /// Colour and level in one order, so that neither can get lost without the other.
+    Both(Tint, f32),
 }
 impl Target {
     pub fn path(&self) -> String {
@@ -138,7 +140,7 @@ impl Change {
         if matches!(old, Change::Sides(None)) {
             return false;
         }
-        if old.shows() || self.shows() && matches!(old, Change::Level(..) | Change::Tint(..)) {
+        if old.shows() || (self.shows() || matches!(self, Change::Both(..))) && matches!(old, Change::Level(..) | Change::Tint(..) | Change::Both(..)) {
             return true;
         }
         matches!((old, self), (_, Change::On(_)) | (Change::Level(..), Change::Level(..)) | (Change::Tint(..), Change::Tint(..)))
@@ -150,12 +152,17 @@ impl Change {
     fn lit(&mut self) -> Option<&mut bool> {
         match self {
             Change::Level(_, lit) | Change::Tint(_, lit) | Change::Show(_, _, lit) => Some(lit),
-            Change::On(_) | Change::Sides(_) => None,
+            Change::On(_) | Change::Sides(_) | Change::Both(..) => None,
         }
     }
     pub fn body(&self) -> String {
         match self {
             Change::On(on) => json!({ "on": { "on": on } }),
+            Change::Both(t, v) => {
+                let mut o = t.hue();
+                o["dimming"] = json!({ "brightness": percent(*v) });
+                o
+            }
             // The bridge has no such lamps.
             Change::Sides(_) => json!({}),
             Change::Level(v, false) => json!({ "dimming": { "brightness": percent(*v) } }),
@@ -380,6 +387,7 @@ impl Home {
             Change::On(v) => *on = v,
             Change::Level(v, _) => (*on, *level) = (true, level.map(|_| v)),
             Change::Tint(t, _) => (*on, *tint) = (true, Some(t)),
+            Change::Both(t, v) => (*on, *tint, *level) = (true, Some(t), level.map(|_| v)),
             // What it had before stays known, as it comes back to that.
             Change::Show(..) | Change::Sides(_) => {}
         };
@@ -565,7 +573,7 @@ impl Merged {
             Change::Level(v, _) if l.level.is_some() => Some(Change::Level(v, !l.on)),
             Change::Level(..) => (!l.on).then_some(Change::On(true)),
             Change::Tint(t, _) => l.can.show(t).then_some(Change::Tint(t, !l.on)),
-            Change::Show(..) | Change::Sides(_) => l.can.color.then_some(c),
+            Change::Show(..) | Change::Sides(_) | Change::Both(..) => l.can.color.then_some(c),
         };
         let lights = self.group(groups.clone()).map_or(vec![], |g| g.lights);
         lights.iter().filter(|l| l.there).filter_map(|l| Some((target(groups.clone(), &l.id), own(l)?))).collect()
@@ -600,7 +608,7 @@ pub fn each<'a>(groups: impl Iterator<Item = &'a Group>, c: Change) -> Vec<(Targ
         return parts(groups).into_iter().flat_map(|g| paint(g, t)).collect();
     }
     let own = |g: &Group| match c {
-        Change::On(_) | Change::Tint(..) | Change::Show(..) | Change::Sides(_) => Some(c),
+        Change::On(_) | Change::Tint(..) | Change::Show(..) | Change::Sides(_) | Change::Both(..) => Some(c),
         Change::Level(v, _) if g.level.is_some() => Some(Change::Level(v, !g.on)),
         Change::Level(..) => (!g.on).then_some(Change::On(true)),
     };
@@ -971,7 +979,14 @@ mod tests {
         assert_eq!(c, Change::Show([0, 0, 255], 1.0, true), "it still has to be lit");
         let v: Value = serde_json::from_str(&c.body()).unwrap();
         assert_eq!((v["dimming"]["brightness"].as_f64(), v["on"]["on"].as_bool(), v["dynamics"]["duration"].as_u64()), (Some(100.0), Some(true), Some(300)));
-        let sides = Change::Sides(Some([[1; 3], [2; 3]]));
+        let sides = Change::Sides(Some(crate::govee::Parts::new([&[[1; 3]], &[[2; 3]]], 3, false)));
+        // What it had comes back in one order, whatever was still waiting, and only a later level counts after it.
+        let mut back = Queue::default();
+        let both = Change::Both(Tint::White(2700), 0.47);
+        [Change::Level(0.9, false), Change::Show([1; 3], 0.1, false), both, both, Change::Level(0.5, false)].into_iter().for_each(|c| back.push(t.clone(), c));
+        assert_eq!(back.rest(), [(t.clone(), both), (t.clone(), Change::Level(0.5, false))]);
+        let v: Value = serde_json::from_str(&both.body()).unwrap();
+        assert_eq!((v["color_temperature"]["mirek"].as_u64(), v["dimming"]["brightness"].as_f64()), (Some(370), Some(47.0)));
         let mut two = Queue::default();
         // Dimmed by hand while the colours keep coming.
         let group = Target::Group("g".into());

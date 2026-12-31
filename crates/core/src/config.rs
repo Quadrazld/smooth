@@ -25,6 +25,13 @@ choice!(
     /// The screen that lights go with.
     LitBy { Main, Other }
 );
+choice!(Stages { One, Three, Five, Six, Ten });
+impl Stages {
+    /// `None`: one colour, in as many parts as the lamp has.
+    pub fn count(self) -> Option<usize> {
+        [None, Some(3), Some(5), Some(6), Some(10)][self as usize]
+    }
+}
 choice!(
     /// What a pair of bars on one cable shows of the screen: one colour, its two sides, or those the other way round.
     Bars { One, Sides, Swapped }
@@ -696,6 +703,10 @@ pub struct GoveeCfg {
     pub addresses: String,
     /// While they go with the screen.
     pub bars: Bars,
+    /// How many colours each bar shows then, one above the other.
+    pub stages: Stages,
+    /// The first of them is at the bottom.
+    pub flipped: bool,
 }
 
 /// What a phone at home may do here. The key is not in this file.

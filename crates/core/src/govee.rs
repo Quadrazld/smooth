@@ -40,6 +40,7 @@ pub fn orders(c: Change) -> Vec<String> {
             let c = if c.iter().all(|x| *x < 3) { [3; 3] } else { c };
             lit.then(|| turn(true)).into_iter().chain([order("colorwc", Tint::Color(c).govee())]).collect()
         }
+        Change::Both(t, v) => vec![order("colorwc", t.govee()), level(v)],
         // Only `Pairs` knows how.
         Change::Sides(_) => vec![],
     }
@@ -52,6 +53,32 @@ pub fn pair(name: &str) -> Option<usize> {
         "H6046" | "H6047" | "H6048" => Some(20),
         "H6056" => Some(6),
         _ => None,
+    }
+}
+/// Into so many parts at most, from top to bottom, a side of the screen is seen.
+pub const ROWS: usize = 10;
+/// A colour for each part of both bars, one bar after the other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Parts {
+    of: [[u8; 3]; 2 * ROWS],
+    each: usize,
+}
+impl Parts {
+    /// `bars`: the first and the second, from top to bottom, in as many steps as there are. `flip`: their first part is at the bottom.
+    pub fn new(bars: [&[[u8; 3]]; 2], each: usize, flip: bool) -> Parts {
+        let each = each.clamp(1, ROWS);
+        let mut of = [[0; 3]; 2 * ROWS];
+        for (n, bar) in bars.iter().enumerate().filter(|b| !b.1.is_empty()) {
+            for k in 0..each {
+                let seen = &bar[k * bar.len() / each..((k + 1) * bar.len()).div_ceil(each)];
+                let mean = |i: usize| (seen.iter().map(|c| c[i] as usize).sum::<usize>() / seen.len()) as u8;
+                of[n * each + if flip { each - 1 - k } else { k }] = [mean(0), mean(1), mean(2)];
+            }
+        }
+        Parts { of, each }
+    }
+    pub fn colours(&self) -> &[[u8; 3]] {
+        &self.of[..2 * self.each]
     }
 }
 /// Not in their papers: what they take from the program of Razer, a colour for each part.
@@ -77,9 +104,9 @@ impl Pairs {
     pub fn orders(&mut self, id: &str, model: &str, c: Change, now: Instant) -> Vec<String> {
         let known = self.0.iter().position(|p| p.0 == id);
         match (c, pair(model)) {
-            (Change::Sides(Some(sides)), Some(n)) => {
-                let colours = sides.iter().flat_map(|c| c.repeat(n / 2));
-                let frame = parts(0xb0, &[0, n as u8].into_iter().chain(colours).collect::<Vec<_>>());
+            (Change::Sides(Some(p)), Some(_)) => {
+                let c = p.colours();
+                let frame = parts(0xb0, &[&[0, c.len() as u8], c.as_flattened()].concat());
                 match known {
                     Some(i) => {
                         self.0[i].1 = frame.clone();
@@ -267,7 +294,7 @@ mod tests {
         assert_eq!(wake(true), order("razer", json!({ "pt": "uwABsQEK" })));
         assert_eq!(wake(false), order("razer", json!({ "pt": "uwABsQAL" })));
         let (red, blue) = ([255, 0, 0], [0, 0, 255]);
-        let sides = Change::Sides(Some([red, blue]));
+        let sides = Change::Sides(Some(Parts::new([&[red], &[blue]], 3, false)));
         let first = p.orders("a", "H6056", sides, now);
         // 2 + 6 * 3 = 0x14, and the colours cancel each other out: BB ^ 14 ^ B0 ^ 06, then three times FF twice.
         let bytes = [&[0xbb, 0, 0x14, 0xb0, 0, 6][..], &red.repeat(3), &blue.repeat(3), &[0xbb ^ 0x14 ^ 0xb0 ^ 6]].concat();
@@ -287,6 +314,15 @@ mod tests {
         assert_eq!((p.end(), p.end().len()), (vec![("a".to_string(), wake(false))], 0));
         assert!(p.orders("b", "H6076", sides, now).is_empty());
         assert_eq!([pair("H6056"), pair("H6046 (0A:1B)"), pair("H6076"), pair("")], [Some(6), Some(20), None, None]);
+    }
+    #[test]
+    fn each_part_of_a_bar_has_its_piece_of_the_side() {
+        let steps: [[u8; 3]; ROWS] = std::array::from_fn(|n| [n as u8 * 10; 3]);
+        let of = |each, flip| Parts::new([&steps, &[[7; 3]]], each, flip).colours().iter().map(|c| c[0]).collect::<Vec<_>>();
+        assert_eq!(of(5, false), [5, 25, 45, 65, 85, 7, 7, 7, 7, 7]);
+        assert_eq!(of(5, true)[..5], [85, 65, 45, 25, 5]);
+        assert_eq!(of(3, false), [15, 45, 75, 7, 7, 7]);
+        assert_eq!((of(6, false).len(), of(10, false)[..10].to_vec(), of(99, false).len(), of(0, false).len()), (12, steps.map(|c| c[0]).to_vec(), 20, 2));
     }
     #[test]
     fn asks_in_their_words() {

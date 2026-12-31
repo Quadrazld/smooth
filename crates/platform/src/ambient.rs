@@ -2,6 +2,7 @@
 //! the graphics card and is never kept.
 use crate::hue::{NoStream, Stream};
 use smooth_core::ambient::{shade, Follow, Shade};
+use smooth_core::govee::ROWS;
 use smooth_core::hue::{Lan, Secret};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,10 +41,18 @@ impl Drop for Eye {
         self.over.store(true, Ordering::Relaxed);
     }
 }
+/// The colours of a screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shades {
+    pub whole: Shade,
+    /// Left and right, and each of them from top to bottom.
+    pub sides: [Shade; 2],
+    pub rows: [[Shade; ROWS]; 2],
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Seen {
-    /// The colours of the whole screen, of its left and of its right, for lights that somebody else tells.
-    Shade([Shade; 3]),
+    /// For lights that somebody else tells.
+    Shade(Box<Shades>),
     /// These lights of Hue are told from here, or why none is.
     Quick(std::result::Result<Vec<String>, NoStream>),
     /// This screen cannot be looked at.
@@ -85,8 +94,13 @@ fn watch(main: bool, over: &AtomicBool, tops: &Tops, mut stream: Option<&mut Str
     let gone = || over.load(Ordering::Relaxed);
     let places: Vec<(u8, f32, Vec<String>)> = stream.iter().flat_map(|s| &s.area.channels).map(|c| (c.id, c.x, c.lights.clone())).collect();
     let every = if stream.is_some() { QUICK } else { OTHERS };
-    // The whole and its two sides first, then each place.
-    let mut all: Vec<(Option<f32>, Follow, Option<Shade>)> = [None, Some(-1.0), Some(1.0)].into_iter().chain(places.iter().map(|p| Some(p.1))).map(|x| (x, Follow::default(), None)).collect();
+    // In the order of `Shades`, then each place.
+    type Part = (Option<f32>, Option<(f32, f32)>);
+    let row = |n: usize| (n as f32 / ROWS as f32, (n + 1) as f32 / ROWS as f32);
+    let rows = [-1.0, 1.0].into_iter().flat_map(|x| (0..ROWS).map(move |n| (Some(x), Some(row(n)))));
+    let parts = [(None, None), (Some(-1.0), None), (Some(1.0), None)].into_iter().chain(rows).chain(places.iter().map(|p| (Some(p.1), None)));
+    let mut all: Vec<(Part, Follow, Option<Shade>)> = parts.map(|p| (p, Follow::default(), None)).collect();
+    const SHADES: usize = 3 + 2 * ROWS;
     let (mut seen, mut failed, mut told, mut last) = (false, 0, Instant::now(), Instant::now());
     while !gone() {
         let Ok(mut screen) = Screen::open(main) else {
@@ -104,7 +118,7 @@ fn watch(main: bool, over: &AtomicBool, tops: &Tops, mut stream: Option<&mut Str
             match screen.look(if rests { 250 } else { 0 }) {
                 Ok(Some(dots)) => {
                     seen = true;
-                    all.iter_mut().for_each(|(x, _, goal)| *goal = shade(&dots, screen.width, *x));
+                    all.iter_mut().for_each(|((x, rows), _, goal)| *goal = shade(&dots, screen.width, *x, *rows));
                 }
                 Ok(None) => {}
                 Err(_) => break,
@@ -112,13 +126,13 @@ fn watch(main: bool, over: &AtomicBool, tops: &Tops, mut stream: Option<&mut Str
             let now = Instant::now();
             // What is new after a rest is no older than one turn.
             let after = now.duration_since(std::mem::replace(&mut last, now)).min(Duration::from_millis(120));
-            for (_, f, goal) in all.iter_mut().skip(3) {
+            for (_, f, goal) in all.iter_mut().skip(SHADES) {
                 goal.and_then(|g| f.step(g, after));
             }
             if let Some(s) = &mut stream {
                 let tops = tops.lock().unwrap();
                 let top = |lights: &[String]| lights.iter().find_map(|l| tops.get(l)).copied();
-                let colours: Vec<_> = places.iter().zip(&all[3..]).filter_map(|(p, a)| Some((p.0, a.1.now()?.dimmed(top(&p.2)?)))).collect();
+                let colours: Vec<_> = places.iter().zip(&all[SHADES..]).filter_map(|(p, a)| Some((p.0, a.1.now()?.dimmed(top(&p.2)?)))).collect();
                 drop(tops);
                 if !colours.is_empty() {
                     s.show(&colours);
@@ -126,9 +140,12 @@ fn watch(main: bool, over: &AtomicBool, tops: &Tops, mut stream: Option<&mut Str
             }
             if now.duration_since(told) >= OTHERS {
                 let after = now.duration_since(told).min(Duration::from_millis(200));
-                let new = all[..3].iter_mut().filter_map(|(_, f, goal)| f.step((*goal)?, after)).count() > 0;
-                if let (true, [Some(whole), Some(left), Some(right)]) = (new, [0, 1, 2].map(|n| all[n].1.now())) {
-                    post(Seen::Shade([whole, left, right]));
+                let new = all[..SHADES].iter_mut().filter_map(|(_, f, goal)| f.step((*goal)?, after)).count() > 0;
+                // All of them come out of one picture, so there is none or all.
+                if let Some(first) = all[0].1.now().filter(|_| new) {
+                    let of = |n: usize| all[n].1.now().unwrap_or(first);
+                    let rows = [3, 3 + ROWS].map(|from| std::array::from_fn(|n| of(from + n)));
+                    post(Seen::Shade(Box::new(Shades { whole: first, sides: [of(1), of(2)], rows })));
                 }
                 told = now;
             }
@@ -244,8 +261,8 @@ mod tests {
         let until = Instant::now() + Duration::from_secs(12);
         let told = std::iter::from_fn(|| rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok())
             .inspect(|s| {
-                let Seen::Shade([s, ..]) = s else { panic!("{s:?}") };
-                println!("{} {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(), s.bytes());
+                let Seen::Shade(s) = s else { panic!("{s:?}") };
+                println!("{} {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(), s.whole.bytes());
             })
             .count();
         println!("{told} more in 12 s");

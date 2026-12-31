@@ -192,7 +192,11 @@ fn serve(s: &UdpSocket, p: Ports, typed: Vec<Lan>, rx: &Receiver<Order>, post: &
             }
             Ok(Order::Leave) | Err(RecvTimeoutError::Disconnected) => {
                 // What was last asked for still counts.
-                queue.rest().into_iter().for_each(|(t, c)| change(&lamps, &mut pairs, &t, c));
+                for (n, (t, c)) in queue.rest().into_iter().enumerate() {
+                    // They miss what comes too soon after another.
+                    std::thread::sleep(Duration::from_millis(if n == 0 { 0 } else { 80 }));
+                    change(&lamps, &mut pairs, &t, c);
+                }
                 for (id, o) in pairs.end() {
                     lamps.at(&id).into_iter().for_each(|at| to(at, &o));
                 }
@@ -295,7 +299,7 @@ mod tests {
         hear(&lamp);
         lamp.send_to(br#"{"msg":{"cmd":"devStatus","data":{"onOff":1,"brightness":30}}}"#, (Ipv4Addr::LOCALHOST, p.here)).unwrap();
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        l.say(Target::Group("AA:BB".into()), Change::Sides(Some([[255, 0, 0], [0, 0, 255]])));
+        l.say(Target::Group("AA:BB".into()), Change::Sides(Some(smooth_core::govee::Parts::new([&[[255, 0, 0]], &[[0, 0, 255]]], 3, false))));
         // Nothing but the questions how it is may come between.
         let next = || std::iter::repeat_with(|| hear(&lamp)).find(|h| !h.contains("devStatus")).unwrap();
         assert!(next().contains("uwABsQEK"));

@@ -24,17 +24,23 @@ impl Shade {
 
 /// Out of a small picture, four bytes a dot: blue, green, red and one that means nothing. What is colourful counts most, and black
 /// bars above and below a film only make it darker. `None` for no picture. `at`: only the part around there, from -1 at the left to 1, of a
-/// picture so many dots `wide`.
-pub fn shade(dots: &[u8], wide: usize, at: Option<f32>) -> Option<Shade> {
+/// picture so many dots `wide`; `rows`: only from there to there, 0 is the top and 1 the bottom.
+pub fn shade(dots: &[u8], wide: usize, at: Option<f32>, rows: Option<(f32, f32)>) -> Option<Shade> {
     let part = at.map(|x| {
         let (middle, half) = ((x.clamp(-1.0, 1.0) + 1.0) / 2.0 * wide as f32, wide as f32 * 0.2);
         // At the edge as much as in the middle.
         let from = (middle - half).clamp(0.0, wide as f32 - 2.0 * half);
         (from as usize, (from + 2.0 * half).ceil() as usize)
     });
+    let tall = (dots.len() / 4 / wide.max(1)) as f32;
+    // One row at least.
+    let rows = rows.map(|(a, b)| (a * tall) as usize..((b * tall) as usize).max((a * tall) as usize + 1));
     let (mut sum, mut weight, mut light, mut n) = ([0.0f32; 3], 0.0, 0.0, 0.0);
     for (i, d) in dots.as_chunks::<4>().0.iter().enumerate() {
         if part.is_some_and(|(from, to)| !(from..to).contains(&(i % wide.max(1)))) {
+            continue;
+        }
+        if rows.as_ref().is_some_and(|r| !r.contains(&(i / wide.max(1)))) {
             continue;
         }
         // Light adds up, and the numbers of a screen are roughly its root.
@@ -104,8 +110,8 @@ mod tests {
     }
     #[test]
     fn what_is_colourful_counts() {
-        assert_eq!(shade(&[], 0, None), None);
-        let of = |p: &[([u8; 3], usize)]| shade(&picture(p), 1, None).unwrap();
+        assert_eq!(shade(&[], 0, None, None), None);
+        let of = |p: &[([u8; 3], usize)]| shade(&picture(p), 1, None, None).unwrap();
         assert_eq!(of(&[([255, 0, 0], 10)]), Shade { rgb: [1.0, 0.0, 0.0], level: 1.0 });
         // A blue thing on a grey page, and the same with the bars of a film.
         let (page, film) = (of(&[([90, 90, 90], 60), ([20, 40, 230], 40)]), of(&[([0, 0, 0], 100), ([90, 90, 90], 60), ([20, 40, 230], 40)]));
@@ -136,9 +142,13 @@ mod tests {
     fn each_light_has_its_part_of_the_picture() {
         // Ten dots wide: red at the left, blue at the right.
         let row = picture(&[([255, 0, 0], 5), ([0, 0, 255], 5)]).repeat(3);
-        let at = |x| shade(&row, 10, Some(x)).unwrap().bytes();
+        let at = |x| shade(&row, 10, Some(x), None).unwrap().bytes();
         assert_eq!([at(-1.0), at(1.0), at(0.0)], [[255, 0, 0], [0, 0, 255], [255, 0, 255]]);
-        assert_eq!(shade(&row, 10, None).unwrap().bytes(), [255, 0, 255]);
+        assert_eq!(shade(&row, 10, None, None).unwrap().bytes(), [255, 0, 255]);
+        // Green above, red below.
+        let tall = [picture(&[([0, 255, 0], 10)]).repeat(4), picture(&[([255, 0, 0], 10)]).repeat(4)].concat();
+        let rows = |a, b| shade(&tall, 10, Some(1.0), Some((a, b))).unwrap().bytes();
+        assert_eq!([rows(0.0, 0.5), rows(0.5, 1.0), rows(0.95, 0.96)], [[0, 255, 0], [255, 0, 0], [255, 0, 0]]);
         assert_eq!(Shade { rgb: [1.0, 0.5, 0.0], level: 0.5 }.dimmed(0.5), [0.25, 0.125, 0.0]);
     }
 }

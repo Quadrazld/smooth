@@ -344,7 +344,12 @@ fn serve(b: &Bridge, rx: &Receiver<Order>, post: &Post<Heard>) {
                     // What was last asked for still counts.
                     if met {
                         for (t, c) in queue.rest() {
-                            let _ = b.change(&t, &c);
+                            for n in 1..=4 {
+                                if b.change(&t, &c) != Err(Trouble::Busy) {
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(150) * n);
+                            }
                         }
                     }
                     return;

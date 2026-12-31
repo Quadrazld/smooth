@@ -1012,9 +1012,19 @@ fn rows(l: &mut List, p: Page) {
                     "H6056, H6046, H6047, H6048. Ters: yerleri değişir",
                     picks!(cfg.govee.bars, govee.bars; "Tek renk" => Bars::One, "Sağ sol" => Bars::Sides, "Ters" => Bars::Swapped),
                 );
+                if cfg.govee.bars != Bars::One {
+                    l.pick(
+                        "Çubuktaki renk sayısı",
+                        "Üst üste ayrı renkler. Bir yer yanmazsa başka sayı dene",
+                        picks!(cfg.govee.stages, govee.stages; "Tek" => Stages::One, "3" => Stages::Three, "5" => Stages::Five, "6" => Stages::Six, "10" => Stages::Ten),
+                    );
+                    if cfg.govee.stages != Stages::One {
+                        l.toggle("Alt üst ters", "Ekranın üstü çubuğun altında görünüyorsa aç", cfg.govee.flipped, |c| c.govee.flipped ^= true);
+                    }
+                }
             }
             l.note("Hue en hızlı eğlence alanıyla uyar: Hue uygulamasında bir alan olsun, köprüyü 2.0'dan önce eşleştirdiysen bağlantıyı kaldırıp yeniden eşleştir. Yoksa senkron yine çalışır, daha yavaş.");
-            l.note("Ekranın görüntüsü bu bilgisayardan çıkmaz ve saklanmaz. Işıklara yalnızca tek bir renk ve parlaklık gider.");
+            l.note("Ekranın görüntüsü bu bilgisayardan çıkmaz ve saklanmaz. Işıklara yalnızca renk ve parlaklık gider.");
             l.section("Birleştirilmiş ışıklar");
             l.row("Farklı marka ışıkları birleştir", "Işıklar panelinin altındaki düğmeden ışıkları seç, bir ad ver", 0.0);
             for m in &cfg.lights.merged {
