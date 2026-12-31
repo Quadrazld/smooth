@@ -5,8 +5,13 @@ those who use Smooth: what they will notice, in plain words.
 
 ## 2.0.3
 
+### Yeni
+
+- Ekran senkronunda hangi ışıkların olacağını sen seçersin: Işıklar panelinde kartı açıp istemediğin ışığı kapat, diğerleri devam eder. Yeniden açınca senkrona katılır.
+
 ### Düzeltilen
 
+- Ekran senkronu kapalı ışıkları artık açmaz.
 - Kapalı bir ışık, odanın, birleşik ışıkların ya da tüm ışıkların rengi veya parlaklığı değişince açılmaz, kapalı kalır. Hepsi kapalıysa hepsi yanar.
 
 ## 2.0.2

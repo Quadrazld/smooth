@@ -387,7 +387,8 @@ impl Home {
             Change::On(v) => *on = v,
             Change::Level(v, _) => (*on, *level) = (true, level.map(|_| v)),
             Change::Tint(t, _) => (*on, *tint) = (true, Some(t)),
-            Change::Both(t, v) => (*on, *tint, *level) = (true, Some(t), level.map(|_| v)),
+            // One that is off is only told how it is to be the next time.
+            Change::Both(t, v) => (*tint, *level) = (Some(t), level.map(|_| v)),
             // What it had before stays known, as it comes back to that.
             Change::Show(..) | Change::Sides(_) => {}
         };
@@ -985,6 +986,8 @@ mod tests {
         let mut dark = Home { groups: vec![room("g", false, false)] };
         dark.apply(&t, Change::Level(0.5, true));
         assert_eq!(lamps(&dark), [(true, 0.5), (true, 0.5)]);
+        h.apply(&Target::Light("b".into()), Change::Both(Tint::White(2700), 0.3));
+        assert_eq!(lamps(&h), [(true, 0.5), (false, 0.3)].repeat(2));
         h.apply(&t, Change::On(true));
         assert_eq!(lamps(&h), [(true, 0.5), (true, 0.3)].repeat(2));
     }

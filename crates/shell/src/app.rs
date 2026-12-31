@@ -45,6 +45,37 @@ struct Sync {
     eye: Option<os::ambient::Eye>,
     /// What somebody did by hand meanwhile, which counts more than what was before.
     then: Vec<(smooth_core::hue::Target, smooth_core::hue::Change)>,
+    /// What was seen last, for a lamp that joins while nothing moves.
+    last: Option<Box<os::ambient::Shades>>,
+}
+impl Sync {
+    /// Somebody turns a light by hand: `t`, which may be a room of these lights. Its level is from now on how bright it may become,
+    /// switched off it stays dark while the others go on, and anything else takes it out. `false` when none is left.
+    fn hears(&mut self, t: &smooth_core::hue::Target, room: &[String], c: smooth_core::hue::Change) -> bool {
+        use smooth_core::hue::{Change, Target};
+        let meant = |l: &Synced| l.to == *t || matches!(&l.to, Target::Light(id) if room.contains(id));
+        match c {
+            Change::On(_) | Change::Level(..) => {
+                for l in self.lamps.iter_mut().filter(|l| meant(l)) {
+                    match c {
+                        Change::On(on) => l.out = !on,
+                        // One that is off is not lit by the level of its room.
+                        Change::Level(_, lit) if l.out && !lit => continue,
+                        Change::Level(v, _) => (l.out, l.top) = (false, v),
+                        _ => {}
+                    }
+                    self.eye.iter().for_each(|e| e.top(&l.was.id, l.most()));
+                }
+            }
+            // The bridge lets go of all of them or of none.
+            _ if self.lamps.iter().any(|l| l.quick && meant(l)) => {
+                self.lamps.retain(|l| !meant(l));
+                return false;
+            }
+            _ => self.lamps.retain(|l| !meant(l)),
+        }
+        self.lamps.iter().any(|l| !l.out)
+    }
 }
 struct Synced {
     to: smooth_core::hue::Target,
@@ -53,6 +84,8 @@ struct Synced {
     top: f32,
     /// It hears its colours from the eye itself.
     quick: bool,
+    /// It is off, and stays so until somebody lights it.
+    out: bool,
 }
 impl Synced {
     /// How it was, as it is told at once, or `again` a moment later. Orders get lost, most of all just after the bridge has let go of
@@ -61,11 +94,13 @@ impl Synced {
         use smooth_core::hue::{Change, Target};
         let level = self.was.level.map(|_| self.top);
         match (&self.to, self.was.tint) {
-            // An order to go off would take the place of the others if it came at once.
-            _ if again && !self.was.on => vec![Change::On(false)],
+            _ if again && self.out => vec![Change::On(false)],
+            // Colour and level are for the next time. A lamp of Govee might be lit by them.
+            (Target::Light(_), Some(t)) if self.out && level.is_some() => vec![Change::On(false), Change::Both(t, self.top)],
+            _ if self.out => self.pair().then_some(Change::Sides(None)).into_iter().chain([Change::On(false)]).collect(),
             (Target::Light(_), Some(t)) if level.is_some() => {
                 // A bridge that takes the lamp to be there already may keep the order to itself, so it is a different one.
-                let v = self.top - if again || !self.was.on { 0.0 } else { 0.01 };
+                let v = self.top - if again { 0.0 } else { 0.01 };
                 vec![Change::Both(t, v.max(0.01))]
             }
             (_, tint) => {
@@ -73,6 +108,13 @@ impl Synced {
                 let tint = tint.filter(|_| !again || matches!(self.to, Target::Light(_))).map(|t| Change::Tint(t, false));
                 end.into_iter().chain(tint).chain(level.map(|v| Change::Level(v, false))).collect()
             }
+        }
+    }
+    fn most(&self) -> f32 {
+        if self.out {
+            0.0
+        } else {
+            self.top
         }
     }
     /// Two bars that are one lamp.
@@ -1195,6 +1237,7 @@ impl App {
     }
     /// Change a light or a group; it shows at once.
     pub fn light(&mut self, t: smooth_core::hue::Target, c: smooth_core::hue::Change) {
+        use smooth_core::hue::{Change, Target};
         let own = |id: &str| self.st.cfg.lights.merged.iter().find(|m| m.id == id);
         if let smooth_core::hue::Target::Group(id) = &t {
             if let Some(m) = own(id) {
@@ -1209,13 +1252,34 @@ impl App {
             self.cancel(Tick::Unlit);
             self.unlit();
         }
+        let going = |s: &&Sync| s.eye.is_some();
+        // Each by itself, as the bridge does not hear of those that the eye tells.
+        if let (true, Change::On(_), Target::Group(id)) = (self.sync.as_ref().is_some_and(|s| going(&s)), c, &t) {
+            let room: Vec<_> = self.st.lamps.groups().filter(|g| g.id == *id).flat_map(|g| &g.lights).filter(|l| l.there).map(|l| Target::Light(l.id.clone())).collect();
+            if !room.is_empty() {
+                return room.into_iter().for_each(|t| self.light(t, c));
+            }
+        }
+        let out = |s: Option<&Sync>| s.map_or(0, |s| s.lamps.iter().filter(|l| l.out).count());
+        let before = out(self.sync.as_ref());
         if !self.stays_synced(&t, c) {
             self.sync_ends();
         }
+        let sync = self.sync.as_ref().filter(going);
+        if c == Change::On(false) && sync.is_some_and(|s| s.lamps.iter().any(|l| l.to == t && l.quick)) {
+            // The eye keeps it dark, and it really goes off when the bridge has it back.
+            self.st.lamps.home.iter_mut().for_each(|h| h.apply(&t, c));
+            self.dirty |= topic::LAMPS;
+            return;
+        }
+        let joins = sync.is_some() && out(sync) < before;
         if let Some(s) = self.sync.as_mut().filter(|s| s.eye.is_none()) {
             s.then.push((t.clone(), c));
         }
         self.tell_lamp(t, c);
+        if joins {
+            self.shade();
+        }
     }
     fn tell_lamp(&mut self, t: smooth_core::hue::Target, c: smooth_core::hue::Change) {
         let k = &mut self.st.lamps;
@@ -1237,7 +1301,7 @@ impl App {
         }
     }
     pub fn sync(&mut self) {
-        use smooth_core::hue::{Change, Target};
+        use smooth_core::hue::Target;
         if let Some(s) = &self.sync {
             // It may be on its way out already.
             return if s.eye.is_some() {
@@ -1248,57 +1312,41 @@ impl App {
         if lamps.is_empty() {
             return;
         }
+        if !lamps.iter().any(|l| l.1.on) {
+            return self.say("Açık ışık yok", "Önce ekrana uyacak ışıkları aç");
+        }
         // Some may still be on their way off from the last time.
         self.cancel(Tick::Unlit);
         let before = std::mem::take(&mut self.unlit);
         self.sync_number = self.sync_number.wrapping_add(1);
         let (n, link) = (self.sync_number, self.link.clone());
         let main = self.st.cfg.lights.screen == smooth_core::config::LitBy::Main;
-        for (to, _) in lamps.iter().filter(|l| !l.1.on) {
-            self.tell_lamp(to.clone(), Change::On(true));
-        }
         let lamps: Vec<_> = lamps
             .into_iter()
             .map(|(to, was)| match before.iter().find(|b| b.to == to) {
                 // It is not quite back yet, so how it is now is not how it was.
-                Some(b) => Synced { to, top: b.top, quick: false, was: b.was.clone() },
-                None => Synced { to, top: was.level.unwrap_or(1.0).max(0.05), quick: false, was },
+                Some(b) => Synced { to, top: b.top, quick: false, out: !was.on, was: b.was.clone() },
+                None => Synced { to, top: was.level.unwrap_or(1.0).max(0.05), quick: false, out: !was.on, was },
             })
             .collect();
-        let lights: std::collections::HashMap<_, _> = lamps.iter().filter(|l| matches!(l.to, Target::Light(_))).map(|l| (l.was.id.clone(), l.top)).collect();
+        let lights: std::collections::HashMap<_, _> = lamps.iter().filter(|l| matches!(l.to, Target::Light(_))).map(|l| (l.was.id.clone(), l.most())).collect();
         let secret = || store::read_kept(&file(HUE_KEY)).and_then(|b| os::hue::unlock(&b));
         let quick = smooth_core::hue::Lan::read(&self.st.cfg.hue.address).filter(|_| !lights.is_empty()).zip(secret()).map(|(at, secret)| os::ambient::Quick { at, secret, lights });
-        self.sync = Some(Sync { lamps, eye: Some(os::ambient::open(main, quick, move |s| link.send(Msg::Seen(n, s)))), then: vec![] });
+        self.sync = Some(Sync { lamps, eye: Some(os::ambient::open(main, quick, move |s| link.send(Msg::Seen(n, s)))), then: vec![], last: None });
         self.st.lamps.sync = Some(self.st.cfg.lights.synced(self.st.lamps.groups()).1);
         self.dirty |= topic::LAMPS;
     }
     fn seen(&mut self, s: os::ambient::Seen) {
         use os::ambient::Seen;
         use os::hue::NoStream;
-        use smooth_core::hue::{Change, Target};
+        use smooth_core::hue::Target;
         let Some(sync) = &mut self.sync else { return };
         match s {
             Seen::Over => self.give_back(),
             _ if sync.eye.is_none() => {}
             Seen::Shade(all) => {
-                let s = all.whole;
-                use smooth_core::{ambient::Shade, config::Bars, govee::Parts};
-                // On those that are known the right one comes first; whoever has them the other way round says so.
-                let g = &self.st.cfg.govee;
-                let (first, second) = if g.bars == Bars::Swapped { (0, 1) } else { (1, 0) };
-                let bytes = |s: Shade| s.dimmed(1.0).map(|v| (v * 255.0).round() as u8);
-                let (sides, rows) = ([first, second].map(|n| [bytes(all.sides[n])]), [first, second].map(|n| all.rows[n].map(bytes)));
-                let two = |l: &Synced| {
-                    let parts = smooth_core::govee::pair(&l.was.name).filter(|_| l.pair() && g.bars != Bars::One)?;
-                    Some(match g.stages.count() {
-                        None => Parts::new([&sides[0], &sides[1]], parts / 2, false),
-                        Some(each) => Parts::new([&rows[0], &rows[1]], each, g.flipped),
-                    })
-                };
-                // A lamp of Govee keeps the brightness it has, and is only told a darker colour.
-                let level = |l: &Synced| if matches!(l.to, Target::Light(_)) { (s.level * l.top).max(0.01) } else { s.level };
-                let all: Vec<_> = sync.lamps.iter().filter(|l| !l.quick).map(|l| (l.to.clone(), two(l).map_or(Change::Show(s.bytes(), level(l), false), |c| Change::Sides(Some(c))))).collect();
-                all.into_iter().for_each(|(t, c)| self.tell_lamp(t, c));
+                sync.last = Some(all);
+                self.shade();
             }
             Seen::Quick(Ok(ids)) => sync.lamps.iter_mut().for_each(|l| l.quick = matches!(l.to, Target::Light(_)) && ids.contains(&l.was.id)),
             Seen::Quick(Err(why)) => {
@@ -1316,28 +1364,34 @@ impl App {
             }
         }
     }
-    /// Whoever turns a light by hand while it goes with the screen sets how bright it may become. Anything else takes it out.
-    /// `false` when none is left.
-    fn stays_synced(&mut self, t: &smooth_core::hue::Target, c: smooth_core::hue::Change) -> bool {
+    /// The lamps that nobody else tells hear what was seen last.
+    fn shade(&mut self) {
         use smooth_core::hue::{Change, Target};
+        let Some((sync, all)) = self.sync.as_ref().and_then(|s| Some((s, s.last.as_ref()?))) else { return };
+        let s = all.whole;
+        use smooth_core::{ambient::Shade, config::Bars, govee::Parts};
+        // On those that are known the right one comes first; whoever has them the other way round says so.
+        let g = &self.st.cfg.govee;
+        let (first, second) = if g.bars == Bars::Swapped { (0, 1) } else { (1, 0) };
+        let bytes = |s: Shade| s.dimmed(1.0).map(|v| (v * 255.0).round() as u8);
+        let (sides, rows) = ([first, second].map(|n| [bytes(all.sides[n])]), [first, second].map(|n| all.rows[n].map(bytes)));
+        let two = |l: &Synced| {
+            let parts = smooth_core::govee::pair(&l.was.name).filter(|_| l.pair() && g.bars != Bars::One)?;
+            Some(match g.stages.count() {
+                None => Parts::new([&sides[0], &sides[1]], parts / 2, false),
+                Some(each) => Parts::new([&rows[0], &rows[1]], each, g.flipped),
+            })
+        };
+        // A lamp of Govee keeps the brightness it has, and is only told a darker colour.
+        let level = |l: &Synced| if matches!(l.to, Target::Light(_)) { (s.level * l.top).max(0.01) } else { s.level };
+        let all: Vec<_> = sync.lamps.iter().filter(|l| !l.quick && !l.out).map(|l| (l.to.clone(), two(l).map_or(Change::Show(s.bytes(), level(l), false), |c| Change::Sides(Some(c))))).collect();
+        all.into_iter().for_each(|(t, c)| self.tell_lamp(t, c));
+    }
+    /// `Sync::hears`, while they go with the screen.
+    fn stays_synced(&mut self, t: &smooth_core::hue::Target, c: smooth_core::hue::Change) -> bool {
         let Some(sync) = self.sync.as_mut().filter(|s| s.eye.is_some()) else { return true };
-        let room: Vec<String> = self.st.lamps.groups().filter(|g| matches!(t, Target::Group(id) if *id == g.id)).flat_map(|g| &g.lights).map(|l| l.id.clone()).collect();
-        let meant = |l: &Synced| l.to == *t || matches!(&l.to, Target::Light(id) if room.contains(id));
-        match c {
-            Change::Level(v, _) => {
-                for l in sync.lamps.iter_mut().filter(|l| meant(l)) {
-                    l.top = v;
-                    sync.eye.iter().for_each(|e| e.top(&l.was.id, v));
-                }
-            }
-            // The bridge lets go of all of them or of none.
-            _ if sync.lamps.iter().any(|l| l.quick && meant(l)) => {
-                sync.lamps.retain(|l| !meant(l));
-                return false;
-            }
-            _ => sync.lamps.retain(|l| !meant(l)),
-        }
-        !sync.lamps.is_empty()
+        let room: Vec<String> = self.st.lamps.groups().filter(|g| matches!(t, smooth_core::hue::Target::Group(id) if *id == g.id)).flat_map(|g| &g.lights).map(|l| l.id.clone()).collect();
+        sync.hears(t, &room, c)
     }
     /// They are let go first, as until then they listen to nobody else.
     fn sync_ends(&mut self) {
@@ -1356,9 +1410,9 @@ impl App {
             l.back(false).into_iter().for_each(|c| self.tell_lamp(l.to.clone(), c));
         }
         // What somebody did by hand is not taken back.
-        let by_hand = !sync.then.is_empty();
+        let (by_hand, lit) = (!sync.then.is_empty(), sync.then.iter().any(|x| x.1 != smooth_core::hue::Change::On(false)));
         sync.then.into_iter().for_each(|(t, c)| self.tell_lamp(t, c));
-        self.unlit = sync.lamps.into_iter().filter(|l| !by_hand || !l.was.on).collect();
+        self.unlit = sync.lamps.into_iter().filter(|l| !by_hand || !lit && l.out).collect();
         if !self.unlit.is_empty() {
             self.after(Tick::Unlit, 1200);
         }
@@ -4920,13 +4974,39 @@ mod tests {
     fn a_lamp_gets_its_level_back_with_its_colour() {
         use smooth_core::hue::{Change, Light, Target};
         use smooth_core::tint::Tint;
-        let lamp = |to: Target, name: &str, on| Synced { to, top: 0.47, quick: true, was: Light { name: name.into(), on, level: Some(0.47), tint: Some(Tint::White(2700)), ..Default::default() } };
+        let lamp = |to: Target, name: &str, on: bool| Synced {
+            to,
+            top: 0.47,
+            quick: true,
+            out: !on,
+            was: Light { name: name.into(), on, level: Some(0.47), tint: Some(Tint::White(2700)), ..Default::default() },
+        };
         let hue = |on| lamp(Target::Light("a".into()), "Abajur", on);
         assert_eq!((hue(true).back(false), hue(true).back(true)), (vec![Change::Both(Tint::White(2700), 0.46)], vec![Change::Both(Tint::White(2700), 0.47)]));
-        assert_eq!((hue(false).back(false), hue(false).back(true)), (vec![Change::Both(Tint::White(2700), 0.47)], vec![Change::On(false)]));
+        assert_eq!((hue(false).back(false), hue(false).back(true)), (vec![Change::On(false), Change::Both(Tint::White(2700), 0.47)], vec![Change::On(false)]));
         let bars = lamp(Target::Group("b".into()), "H6056", true);
         assert_eq!(bars.back(false), [Change::Sides(None), Change::Tint(Tint::White(2700), false), Change::Level(0.47, false)]);
         assert_eq!(bars.back(true), [Change::Level(0.47, false)]);
+        assert_eq!(lamp(Target::Group("b".into()), "H6056", false).back(false), [Change::Sides(None), Change::On(false)]);
+    }
+    #[test]
+    fn a_light_can_be_switched_off_while_the_others_go_with_the_screen() {
+        use smooth_core::hue::{Change, Light, Target};
+        use smooth_core::tint::Tint;
+        let t = |id: &str| Target::Light(id.into());
+        let lamp = |id: &str, out| Synced { to: t(id), top: 0.8, quick: true, out, was: Light { id: id.into(), ..Default::default() } };
+        let mut s = Sync { lamps: vec![lamp("a", false), lamp("b", true)], eye: None, then: vec![], last: None };
+        let room = ["a".to_string(), "b".to_string()];
+        let most = |s: &Sync| s.lamps.iter().map(Synced::most).collect::<Vec<_>>();
+        assert_eq!(most(&s), [0.8, 0.0], "one that was off is not lit");
+        assert!(s.hears(&Target::Group("g".into()), &room, Change::Level(0.5, false)));
+        assert_eq!(most(&s), [0.5, 0.0]);
+        assert!(s.hears(&t("b"), &[], Change::On(true)) && s.hears(&t("a"), &[], Change::On(false)));
+        assert_eq!(most(&s), [0.0, 0.8]);
+        assert!(s.hears(&t("a"), &[], Change::Level(0.3, true)));
+        assert_eq!(most(&s), [0.3, 0.8]);
+        assert!(!s.hears(&Target::Group("g".into()), &room, Change::On(false)), "none is left");
+        assert!(!s.hears(&t("a"), &[], Change::Tint(Tint::White(2700), true)));
     }
 
     #[test]

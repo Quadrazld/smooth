@@ -120,7 +120,7 @@ fn feet(ui: &mut Ui, r: Rect) {
         let name = |id: &String| st.cfg.lights.cards.iter().find(|c| c.id == *id).map_or("Tüm ışıklar", |c| c.name.as_str());
         let name = ids.iter().map(name).collect::<Vec<_>>().join(" ve ");
         let s = ui.button(r, None, if on { "Senkronu durdur" } else { "Senkronu başlat" }, if on { Kind::Primary } else { Kind::Normal }, Act::LightSync);
-        s.tip = Some(if on { format!("{name} ekrandaki renklere uyuyor") } else { format!("{name} ekrandaki renklere uysun") });
+        s.tip = Some(if on { format!("{name} ekrandaki renklere uyuyor") } else { format!("{name} ekrandaki renklere uysun. Kapalı ışık kapalı kalır") });
         s.detail = name;
         if let Some(r) = all.next() {
             merge(ui, r);
@@ -223,6 +223,7 @@ pub fn body(ui: &mut Ui) {
         }
         return;
     }
+    let going: Vec<String> = if st.lamps.sync.is_some() { st.colourful().into_iter().map(|l| l.1.id).collect() } else { vec![] };
     for x in cards(st) {
         let Some(x) = x else {
             let Some(all) = whole(st) else { continue };
@@ -268,7 +269,13 @@ pub fn body(ui: &mut Ui) {
                 let one = Lamp::light(st, l);
                 let mut q = r.cut_top(one.height(st));
                 q.cut_left(14.0);
-                lamp(ui, q, &l.name, if l.there { "" } else { "Ulaşılamıyor" }, &one);
+                let about = match (l.there, going.contains(&l.id)) {
+                    (false, _) => "Ulaşılamıyor",
+                    (_, true) if l.on => "Ekranla senkron",
+                    (_, true) => "Senkron dışında",
+                    _ => "",
+                };
+                lamp(ui, q, &l.name, about, &one);
             }
             if own(st, x) {
                 let b = r.cut_top(FOOT).inset(14.0, 4.0).columns(2, 8.0);
