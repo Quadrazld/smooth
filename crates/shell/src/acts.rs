@@ -783,9 +783,29 @@ impl App {
             }
             Click::Show(w) => {
                 self.poke(id, Poke::Hop(STEP));
+                let with = self.beside(id, w);
+                with.iter().for_each(|w| self.forward(*w));
                 self.forward(w);
+                if !with.is_empty() {
+                    // One that was minimised comes back in its own time, and takes the keyboard with it.
+                    self.beside = Some((w, with));
+                    self.after(crate::app::Tick::Beside, 200);
+                }
             }
         }
+    }
+    /// What has to come forward together with that window of the app, on the other screens. Nothing comes over a game or a film.
+    fn beside(&self, id: &str, shown: isize) -> Vec<isize> {
+        let wins = &self.st.wins;
+        let Some(here) = wins.iter().find(|w| w.hwnd == shown).map(|w| w.monitor) else { return vec![] };
+        let all: Vec<_> = wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| (w.hwnd, w.minimized, w.monitor)).collect();
+        let mut with = smooth_core::tasks::beside(&all, &self.away, here);
+        with.retain(|h| {
+            let monitor = all.iter().find(|w| w.0 == *h).map(|w| w.2);
+            let front = wins.iter().find(|w| !w.minimized && Some(w.monitor) == monitor).map(|w| w.hwnd);
+            front.is_none_or(|f| f != *h && wins::fullscreen(f).is_none())
+        });
+        with
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     /// A click on a notification whose program finds the right place by itself, and comes to the front there.

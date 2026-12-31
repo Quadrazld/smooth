@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.0.4
+
+### Farklı
+
+- Bir uygulamanın simgesine basınca öbür ekrandaki penceresi de birlikte öne gelir. Orada tam ekran oyun ya da video varsa üstüne çıkmaz. Yeniden basınca yalnızca basılan ekrandaki küçülür.
+
+### Düzeltilen
+
+- Bilgisayar açılınca küçültülmüş olarak geri gelen tarayıcı penceresi çubukta görünür. Önceden açık olduğu hâlde hiçbir yerde görünmüyordu.
+
 ## 2.0.3
 
 ### Yeni

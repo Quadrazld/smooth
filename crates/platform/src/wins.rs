@@ -60,7 +60,12 @@ fn cloaked(h: HWND) -> bool {
     unsafe {
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut _ as _, 4);
     }
-    v != 0
+    hides(v, unsafe { IsIconic(h) }.as_bool())
+}
+/// `by`: who has cloaked it. Browsers do so themselves until a new window is painted, and one that they bring back minimised is not
+/// painted before somebody opens it. That one is not hidden, or nobody could.
+fn hides(by: u32, minimised: bool) -> bool {
+    by != 0 && !(minimised && by == DWM_CLOAKED_APP)
 }
 pub fn title(h: isize) -> String {
     let mut b = [0u16; 512];
@@ -785,6 +790,24 @@ mod tests {
         assert!(!same_program(r"C:\Windows\explorer.exe", r"C:\Windows\System32\notepad.exe"));
     }
 
+    #[test]
+    fn a_browser_brought_back_minimised_is_on_the_taskbar() {
+        const SHELL: u32 = DWM_CLOAKED_SHELL;
+        assert!(!hides(0, false) && !hides(0, true));
+        assert!(hides(DWM_CLOAKED_APP, false) && !hides(DWM_CLOAKED_APP, true));
+        assert!(hides(SHELL, true) && hides(SHELL | DWM_CLOAKED_APP, true), "it is on another desktop");
+        unsafe {
+            // Far outside of every screen, and it takes no focus.
+            let w = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("cloak"), WS_OVERLAPPEDWINDOW, -30000, -30000, 10, 10, None, None, None, None).unwrap();
+            let on = BOOL::from(true);
+            DwmSetWindowAttribute(w, DWMWA_CLOAK, &on as *const _ as _, 4).unwrap();
+            let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
+            assert!(!on_taskbar(w));
+            let _ = ShowWindow(w, SW_SHOWMINNOACTIVE);
+            assert!(on_taskbar(w));
+            let _ = DestroyWindow(w);
+        }
+    }
     #[test]
     fn a_window_shows_the_icon_it_was_given() {
         unsafe {

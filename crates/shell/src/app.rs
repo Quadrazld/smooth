@@ -200,6 +200,8 @@ pub enum Tick {
     Paste,
     /// A program was told of a click and should have come to the front by now.
     Answer,
+    /// The windows of an app on the other screens are back by now.
+    Beside,
     /// The picture of a screenshot reaches the pill.
     Land,
     /// What is being dragged hangs straight again.
@@ -542,6 +544,8 @@ pub struct App {
     follows: bool,
     /// Who was told of a click, and what was in front then.
     pub unanswered: Option<(String, isize)>,
+    /// The window that was shown last, and those on the other screens that came with it.
+    pub beside: Option<(isize, Vec<isize>)>,
     /// The thread that measures may hold something open.
     measuring: bool,
     /// What is being dragged into another program.
@@ -743,6 +747,7 @@ impl App {
             fetched_by: None,
             follows: false,
             unanswered: None,
+            beside: None,
             measuring: false,
             taking: None,
             reveal: false,
@@ -2224,6 +2229,11 @@ impl App {
             Tick::Answer => {
                 if let Some((id, _)) = self.unanswered.take().filter(|u| u.1 == wins::foreground()) {
                     self.show(&id);
+                }
+            }
+            Tick::Beside => {
+                if let Some((w, _)) = self.beside.take().filter(|b| b.1.contains(&wins::foreground())) {
+                    wins::front(w);
                 }
             }
             Tick::Land => self.land(),

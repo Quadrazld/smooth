@@ -61,6 +61,22 @@ pub fn click(windows: &[(isize, bool)], away: &[isize], active: isize) -> Option
     open.or_else(last).or(windows.first().map(|w| w.0)).map(Click::Show)
 }
 
+/// When a window of an app is shown on screen `here`, those that come forward with it: one on each other screen. `windows` as for `click`,
+/// each with its screen.
+pub fn beside(windows: &[(isize, bool, isize)], away: &[isize], here: isize) -> Vec<isize> {
+    let mut screens: Vec<isize> = windows.iter().map(|w| w.2).filter(|m| *m != here).collect();
+    screens.sort_unstable();
+    screens.dedup();
+    let on = |m: isize| windows.iter().filter(|w| w.2 == m).map(|w| (w.0, w.1)).collect::<Vec<_>>();
+    screens
+        .into_iter()
+        .filter_map(|m| click(&on(m), away, 0))
+        .map(|c| match c {
+            Click::Show(w) | Click::Hide(w) => w,
+        })
+        .collect()
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -461,6 +477,15 @@ mod tests {
         assert_eq!(match_app("", "", &[("a", "")]), None);
     }
 
+    #[test]
+    fn an_app_comes_to_the_front_on_every_screen() {
+        // Two on the second screen, a minimised one on the third.
+        let all = [(1, false, 10), (2, false, 20), (3, false, 20), (4, true, 30)];
+        assert_eq!(beside(&all, &[], 10), [2, 4]);
+        assert_eq!(beside(&all, &[], 20), [1, 4]);
+        assert_eq!(beside(&[(1, false, 10), (2, true, 20), (3, true, 20)], &[2, 3], 10), [3], "the one hidden last");
+        assert!(beside(&all[..1], &[], 10).is_empty());
+    }
     #[test]
     fn a_click_shows_an_app_or_hides_it() {
         assert_eq!(click(&[], &[1], 1), None);

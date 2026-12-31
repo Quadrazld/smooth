@@ -1495,8 +1495,8 @@ impl State {
             own
         }
     }
-    /// The windows that a click on an app button of that screen is about. One that is watched on another screen is left alone,
-    /// even where the button stands for all.
+    /// The windows that a click on an app button of that screen is about. One that is watched on another screen is not put away,
+    /// even where the button stands for all; it comes forward with the one here (`tasks::beside`).
     pub fn windows_near(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
         let mut all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
         if all.iter().any(|w| w.monitor == monitor) {
