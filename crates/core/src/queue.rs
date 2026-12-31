@@ -90,27 +90,52 @@ pub struct Peek {
     /// Where this pull began, and how far it is up from there.
     from: i32,
     up: f32,
+    /// So far the hand has to go for all of the next one. 0 while nobody holds it.
+    reach: f32,
+    /// Nothing moves: the next one is there from half the way on, all of it.
+    still: bool,
 }
 impl Peek {
-    /// So far it is pulled for the next song.
-    const STEP: f32 = 9.0;
-    /// Farther than this does not count, so that it is not far to turn round either.
-    const END: f32 = 40.0;
+    /// About as high as an island, so that what is in it stays under the hand.
+    pub const END: f32 = 40.0;
+    /// The same to the side.
+    pub const ASIDE: f32 = 120.0;
     /// Every pull is one song, however long it is: one up and one down lead back to where it was.
-    pub fn begin(&mut self) {
-        (self.from, self.up) = (self.by, 0.0);
+    pub fn begin(&mut self, reach: f32, still: bool) {
+        (self.from, self.up, self.reach, self.still) = (self.by, 0.0, reach, still);
     }
     /// Turned by that many at once, as with a wheel.
     pub fn turn(&mut self, by: i32) {
         self.by = self.by.wrapping_add(by);
-        self.begin();
+        // Something else may turn it while it is held.
+        self.from = self.from.wrapping_add(by);
     }
-    /// Pulled up by so much. `back` and `on` are the songs known on either side; one step further says that there is none.
+    /// Pulled up by so much. `by` is the one that comes into sight, and it counts only once it was let go: `end`. `back` and `on` are the
+    /// songs known on either side; one step further says that there is none.
     pub fn pull(&mut self, up: f32, back: usize, on: usize) -> bool {
         let was = self.by;
-        self.up = (self.up + up).clamp(-Self::END, Self::END);
-        let step = if self.up.abs() >= Self::STEP { self.up.signum() as i32 } else { 0 };
+        if self.reach <= 0.0 {
+            return false;
+        }
+        self.up = (self.up + up).clamp(-self.reach, self.reach);
+        let step = if self.up == 0.0 || self.still && !self.far() { 0 } else { self.up.signum() as i32 };
         self.by = (self.from + step).clamp(-(back.max(1) as i32), on.max(1) as i32);
+        self.by != was
+    }
+    fn far(&self) -> bool {
+        self.up.abs() * 2.0 >= self.reach
+    }
+    /// How far the hand is from the one at `by`, in parts of the way from one to the next. `None` while nobody holds it.
+    pub fn lag(&self) -> Option<f32> {
+        (self.reach > 0.0).then(|| if self.by == self.from || self.still { 0.0 } else { self.up / self.reach - (self.by - self.from) as f32 })
+    }
+    /// Let go: it is the one that is nearer. `true` if that is not the one that came into sight.
+    pub fn end(&mut self) -> bool {
+        let was = self.by;
+        if self.reach > 0.0 && !self.far() {
+            self.by = self.from;
+        }
+        (self.from, self.up, self.reach) = (self.by, 0.0, 0.0);
         self.by != was
     }
 }
@@ -176,15 +201,45 @@ mod tests {
     fn every_pull_looks_one_song_further() {
         let mut p = Peek::default();
         let mut go = |up: &[f32]| {
-            p.begin();
+            p.begin(Peek::END, false);
             up.iter().for_each(|u| _ = p.pull(*u, 2, 3));
+            p.end();
             p.by
         };
         // One up and one down is where it was, whatever their length.
-        assert_eq!([go(&[10.0]), go(&[-300.0]), go(&[300.0, 200.0]), go(&[-9.0])], [1, 0, 1, 0]);
+        assert_eq!([go(&[20.0]), go(&[-300.0]), go(&[300.0, 200.0]), go(&[-20.0])], [1, 0, 1, 0]);
         assert_eq!([go(&[50.0]), go(&[50.0]), go(&[50.0]), go(&[50.0]), go(&[-50.0])], [1, 2, 3, 3, 2]);
-        // Without letting go it can be taken back.
+        // Without letting go it can be taken back, and what is nearer counts.
         assert_eq!([go(&[300.0, -35.0]), go(&[4.0, 4.0]), go(&[-20.0]), go(&[-20.0]), go(&[-20.0]), go(&[-20.0]), go(&[-20.0])], [2, 2, 1, 0, -1, -2, -2]);
+    }
+    #[test]
+    fn a_pull_follows_the_hand_and_counts_only_when_it_is_let_go() {
+        let mut p = Peek::default();
+        assert!(!p.pull(30.0, 9, 9) && p.lag().is_none() && !p.end());
+        p.begin(40.0, false);
+        // The next one comes into sight at once, a quarter of the way.
+        assert!(p.pull(10.0, 9, 9) && !p.pull(5.0, 9, 9) && !p.pull(-5.0, 9, 9));
+        assert_eq!((p.by, p.lag()), (1, Some(-0.75)));
+        // Down beyond where it began it is the other one.
+        assert!(p.pull(-20.0, 9, 9));
+        assert_eq!((p.by, p.lag()), (-1, Some(0.75)));
+        // Something that turns it meanwhile does not get lost.
+        p.turn(5);
+        assert_eq!((p.by, p.lag()), (4, Some(0.75)));
+        assert!(p.end() && !p.end());
+        assert_eq!((p.by, p.lag()), (5, None));
+        p.begin(40.0, false);
+        assert!(p.pull(21.0, 9, 9) && !p.end());
+        assert_eq!(p.by, 6);
+        // At the end of the list nothing gives way.
+        p.begin(40.0, false);
+        assert!(!p.pull(30.0, 9, 6));
+        assert_eq!(p.lag(), Some(0.0));
+        p.end();
+        // With reduced motion there is only one or the other.
+        p.begin(40.0, true);
+        assert!(!p.pull(-19.0, 9, 9) && p.pull(-1.0, 9, 9));
+        assert_eq!((p.by, p.lag()), (5, Some(0.0)));
     }
     #[test]
     fn remembers_what_each_player_played() {

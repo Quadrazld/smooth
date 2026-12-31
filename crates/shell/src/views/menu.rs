@@ -227,6 +227,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             if st.cfg.bar.may_leave(st.screen_of(monitor), *island) {
                 v.push(i(g::HIDE, "Bu ekranda gösterme", Act::LeaveScreen(monitor, *island)));
             }
+            if st.cfg.bar.hide != smooth_core::config::Hide::Always {
+                let off = st.put_off.contains(&monitor);
+                v.push(i(if off { g::SCREEN } else { g::HIDE }, if off { "Çubuk bu ekrana geri gelsin" } else { "Çubuk bu ekrandan çekilsin" }, Act::PutOff(monitor)));
+            }
             if !v.is_empty() {
                 v.push(None);
             }

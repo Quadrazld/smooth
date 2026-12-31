@@ -358,7 +358,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Island(Island::Timer)
             }
         }
-        "downloads" | "downloads-done" | "downloads-widget" | "downloads-clock" | "downloads-status" | "downloads-behind" => {
+        "downloads" | "downloads-done" | "downloads-widget" | "downloads-clock" | "downloads-status" | "downloads-behind" | "downloads-none" | "downloads-none-status" | "downloads-none-widget" => {
             let one = |name: &str, bytes, done| Fetch {
                 source: smooth_core::clients::Source::Folder,
                 id: name.into(),
@@ -378,7 +378,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 at: Instant::now(),
             };
             st.fetches = vec![one("kurulum.exe", 84_000_000, true), one("rapor-2026.pdf", 1_300_000, true)];
-            if name != "downloads-done" {
+            if name == "downloads-done" {
+                st.fetches[0].from = Some("Brave".into());
+            } else {
                 let torrent = Fetch { source: smooth_core::clients::Source::Qbit, total: 1_400_000_000, title: "Bir Film 2160p".into(), ..one("film", 512_000_000, false) };
                 st.fetches.insert(0, one("arsiv.zip.part", 40_000_000, false));
                 let game = |name: &str| Fetch { source: smooth_core::clients::Source::Steam, title: name.into(), total: 53_568_311_696, to_place: 57_796_299_355, ..one(name, 4_991_835_248, false) };
@@ -386,14 +388,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.fetches.insert(0, Fetch { placed: 6_012_677_737, speed: 19_900_000, ..game("007 First Light") });
                 st.fetches.insert(0, Fetch { stops: true, ..torrent });
             }
-            if let "downloads-clock" | "downloads-status" | "downloads-behind" = name {
-                let i = if name == "downloads-status" { Island::Status } else { Island::Clock };
+            if name.starts_with("downloads-none") {
+                st.fetches.clear();
+                st.code = None;
+            }
+            if let "downloads-clock" | "downloads-status" | "downloads-behind" | "downloads-none" | "downloads-none-status" = name {
+                let i = if name.ends_with("status") { Island::Status } else { Island::Clock };
                 st.cfg.bar.order.retain(|o| !matches!(o, Island::Clock | Island::Status));
                 st.cfg.bar.order.push(i);
                 st.cfg.bar.batteries = Beside::Rings;
                 st.fetch_face = name != "downloads-behind";
                 What::Island(i)
-            } else if name == "downloads-widget" {
+            } else if name.ends_with("widget") {
                 What::Widget(Island::Downloads)
             } else {
                 What::Island(Island::Downloads)
@@ -506,6 +512,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             } else {
                 What::Music
             }
+        }
+        // Shuffle and repeat on the pill, and the volume in the place of the buttons.
+        "pill-mixes" | "pill-mixes-pinned" | "pill-loud" | "pill-loud-web" => {
+            (st.code, st.pinned, st.cfg.home.mixes) = (None, name == "pill-mixes-pinned", name.starts_with("pill-mixes"));
+            if let Some(t) = &mut st.track {
+                (t.shuffle, t.repeat) = (Some(true), Some(smooth_core::aeri::Repeat::Off));
+                if name == "pill-loud-web" {
+                    (t.app, t.can_prev, t.can_next) = ("Brave".into(), false, false);
+                }
+            }
+            if name.starts_with("pill-loud") {
+                st.volume_until = Some(Instant::now() + Duration::from_secs(60));
+            }
+            What::Island(Island::Pill)
+        }
+        "music-wordless" => {
+            (st.words.search, st.cfg.lyrics.on) = (crate::state::Search::Nothing, true);
+            What::Music
         }
         // What a browser plays with one of the two buttons, or none.
         "pill-web" | "pill-web-next" | "pill-greets" => {
@@ -651,6 +675,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu-voice" => What::Menu(Menu::Voice),
         "menu-battery" => What::Menu(Menu::Island(smooth_core::config::Island::Battery)),
+        "menu-off" => {
+            st.put_off = vec![1];
+            What::Menu(Menu::Island(smooth_core::config::Island::Clock))
+        }
         "menu-rates" => What::Menu(Menu::Island(smooth_core::config::Island::Rates)),
         "rates-asked" | "rates-failed" => {
             (st.rates_asked, st.rates_failed) = (name == "rates-asked", name == "rates-failed");

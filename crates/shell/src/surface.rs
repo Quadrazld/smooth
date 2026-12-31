@@ -1051,6 +1051,22 @@ impl Page {
     }
 }
 
+struct Belt {
+    set: CompositionPropertySet,
+    /// Where the page on show lies: that is where the belt goes.
+    at: (f32, f32),
+    /// From one page to the next.
+    step: (f32, f32),
+}
+/// A page that was on show.
+struct Old {
+    page: Page,
+    /// Until then it can be seen. As long as a hand holds the belt it may come back into sight.
+    until: Option<Instant>,
+    /// Where it lies on the belt.
+    at: (f32, f32),
+}
+
 pub struct Surface {
     pub what: What,
     key: views::Key,
@@ -1058,11 +1074,22 @@ pub struct Surface {
     pub swapped: bool,
     pub glass: Glass,
     pub page: Page,
-    old: Vec<(Page, Instant)>,
-    /// Songs lie side by side on this, and it is pushed along under the glass. How far it is or will be.
-    belt: Option<(CompositionPropertySet, (f32, f32))>,
+    old: Vec<Old>,
+    /// Songs lie side by side on this, and it is pushed along under the glass.
+    belt: Option<Belt>,
+    /// A hand holds the belt so far away from the page on show.
+    lag: Option<(f32, f32)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
+}
+
+impl Belt {
+    fn run(&self, cx: &Cx, lag: Option<(f32, f32)>) -> Result<()> {
+        let (x, y) = lag.unwrap_or_default();
+        let on = if lag.is_some() { cx.motion.follow() } else { cx.motion.panel() };
+        go(&self.set, h!("y"), None, self.at.1 + y * self.step.1, on, Duration::ZERO)?;
+        go(&self.set, h!("x"), None, self.at.0 + x * self.step.0, on, Duration::ZERO)
+    }
 }
 
 impl Surface {
@@ -1074,7 +1101,7 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, cx.ctx.monitor, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], belt: None, rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, cx.ctx.monitor, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], belt: None, lag: None, rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -1094,6 +1121,7 @@ impl Surface {
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
         let passing = views::passes(&self.key, &key);
         let peeks = views::peeks(&self.key, &key);
+        let lag = views::lag(cx.st, cx.ctx.monitor, what);
         if change == views::Change::Content {
             // The chrome is painted again where it stands; only the list cross-fades.
             self.key = key;
@@ -1119,8 +1147,10 @@ impl Surface {
             // Half a page must not stay behind.
             fill().inspect_err(|_| next.remove(&self.glass))?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
+            // Under a hand the pages only move: both are there all the time.
+            let held = passing && !into.is_zero() && (lag.is_some() || self.lag.is_some());
             let enter = || -> Result<()> {
-                if into.is_zero() {
+                if into.is_zero() || held {
                     return Ok(());
                 }
                 let (ax, ay) = self.glass.anchor();
@@ -1141,30 +1171,65 @@ impl Surface {
             let was = std::mem::replace(&mut self.page, next);
             let mut out = out;
             if passing && !into.is_zero() {
-                let _ = self.pass(cx, &was, peeks);
+                let _ = self.pass(cx, &was, peeks, held);
                 out = cx.motion.turn() * 2;
             }
-            let left = was.leave(out);
-            self.old.push((was, Instant::now() + out));
+            let now = self.belt.as_ref().map_or((0.0, 0.0), |b| b.at);
+            if held {
+                // It is painted again where it lay before.
+                let glass = &self.glass;
+                self.old.retain(|o| {
+                    let same = o.until.is_none() && (o.at.0 - now.0).hypot(o.at.1 - now.1) < 1.0;
+                    if same {
+                        o.page.remove(glass);
+                    }
+                    !same
+                });
+            }
+            let stays = held && lag.is_some();
+            let left = if stays { Ok(()) } else { was.leave(out) };
+            let step = self.belt.as_ref().map_or((0.0, 0.0), |b| b.step);
+            let (x, y) = peeks.unwrap_or_default();
+            self.old.push(Old { page: was, until: (!stays).then(|| Instant::now() + out), at: (now.0 - x as f32 * step.0, now.1 - y as f32 * step.1) });
             entered.and(left)?;
         } else if sized || other || dirty & views::topics(what) != 0 {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
+        self.hold(cx, lag)?;
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
     }
+    /// A hand on the island has moved, and nothing else: only the belt goes along.
+    pub fn follow(&mut self, cx: &Cx) -> Result<()> {
+        let lag = views::lag(cx.st, cx.ctx.monitor, &self.what);
+        self.hold(cx, lag)
+    }
+    /// The belt stays under the hand. Once that lets go it runs on to the page on show, and the others leave.
+    fn hold(&mut self, cx: &Cx, lag: Option<(f32, f32)>) -> Result<()> {
+        if std::mem::replace(&mut self.lag, lag) == lag {
+            return Ok(());
+        }
+        if lag.is_none() {
+            let out = cx.motion.turn() * 2;
+            for o in self.old.iter_mut().filter(|o| o.until.is_none()) {
+                o.until = Some(Instant::now() + out);
+                o.page.leave(out)?;
+            }
+        }
+        self.belt.as_ref().map_or(Ok(()), |b| b.run(cx, lag))
+    }
     /// The page that has just come lies beside `was`, on the side it was asked for. The belt goes there from wherever it is, as fast
     /// as it moves, so turning again and again, or back, is one movement.
-    /// `peeks`: it goes up or down instead, for a look at other songs.
-    fn pass(&mut self, cx: &Cx, was: &Page, peeks: Option<(i32, i32)>) -> Result<()> {
+    /// `peeks`: it goes up or down instead, for a look at other songs. `held`: by a hand, so every page has its own place.
+    fn pass(&mut self, cx: &Cx, was: &Page, peeks: Option<(i32, i32)>, held: bool) -> Result<()> {
         let c = &cx.gfx.compositor;
         if self.belt.is_none() {
             let set = c.CreatePropertySet()?;
             set.InsertScalar(h!("x"), 0.0)?;
             set.InsertScalar(h!("y"), 0.0)?;
-            self.belt = Some((set, (0.0, 0.0)));
+            self.belt = Some(Belt { set, at: (0.0, 0.0), step: (0.0, 0.0) });
         }
-        let Some((set, at)) = &mut self.belt else { return Ok(()) };
+        let Some(Belt { set, at, step }) = &mut self.belt else { return Ok(()) };
         let lay = |p: &Page, at: (f32, f32)| -> Result<()> {
             for v in [&p.root, &p.above] {
                 for (at, way, part) in [(at.0, h!("at - belt.x"), h!("TransformMatrix._41")), (at.1, h!("at - belt.y"), h!("TransformMatrix._42"))] {
@@ -1178,21 +1243,22 @@ impl Surface {
         };
         lay(was, *at)?;
         let size = (was.size.w.max(self.page.size.w), was.size.h.max(self.page.size.h));
+        *step = size;
         match peeks {
+            Some((x, y)) if held => (at.0, at.1) = (at.0 + size.0 * x as f32, at.1 + size.1 * y as f32),
             Some((x, y)) => (at.0, at.1) = (at.0 + size.0 * x.signum() as f32, at.1 + size.1 * y.signum() as f32),
             None if cx.st.way() == smooth_core::song::Turn::Next => at.0 += size.0,
             None => at.0 -= size.0,
         }
         lay(&self.page, *at)?;
-        go(&*set, h!("y"), None, at.1, cx.motion.panel(), Duration::ZERO)?;
-        go(&*set, h!("x"), None, at.0, cx.motion.panel(), Duration::ZERO)
+        self.belt.as_ref().map_or(Ok(()), |b| b.run(cx, views::lag(cx.st, cx.ctx.monitor, &self.what).filter(|_| held)))
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
         self.belt = None;
-        for (p, _) in self.old.drain(..) {
-            p.remove(&self.glass);
+        for o in self.old.drain(..) {
+            o.page.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
         next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
@@ -1208,15 +1274,16 @@ impl Surface {
     }
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         let glass = &self.glass;
-        self.old.retain(|(p, t)| {
-            if now >= *t {
-                p.remove(glass);
+        self.old.retain(|o| {
+            let over = o.until.is_some_and(|t| now >= t);
+            if over {
+                o.page.remove(glass);
             }
-            now < *t
+            !over
         });
         let a = self.glass.tick(now).ok().flatten();
         let b = self.page.tick(now);
-        self.old.iter().map(|o| o.1).chain(a).chain(b).min()
+        self.old.iter().filter_map(|o| o.until).chain(a).chain(b).min()
     }
 }
 

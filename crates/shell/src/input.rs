@@ -12,6 +12,7 @@ use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
+use smooth_core::queue::Peek;
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -196,7 +197,7 @@ impl App {
                         self.grab = Grab::Outlet(sx, sy);
                         let from = self.st.sound.device.clone();
                         self.st.outlet = Some(Outlet { to: from.clone(), from, by: 0 });
-                        self.st.outlet_turn.begin();
+                        self.st.outlet_turn.begin(Peek::END, self.motion.reduced);
                         self.pull_outlet(up);
                     }
                     // Held for a moment first, it is the island itself that is taken along.
@@ -210,7 +211,7 @@ impl App {
                         win::pointer(win::Pointer::Gone);
                         self.grab = Grab::Fetches(sx, sy, aside, face);
                         self.st.fetch_aside = aside;
-                        self.st.fetch_turn.begin();
+                        self.st.fetch_turn.begin(if aside { Peek::ASIDE } else { Peek::END }, self.motion.reduced);
                         self.pull_fetch(up, face);
                     }
                     (Slot::Bar(Island::Lights), None) if far > APP_DRAG && self.is_island(n, *slot) && (y - py).abs() > (x - px).abs() && self.st.lamps.dial.is_some() => {
@@ -268,7 +269,8 @@ impl App {
                         }
                         self.cancel(Tick::Peek);
                         self.grab = Grab::Peek(sx, sy);
-                        self.st.peek.get_or_insert_default().begin();
+                        let still = self.motion.reduced;
+                        self.st.peek.get_or_insert_default().begin(Peek::END, still);
                         self.pull_peek(up);
                     }
                     (slot, None) if far > ISLAND_DRAG && (x - px).abs() > (y - py).abs() && self.swipes(n, *slot, *px, *py, since.elapsed()) => {
@@ -809,7 +811,7 @@ impl App {
             Grab::Logo(..) => self.logo_ends(),
             Grab::Peek(..) => self.peek_ends(),
             Grab::Outlet(..) => self.outlet_ends(),
-            Grab::Fetches(..) => win::pointer(win::Pointer::Arrow),
+            Grab::Fetches(_, _, _, face) => self.fetch_ends(face),
             Grab::Swipe(px, _, wound) => {
                 if let Some((.., w)) = self.st.wind.take() {
                     if let Some(t) = &mut self.st.track {
@@ -868,7 +870,7 @@ impl App {
             Grab::Tow(..) => self.towed(),
             Grab::Stretch(..) => self.st.stretching = false,
             Grab::Swipe(..) => self.swiped(),
-            Grab::Fetches(..) => win::pointer(win::Pointer::Arrow),
+            Grab::Fetches(_, _, _, face) => self.fetch_ends(face),
             Grab::Dial(..) => self.dial_ends(),
             Grab::Sky(..) => self.sky_ends(),
             Grab::Logo(..) => self.logo_ends(),
@@ -1147,10 +1149,25 @@ impl App {
         if self.st.peek.get_or_insert_default().pull(up, back, on) {
             self.dirty |= topic::PILL;
         }
+        self.belts();
+    }
+    /// The hand has moved, or let go. What else has changed is painted later, and takes the belts along by itself.
+    fn belts(&mut self) {
+        if self.dirty == 0 {
+            for s in &mut self.screens {
+                if s.follow(&self.st, self.motion).is_err() {
+                    self.dirty |= topic::VIEW;
+                }
+            }
+        }
     }
     /// There is a moment left to read it.
     fn peek_ends(&mut self) {
         win::pointer(win::Pointer::Arrow);
+        if self.st.peek.as_mut().is_some_and(|p| p.end()) {
+            self.dirty |= topic::PILL;
+        }
+        self.belts();
         self.after(Tick::Peek, 5000);
     }
     fn pull_sky(&mut self, up: f32) {
@@ -1331,7 +1348,7 @@ impl App {
             return None;
         }
         if !aside && i != Island::Downloads && self.st.fetch_host(m) == Some(i) {
-            return self.st.fetched().next().map(|_| true);
+            return self.st.fetches_told().then_some(true);
         }
         (self.st.face(m, i) == Island::Downloads && self.st.fetched().count() > 1).then_some(false)
     }
@@ -1351,7 +1368,13 @@ impl App {
         const ROUND: usize = i32::MAX as usize;
         let was = self.st.outlet_turn.by;
         if self.st.outlet_turn.pull(up, ROUND, ROUND) {
-            let by = self.st.outlet_turn.by - was;
+            self.outlet_turned(was);
+        }
+        self.belts();
+    }
+    fn outlet_turned(&mut self, was: i32) {
+        let by = self.st.outlet_turn.by.wrapping_sub(was);
+        if by != 0 {
             let all: Vec<_> = self.st.outlets().map(|d| d.id.clone()).collect();
             let all: Vec<_> = all.iter().map(String::as_str).collect();
             if let Some(o) = &mut self.st.outlet {
@@ -1363,6 +1386,14 @@ impl App {
     }
     fn outlet_ends(&mut self) {
         win::pointer(win::Pointer::Arrow);
+        let was = self.st.outlet_turn.by;
+        self.st.outlet_turn.end();
+        self.outlet_turned(was);
+        // It is where it was: there is nothing to say about it.
+        if self.st.outlet.as_ref().is_some_and(|o| o.by == 0) {
+            self.st.outlet = None;
+        }
+        self.belts();
         if let Some(to) = self.st.outlet.as_ref().map(|o| o.to.clone()).filter(|to| *to != self.st.sound.device) {
             self.put_out(to);
         }
@@ -1392,7 +1423,20 @@ impl App {
         const ROUND: usize = i32::MAX as usize;
         let was = self.st.fetch_turn.by;
         if self.st.fetch_turn.pull(up, ROUND, ROUND) {
-            let by = self.st.fetch_turn.by - was;
+            self.fetch_turned(was, face);
+        }
+        self.belts();
+    }
+    fn fetch_ends(&mut self, face: bool) {
+        win::pointer(win::Pointer::Arrow);
+        let was = self.st.fetch_turn.by;
+        self.st.fetch_turn.end();
+        self.fetch_turned(was, face);
+        self.belts();
+    }
+    fn fetch_turned(&mut self, was: i32, face: bool) {
+        let by = self.st.fetch_turn.by.wrapping_sub(was);
+        if by != 0 {
             if !face {
                 self.turn_fetch(by);
             } else {

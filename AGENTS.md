@@ -108,6 +108,7 @@ interrupted. To give that to another island:
 4. Wheel: gather small deltas (`self.turned`) and act on whole steps, one at a time. Fine wheels send dozens of events.
 5. Keep one width for all items that can be turned to, so the island does not change size while it moves.
 6. Look out for what the island already does with a drag (taking a file out, moving the island after holding, `HOLD`).
+7. The belt follows the hand, and the nearer page counts on release: `Peek::begin(reach, still)`, `pull`, `end`, then `App::belts`; `views::lag` names the island. (later)
 
 Wheel on the pill and the status is volume (Ctrl: only the song). Do not take gestures that are in use.
 

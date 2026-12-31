@@ -636,6 +636,11 @@ impl Overlay {
     pub fn concerns(&self, c: &Cargo) -> bool {
         c.to.is_some_and(|l| l.monitor == self.m.id) || self.card(c).is_some()
     }
+    /// A hand holds what is in an island, and moves: the pages go along, and nothing is painted.
+    pub fn follow(&mut self, st: &State, motion: Motion) -> Result<()> {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        self.bar.iter_mut().try_for_each(|(_, s)| s.follow(&cx))
+    }
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
     pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {

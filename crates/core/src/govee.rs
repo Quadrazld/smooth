@@ -69,16 +69,38 @@ impl Parts {
         let each = each.clamp(1, ROWS);
         let mut of = [[0; 3]; 2 * ROWS];
         for (n, bar) in bars.iter().enumerate().filter(|b| !b.1.is_empty()) {
-            for k in 0..each {
-                let seen = &bar[k * bar.len() / each..((k + 1) * bar.len()).div_ceil(each)];
-                let mean = |i: usize| (seen.iter().map(|c| c[i] as usize).sum::<usize>() / seen.len()) as u8;
-                of[n * each + if flip { each - 1 - k } else { k }] = [mean(0), mean(1), mean(2)];
+            let (rows, mut seen) = (bar.len(), [[0.0; 3]; ROWS]);
+            for (k, c) in seen.iter_mut().enumerate().take(each) {
+                // Only as much of a row as belongs to this part, or neighbours would share it and look alike.
+                let mut sum = [0; 3];
+                for (i, row) in bar.iter().enumerate() {
+                    let share = ((k + 1) * rows).min((i + 1) * each).saturating_sub((k * rows).max(i * each));
+                    (0..3).for_each(|n| sum[n] += row[n] as usize * share);
+                }
+                *c = sum.map(|v| v as f32 / rows as f32);
+            }
+            apart(&mut seen[..each]);
+            for (k, c) in seen.iter().enumerate().take(each) {
+                of[n * each + if flip { each - 1 - k } else { k }] = c.map(|v| v.round() as u8);
             }
         }
         Parts { of, each }
     }
     pub fn colours(&self) -> &[[u8; 3]] {
         &self.of[..2 * self.each]
+    }
+}
+/// The parts of one bar shine into each other on the wall, so they are told more than is seen: stronger colours, and farther from what
+/// they have in common. What is grey stays grey, and what is all one colour stays that.
+fn apart(parts: &mut [[f32; 3]]) {
+    const STRONGER: f32 = 1.4;
+    const FARTHER: f32 = 1.5;
+    let n = parts.len() as f32;
+    let mean: [f32; 3] = std::array::from_fn(|i| parts.iter().map(|c| c[i]).sum::<f32>() / n);
+    for c in parts {
+        let far: [f32; 3] = std::array::from_fn(|i| (mean[i] + (c[i] - mean[i]) * FARTHER).clamp(0.0, 255.0));
+        let max = far.into_iter().fold(0.0, f32::max);
+        *c = far.map(|v| (max - (max - v) * STRONGER).max(0.0));
     }
 }
 /// Not in their papers: what they take from the program of Razer, a colour for each part.
@@ -319,10 +341,21 @@ mod tests {
     fn each_part_of_a_bar_has_its_piece_of_the_side() {
         let steps: [[u8; 3]; ROWS] = std::array::from_fn(|n| [n as u8 * 10; 3]);
         let of = |each, flip| Parts::new([&steps, &[[7; 3]]], each, flip).colours().iter().map(|c| c[0]).collect::<Vec<_>>();
-        assert_eq!(of(5, false), [5, 25, 45, 65, 85, 7, 7, 7, 7, 7]);
-        assert_eq!(of(5, true)[..5], [85, 65, 45, 25, 5]);
-        assert_eq!(of(3, false), [15, 45, 75, 7, 7, 7]);
-        assert_eq!((of(6, false).len(), of(10, false)[..10].to_vec(), of(99, false).len(), of(0, false).len()), (12, steps.map(|c| c[0]).to_vec(), 20, 2));
+        // Half as far again from their middle, 45, as they were seen.
+        assert_eq!(of(5, false), [0, 15, 45, 75, 105, 7, 7, 7, 7, 7]);
+        assert_eq!(of(5, true)[..5], [105, 75, 45, 15, 0]);
+        assert_eq!((of(6, false).len(), of(10, false)[4..6].to_vec(), of(99, false).len(), of(0, false)), (12, vec![38, 53], 20, vec![45, 7]));
+    }
+    #[test]
+    fn parts_of_a_bar_do_not_share_a_row_and_their_colours_are_clear() {
+        // The lower half is another colour: with six parts none of them is a mixture.
+        let two: [[u8; 3]; ROWS] = std::array::from_fn(|n| if n < 5 { [150, 100, 100] } else { [100, 100, 150] });
+        let all = Parts::new([&two, &[[90; 3]]], 6, false);
+        let c = all.colours();
+        assert!(c[..3].iter().all(|x| *x == c[0]) && c[3..6].iter().all(|x| *x == c[5]));
+        assert!(c[0][0] - c[0][2] > 100 && c[5][2] - c[5][0] > 100);
+        // Nothing is made up where there is no colour.
+        assert!(c[6..].iter().all(|x| *x == [90; 3]));
     }
     #[test]
     fn asks_in_their_words() {

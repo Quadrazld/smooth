@@ -568,6 +568,8 @@ pub struct Home {
     pub focus_minutes: i64,
     /// How high the box with the words of the song is.
     pub words: f32,
+    /// Shuffle and repeat are on the pill as well.
+    pub mixes: bool,
 }
 impl Home {
     /// Seven lines, and nearly twice as many.
@@ -957,7 +959,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, aeri: false, covers: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, words: Home::WORDS_MIN }
+        Self { media: true, aeri: false, covers: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, words: Home::WORDS_MIN, mixes: false }
     }
 }
 impl Default for WeatherCfg {

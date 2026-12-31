@@ -1889,7 +1889,7 @@ impl App {
             }
         }
         let st = &mut self.st;
-        if st.fetch_face && st.fetched().next().is_none() {
+        if st.fetch_face && !st.fetches_told() {
             st.fetch_leaves();
             self.dirty |= topic::TIMER;
         }
@@ -1900,7 +1900,8 @@ impl App {
         if !st.fetch_face || st.fetched().any(|f| f.runs()) {
             self.cancel(Tick::Tuck);
         } else if !self.waiting(Tick::Tuck) {
-            self.after(Tick::Tuck, 10_000);
+            // That there is none is soon read.
+            self.after(Tick::Tuck, if st.fetched().next().is_none() { 5000 } else { 10_000 });
         }
     }
     /// The island gives way as something falls into it, and springs back.
@@ -2401,7 +2402,7 @@ impl App {
                 let brief = self.st.fetch_brief.as_ref().is_some_and(|b| b.1);
                 let looked_at = self.panel() == Some(&What::Widget(Island::Downloads))
                     || self.hover.as_ref().is_some_and(|h| matches!(h.1, Slot::Bar(i) if self.st.displays.iter().any(|d| self.st.fetch_host(d.0) == Some(i))));
-                if brief && looked_at {
+                if brief && looked_at || matches!(self.grab, crate::input::Grab::Fetches(..)) {
                     self.after(Tick::Tuck, 1000);
                 } else if self.st.fetch_face && (brief || !self.st.fetched().any(|f| f.runs())) {
                     self.st.fetch_leaves();
@@ -3426,12 +3427,12 @@ impl App {
         self.reserve();
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
-    fn reserve(&mut self) {
+    pub fn reserve(&mut self) {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
-            s.reserve(&self.st, on);
+            s.reserve(&self.st, on && !self.st.put_off.contains(&s.m.id));
         }
     }
 
@@ -3612,9 +3613,10 @@ impl App {
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let off = self.st.put_off.contains(&id);
+            let away = full || off || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
+            if away && !full && !off && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
@@ -3631,9 +3633,9 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 // In the island of the clock a message brings the whole bar.
-                used: panel == Some(false) && !shot || panel.is_none() && menu || !full && self.st.beside_music() && self.tells_now(),
+                used: panel == Some(false) && !shot || panel.is_none() && menu || !full && !off && self.st.beside_music() && self.tells_now(),
                 middle: panel == Some(true) || under || cargo || self.shown.numbers || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                news: pointed || shot || self.news(full || off),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);

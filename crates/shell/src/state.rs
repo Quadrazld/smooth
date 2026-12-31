@@ -245,8 +245,12 @@ pub enum Act {
     FetchPause(String, bool),
     /// Show the downloads of a group, or only its name.
     FetchFold(String),
+    /// The program a download comes from, with its own list of them where it has one.
+    FetchApp(smooth_core::clients::Source, Option<String>),
     /// An island is no longer to be on this screen.
     LeaveScreen(isize, smooth_core::config::Island),
+    /// The whole bar leaves a screen until this is chosen there again.
+    PutOff(isize),
     AskWeather,
     /// Bring what is playing to the front, but never start it.
     Player,
@@ -768,9 +772,13 @@ impl State {
         let with = self.cfg.alerts.downloads_with_clock && self.cfg.bar.seat(screen, Island::Downloads) != smooth_core::config::Seated::Off;
         with.then(|| crate::overlay::clock_on(self, monitor)).filter(|i| *i != Island::Pill)
     }
+    /// Whether anything is said about downloads at all, be it that there are none.
+    pub fn fetches_told(&self) -> bool {
+        self.cfg.alerts.downloads && !self.fetches_hidden
+    }
     /// What the place of an island is about on a screen: itself, or the downloads.
     pub fn face(&self, monitor: isize, i: Island) -> Island {
-        if self.fetch_face && !self.tells(monitor, i) && matches!(i, Island::Clock | Island::Status) && self.fetched().next().is_some() && self.fetch_host(monitor) == Some(i) {
+        if self.fetch_face && !self.tells(monitor, i) && matches!(i, Island::Clock | Island::Status) && self.fetches_told() && self.fetch_host(monitor) == Some(i) {
             Island::Downloads
         } else {
             i
@@ -992,6 +1000,7 @@ pub struct Shot {
     pub away: bool,
 }
 
+pub const STEAM_DOWNLOADS: &str = "steam://open/downloads";
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -1226,6 +1235,8 @@ pub struct State {
     pub folds: std::collections::BTreeMap<String, bool>,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
+    /// Screens the bar was sent away from by hand. Not kept: after a start it is everywhere again.
+    pub put_off: Vec<isize>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
@@ -1392,6 +1403,7 @@ impl State {
             folds: Default::default(),
             wifi_ask: None,
             switch: vec![],
+            put_off: vec![],
             monitor: 0,
             main: 0,
             claude_ready: false,
@@ -1534,9 +1546,7 @@ impl State {
         let told = self.told().filter(|_| !self.beside_music());
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && told.is_some());
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
-            Pill::Volume
-        } else if shot.is_some() && shot > toast {
+        let what = if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
         } else if let Some(told) = told {
@@ -1551,6 +1561,12 @@ impl State {
             Pill::Media
         } else {
             Pill::Idle
+        };
+        // A song has room for the volume beside its words.
+        if self.volume_until.is_some_and(|t| t > now) && what != Pill::Media {
+            Pill::Volume
+        } else {
+            what
         }
     }
     /// T3 Code, if it is installed.
@@ -1654,7 +1670,7 @@ impl State {
     /// How wide the pill has to stay on this screen.
     pub fn wide_on(&self, monitor: isize) -> Option<f32> {
         // Below its pinned panel it is always as wide as with everything on it.
-        let pinned = self.pinned.then_some(crate::views::bar::PINNED_W);
+        let pinned = self.pinned.then(|| crate::views::bar::pinned_width(self));
         self.kept_wide.iter().find(|k| k.0 == monitor).map(|k| k.1).into_iter().chain(pinned).reduce(f32::max)
     }
     pub fn aeri_says(&self) -> Option<&smooth_core::aeri::Snapshot> {

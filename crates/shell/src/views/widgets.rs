@@ -55,6 +55,9 @@ fn group_now(st: &State, g: &(smooth_core::clients::Source, Option<String>, Vec<
     }
 }
 fn downloads_height(st: &State) -> f32 {
+    if st.fetched().next().is_none() {
+        return 110.0;
+    }
     st.fetch_groups().iter().map(|g| group_now(st, g, group_height(&g.2, group_shown(st, g))) + APART).sum::<f32>() - APART
 }
 /// One window among those of an app.
@@ -187,6 +190,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let (runs, waits) = st.fetched().fold((0, 0), |n, x| (n.0 + x.runs() as usize, n.1 + (x.waits || x.paused) as usize));
             let said = [(runs, "iniyor"), (waits, "bekliyor")].iter().filter(|n| n.0 > 0).map(|(n, s)| format!("{} {s}", so_many(*n))).collect::<Vec<_>>().join(" · ");
             title(ui, &mut a, "İndirmeler", &said);
+            if st.fetched().next().is_none() {
+                return ui.empty(a, g::DOWNLOAD, "Şu an aktif bir indirme yok", "Başlayınca burada görünür");
+            }
             for g in st.fetch_groups() {
                 let mut shown = group_shown(st, &g);
                 while shown > 0 && group_now(st, &g, group_height(&g.2, shown)) > a.h + 1.0 {
@@ -771,7 +777,7 @@ fn group(ui: &mut Ui, (source, from, all): &(smooth_core::clients::Source, Optio
     let (open, folds) = (!st.fetch_shut.contains(&key), folding(st, &key));
     ui.spot(head, &name, 16.0, Act::FetchFold(key)).detail = format!("{many}, {}", if open { "açık" } else { "kapalı" });
     let mut q = head.inset(14.0, 0.0);
-    super::bar::fetch_logo(ui, st, *source, from.as_deref(), q.cut_left(20.0).center(20.0, 20.0));
+    super::bar::fetch_door(ui, st, *source, from.as_deref(), q.cut_left(20.0).center(20.0, 20.0));
     q.cut_left(10.0);
     ui.p.icon(if open { g::UP } else { g::DOWN }, q.cut_right(14.0), 11.0, c.dim);
     q.cut_right(8.0);

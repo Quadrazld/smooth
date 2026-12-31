@@ -13,8 +13,6 @@ use std::rc::Rc;
 pub const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
-/// What is said when a song has no words.
-const NO_WORDS: f32 = 34.0;
 /// Words or songs, shuffle, repeat.
 const CHOICE: f32 = 36.0;
 /// A song that waits.
@@ -136,9 +134,9 @@ fn words_found(st: &State) -> Option<&lyrics::Lyrics> {
         _ => None,
     }
 }
-/// Whether there is a list that can be made higher.
+/// Whether there is a list that can be made higher. Where words are wanted a song without any leaves the panel as high as it was.
 pub fn stretches(st: &State) -> bool {
-    st.track.is_some() && (queue(st) || lists(st) || finding(st) || words_found(st).is_some())
+    st.track.is_some() && (queue(st) || lists(st) || finding(st) || st.cfg.lyrics.on)
 }
 /// All there can be above the words, and the margins.
 const FULL: f32 = 2.0 * PAD + 116.0 + 38.0 + 10.0 + CHOICE + 10.0;
@@ -158,11 +156,24 @@ pub fn box_height(st: &State, ctx: Ctx) -> f32 {
         FULL - above(st) + words_height(st, ctx)
     } else if stretches(st) {
         words_height(st, ctx)
-    } else if st.words.song.is_empty() {
-        0.0
     } else {
-        NO_WORDS
+        0.0
     }
+}
+pub(super) fn repeats(now: smooth_core::aeri::Repeat) -> (char, &'static str) {
+    use smooth_core::aeri::Repeat;
+    match now {
+        Repeat::Off => (g::REPEAT[0], "Tekrar kapalı"),
+        Repeat::All => (g::REPEAT[1], "Listeyi tekrarlıyor"),
+        Repeat::One => (g::REPEAT[2], "Şarkıyı tekrarlıyor"),
+    }
+}
+/// Shuffle or repeat on the pill, small as the buttons around it: in the colour of the song while it is on.
+pub(super) fn order_key(ui: &mut Ui, r: Rect, glyph: char, on: bool, label: &str, act: Act) {
+    ui.p.icon(glyph, r, 14.0, if on { music_color(ui.st) } else { ui.c.dim });
+    let s = ui.spot(r, label, r.h.min(r.w) / 2.0, act);
+    s.role = Role::Toggle(on);
+    s.tip = Some(label.into());
 }
 /// Words or queue, and the two buttons for the order of the songs.
 fn choice(ui: &mut Ui, mut r: Rect) {
@@ -178,13 +189,8 @@ fn choice(ui: &mut Ui, mut r: Rect) {
         s.tip = Some(label.into());
     };
     if let Some(now) = repeat {
-        use smooth_core::aeri::Repeat;
-        let (glyph, label) = match now {
-            Repeat::Off => (g::REPEAT[0], "Tekrar kapalı"),
-            Repeat::All => (g::REPEAT[1], "Listeyi tekrarlıyor"),
-            Repeat::One => (g::REPEAT[2], "Şarkıyı tekrarlıyor"),
-        };
-        button(ui, glyph, now != Repeat::Off, label, Act::Repeat(now.turned()));
+        let (glyph, label) = repeats(now);
+        button(ui, glyph, now != smooth_core::aeri::Repeat::Off, label, Act::Repeat(now.turned()));
     }
     if let Some(on) = shuffle {
         button(ui, g::SHUFFLE, on, "Karışık çal", Act::Shuffle);

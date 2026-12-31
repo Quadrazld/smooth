@@ -28,6 +28,8 @@ const STILL: u8 = 8;
 /// On its way to where the user was writing.
 pub struct Pasting {
     what: Option<StashKind>,
+    /// Not that, but the downloads of a browser.
+    downloads: bool,
     to: isize,
     since: Instant,
     /// Since when that window has the keyboard.
@@ -445,16 +447,26 @@ impl App {
     pub fn paste(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
         let to = self.before();
-        // Windows does not pass keys on to a program that may do more than we may.
-        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
-        if blocked || self.run.hands_off {
+        if !self.takes_keys(to) {
             return self.copy_item(id);
         }
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
-        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
+        self.pasting = Some(Pasting { what: Some(k), downloads: false, to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
+    }
+    /// Windows does not pass keys on to a program that may do more than we may.
+    fn takes_keys(&self, to: isize) -> bool {
+        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
+        !blocked && !self.run.hands_off
+    }
+    /// A window of a browser is on its way to the front, and shows its downloads as soon as it is there.
+    pub fn show_downloads(&mut self, to: isize) {
+        if self.takes_keys(to) {
+            self.pasting = Some(Pasting { what: None, downloads: true, to, since: Instant::now(), there: None });
+            self.later(Tick::Paste, 0);
+        }
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is
     /// still down would repeat in the other window, and in a chat that sends the message.
@@ -467,6 +479,10 @@ impl App {
             wins::activate(p.to);
         }
         if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
+            // It is in front at least.
+            if p.downloads {
+                return;
+            }
             return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
         }
         if wins::foreground() != p.to {
@@ -474,7 +490,7 @@ impl App {
         } else if !keys::busy() {
             // The window needs a moment to give the keyboard to the field that had it.
             if p.there.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(30) {
-                return keys::paste();
+                return if p.downloads { keys::downloads() } else { keys::paste() };
             }
         }
         self.pasting = Some(p);

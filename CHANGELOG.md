@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.0.5
+
+### Yeni
+
+- İndirme adasında uygulamanın logosuna basınca o uygulamanın indirmeleri açılır: tarayıcıda indirilenler, Steam'de indirmeler sayfası. qBittorrent öne gelir. Paneldeki logolar da aynı işi yapar.
+- Müzik adasına karışık çal ve tekrar düğmeleri eklenebilir: Ayarlar > Müzik ve sözler > Müzik adası.
+- Çubuk bir ekrandan elle çekilebilir: bir adaya sağ tıkla, "Çubuk bu ekrandan çekilsin"i seç. Videonun altındaki düğmeler açığa çıkar. Fareyi ekranın kenarına götürünce çubuk kısa süre görünür. Aynı menüden "Çubuk bu ekrana geri gelsin" deyince kalır.
+- İndirme yokken de saati çekince indirmelere dönülür ve o an aktif bir indirme olmadığı yazar.
+
+### Farklı
+
+- Yukarı aşağı ya da yana çekilen adalarda içerik fareyi izler. Bırakınca hangisine yakınsa o kalır, bırakmadan hiçbir şey değişmez. İndirmeler, ses çıkışı ve müzik adasında geçerlidir.
+- Şarkı çalarken ses açıp kısınca seviye yalnızca medya düğmelerinin yerinde görünür. Sözler, şarkı adı ve sanatçı kalır.
+- Müzik paneli, sözü olmayan bir şarkı gelince küçülmez.
+- Ekranla senkronda Govee çubuklarının renkleri daha canlı, parçalar birbirinden daha ayrıdır.
+
 ## 2.0.4
 
 ### Farklı

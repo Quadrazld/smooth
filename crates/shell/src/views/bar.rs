@@ -24,7 +24,10 @@ pub const ARROW: f32 = 22.0;
 /// The room for a line of a song in the pill.
 const LINE_W: f32 = 264.0;
 /// The pill of a song with words and every button there can be: what it always takes while the panel of the music is pinned.
-pub const PINNED_W: f32 = 8.0 + 30.0 + 10.0 + LINE_W + 12.0 + 26.0 + 6.0 + 4.0 * 26.0 + 24.0 + 8.0;
+const PINNED_W: f32 = 8.0 + 30.0 + 10.0 + LINE_W + 12.0 + 26.0 + 6.0 + 4.0 * 26.0 + 24.0 + 8.0;
+pub fn pinned_width(st: &State) -> f32 {
+    PINNED_W + if st.cfg.home.mixes { 2.0 * 26.0 } else { 0.0 }
+}
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -264,6 +267,7 @@ fn whole(st: &State, monitor: isize, i: Island) -> Option<(String, Act)> {
         Island::Timer => st.timer.as_ref().map(|t| (t.name().into(), Act::Toggle(What::Widget(i)))),
         Island::Gpu => w("Ekran kartı"),
         // A single file that has arrived is opened right away; otherwise there is the list.
+        Island::Downloads if st.fetch().is_none() => Some((NO_DOWNLOADS.into(), Act::Toggle(What::Widget(i)))),
         Island::Downloads => st.fetch().map(|x| (x.name(), if x.done && st.fetched().count() == 1 { Act::Fetched(x.path.clone()) } else { Act::Toggle(What::Widget(i)) })),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
@@ -394,6 +398,20 @@ pub fn fetch_logo(ui: &Ui, st: &State, source: smooth_core::clients::Source, fro
         None => ui.p.icon(g::DOWNLOAD, r, r.h * 0.8, ui.c.accent),
     }
 }
+/// The same as something to press: it leads to that program.
+pub fn fetch_door(ui: &mut Ui, st: &State, source: smooth_core::clients::Source, from: Option<&str>, r: Rect) {
+    use smooth_core::clients::Source;
+    fetch_logo(ui, st, source, from, r);
+    if st.fetch_app(source, from).is_none() && source != Source::Steam {
+        return;
+    }
+    let label = match source {
+        Source::Folder => "Tarayıcının indirmelerini aç",
+        Source::Steam => "Steam'in indirmelerini aç",
+        Source::Qbit => "qBittorrent'i aç",
+    };
+    ui.spot(rect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0), label, 9.0, Act::FetchApp(source, from.map(str::to_owned))).tip = Some(label.into());
+}
 /// The part of a download that is there, as colour that fills the shape from the left.
 pub fn fill(ui: &mut Ui, r: Rect, round: f32, part: f32) {
     ui.p.clip(rect(r.x, r.y, r.w * part, r.h));
@@ -412,16 +430,45 @@ pub fn fetch_buttons(x: &Fetch) -> Vec<(char, &'static str, Act)> {
         Source::Qbit if x.stops => vec![(g::PAUSE, "Duraklat", Act::FetchPause(x.id.clone(), true))],
         Source::Qbit => vec![(g::FOLDER, "Klasörde göster", Act::Reveal(x.path.clone()))],
         // Steam lets nobody else stop it.
-        Source::Steam => vec![(g::OPEN, "Steam'de aç", Act::Url("steam://open/downloads".into()))],
+        Source::Steam => vec![(g::OPEN, "Steam'de aç", Act::Url(crate::state::STEAM_DOWNLOADS.into()))],
         // Nobody but the browser can go on with it, so all there is to do is not to see it.
         Source::Folder if x.paused => vec![(g::CLOSE, "Adadan kaldır", Act::Unfetch(x.path.clone()))],
         Source::Folder => vec![],
     }
 }
+const NO_DOWNLOADS: &str = "Şu an aktif bir indirme yok";
+/// The place of the clock was turned to downloads, and there are none.
+fn no_downloads(f: &mut Flow, all: f32) {
+    let (c, sh) = (f.c, f.sh);
+    let wide = |s: &str, size| sh.measure(s, size, 600, None).0.ceil() + 1.0;
+    let one = wide(NO_DOWNLOADS, 13.0);
+    let two = wide("bir indirme yok", 11.5);
+    // The sign goes first where there is little room, the words never.
+    let sign = if all >= two + 22.0 + 8.0 + 28.0 { 30.0 } else { 0.0 };
+    let whole = one + sign + 28.0 <= all;
+    let w = if whole { one } else { two.min(all - 12.0) };
+    f.gap(((all - sign - w) / 2.0).floor());
+    if sign > 0.0 {
+        f.add(22.0, |ui, r| ui.p.icon(g::DOWNLOAD, r, 17.0, c.dim));
+        f.gap(8.0);
+    }
+    f.add(w, |ui, r| {
+        if whole {
+            return ui.text(NO_DOWNLOADS, r, 13.0, 600, c.text);
+        }
+        ui.center("Şu an aktif", rect(r.x, r.y + 4.0, r.w, 16.0), 11.5, 600, c.text);
+        ui.center("bir indirme yok", rect(r.x, r.y + 20.0, r.w, 16.0), 11.5, 600, c.dim);
+    });
+}
 /// Without a download the island has no width and is not there. `room`: in the place of another island, which keeps its width.
 fn downloads(f: &mut Flow, st: &State, room: Option<f32>) {
-    let Some(x) = st.fetch() else { return };
     let c = f.c;
+    let Some(x) = st.fetch() else {
+        if let Some(all) = room {
+            no_downloads(f, all);
+        }
+        return;
+    };
     if let Some(p) = st.fetched_part(x) {
         f.add(0.0, |ui, _| {
             let a = ui.p.area();
@@ -431,7 +478,7 @@ fn downloads(f: &mut Flow, st: &State, room: Option<f32>) {
     f.gap(9.0);
     f.add(22.0, |ui, r| {
         let r = r.center(22.0, 22.0);
-        fetch_logo(ui, st, x.source, x.from.as_deref(), r);
+        fetch_door(ui, st, x.source, x.from.as_deref(), r);
         // How it stands with it, in the corner of the picture.
         if !x.runs() {
             let (sign, col) = if x.done { (g::CHECK, c.good) } else { (g::PAUSE, c.warn) };
@@ -1564,6 +1611,43 @@ fn message(f: &mut Flow, st: &State, apart: bool) {
     f.gap(12.0);
 }
 
+/// What is made louder or quieter: the player alone, by its file, or everything; and how loud it is.
+fn loud(st: &State) -> (Option<&str>, f32) {
+    let one = st.volume_of.as_ref().and_then(|e| match st.aeri_volume().zip(st.player_file()) {
+        Some((v, file)) if e == smooth_core::song::AERI => Some((file, v)),
+        _ => st.sound.sessions.iter().find(|s| s.exe == *e).map(|s| (s.exe.as_str(), if s.muted { 0.0 } else { s.volume })),
+    });
+    match one {
+        Some((exe, v)) => (Some(exe), v),
+        None => (None, if st.sound.muted { 0.0 } else { st.sound.volume }),
+    }
+}
+/// So much room the volume needs at least beside a song.
+const LOUD: f32 = 58.0;
+/// The volume in so much room as the buttons of the player had. With enough of it there is a line that shows it, too.
+fn loudness(f: &mut Flow, st: &State, room: f32) {
+    let (c, (one, v)) = (f.c, loud(st));
+    let digits = f.sh.measure("100%", 12.5, 600, None).0.ceil() + 1.0;
+    f.add(room, |ui, mut r| {
+        let line = room - 18.0 - digits - 18.0;
+        if line < 20.0 {
+            r = r.center((18.0 + 4.0 + digits).min(room), r.h);
+        } else {
+            r.cut_right(4.0);
+        }
+        let sign = r.cut_left(18.0);
+        match one {
+            Some(exe) => ui.picture(&IconRef::App(exe.into()), sign.center(18.0, 18.0)),
+            None => ui.p.icon(volume_glyph(st), sign, 15.0, c.text),
+        }
+        ui.right(&percent(v), r.cut_right(digits), 12.5, 600, c.text);
+        if line >= 20.0 {
+            let b = rect(r.x + 7.0, r.cy() - 3.0, line, 6.0);
+            ui.p.fill(b, 3.0, c.track);
+            ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+        }
+    });
+}
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     match st.pill() {
@@ -1665,9 +1749,11 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             let turns = steady || st.pinned || t.can_prev || t.can_next;
             let takes = |there: bool| turns && (there || !web);
             let heart = st.aeri_volume().is_some();
+            let (shuffle, repeat) = if st.cfg.home.mixes { st.order() } else { (None, None) };
             // While it is pinned the text has the room of the buttons that are not there.
             let shown = if st.pinned {
-                let missing = [!takes(t.can_prev), !takes(t.can_next), !heart].into_iter().filter(|m| *m).count();
+                let mixes = st.cfg.home.mixes;
+                let missing = [!takes(t.can_prev), !takes(t.can_next), !heart, mixes && shuffle.is_none(), mixes && repeat.is_none()].into_iter().filter(|m| *m).count();
                 LINE_W + 26.0 * missing as f32 + if t.sources > 1 { 0.0 } else { 24.0 }
             } else {
                 shown
@@ -1734,6 +1820,15 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             });
             f.gap(12.0);
             let song = peeked.as_ref().and_then(|p| p.2);
+            let keys = [takes(t.can_prev), true, takes(t.can_next), heart, shuffle.is_some(), repeat.is_some()].into_iter().filter(|k| *k).count();
+            let keys = 26.0 * keys as f32 + if t.sources > 1 { 24.0 } else { 0.0 };
+            // While it is made louder or quieter that takes the place of the buttons, and the words stay.
+            let loud = st.volume_until.is_some_and(|t| t > std::time::Instant::now());
+            if loud && keys < LOUD {
+                // The only button has too little room for it.
+                loudness(f, st, keys + 32.0);
+                return f.gap(8.0);
+            }
             f.add(26.0, |ui, r| {
                 let own = || st.cover.as_ref().map(|c| c.2).filter(|_| st.cfg.look.album_colour);
                 let colors = song.and_then(|s| song_colors(st, s)).or_else(own).map_or_else(|| vec![st.pal.accent], worn);
@@ -1747,6 +1842,13 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 }
             });
             f.gap(6.0);
+            if loud {
+                loudness(f, st, keys);
+                return f.gap(8.0);
+            }
+            if let Some(on) = shuffle {
+                f.add(26.0, |ui, r| super::home::order_key(ui, r.center(26.0, 30.0), g::SHUFFLE, on, "Karışık çal", Act::Shuffle));
+            }
             let mut key = |glyph, label, cmd, there| {
                 f.add(26.0, |ui, r| {
                     if there {
@@ -1761,6 +1863,10 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             key(glyph, label, Cmd::Toggle, true);
             if takes(t.can_next) {
                 key(g::NEXT, tr("Next"), Cmd::Next, t.can_next);
+            }
+            if let Some(now) = repeat {
+                let (glyph, label) = super::home::repeats(now);
+                f.add(26.0, |ui, r| super::home::order_key(ui, r.center(26.0, 30.0), glyph, now != smooth_core::aeri::Repeat::Off, label, Act::Repeat(now.turned())));
             }
             // Aeri and Windows name the next song at different moments; the pill does not move for that.
             if heart {
@@ -1801,23 +1907,14 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             f.gap(20.0);
         }
         Pill::Volume => {
-            // The player alone, with its picture; or everything.
-            let one = st.volume_of.as_ref().and_then(|e| match st.aeri_volume().zip(st.player_file()) {
-                Some((v, file)) if e == smooth_core::song::AERI => Some((file, v)),
-                _ => st.sound.sessions.iter().find(|s| s.exe == *e).map(|s| (s.exe.as_str(), if s.muted { 0.0 } else { s.volume })),
-            });
-            let v = match one {
-                Some((_, v)) => v,
-                None if st.sound.muted => 0.0,
-                None => st.sound.volume,
-            };
+            let (one, v) = loud(st);
             let digits = f.sh.measure("100%", 13.0, 600, None).0.max(f.sh.measure(&percent(v), 13.0, 600, None).0).ceil() + 1.0;
             let rest = 16.0 + if one.is_some() { 22.0 } else { 18.0 } + 12.0 + 12.0 + digits + 16.0;
             // As wide as what was there when the wheel began.
             let bar = st.wide_on(ctx.monitor).map_or(130.0, |w| (w - rest).max(70.0));
             f.gap(16.0);
             match one {
-                Some((exe, _)) => f.add(22.0, |ui, r| ui.picture(&IconRef::App(exe.into()), r.center(22.0, 22.0))),
+                Some(exe) => f.add(22.0, |ui, r| ui.picture(&IconRef::App(exe.into()), r.center(22.0, 22.0))),
                 None => f.icon(volume_glyph(st), 16.0, c.text),
             }
             f.gap(12.0);

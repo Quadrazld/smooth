@@ -57,7 +57,7 @@ fn also(p: Page) -> &'static str {
         Page::Search => "kısayol tuş klavye alt tab windows",
         Page::Alerts => "rahatsız etme sessiz bildirim sesi ses yükseklik saat adası indirme steam qbittorrent torrent",
         Page::Home => "zamanlayıcı odak pano yapılacaklar",
-        Page::Music => "şarkı spotify aeri apple music lyrics romanization türkçe okunuş",
+        Page::Music => "şarkı spotify aeri apple music lyrics romanization türkçe okunuş karışık çal tekrar döngü shuffle repeat",
         Page::Feeds => "hava durumu şehir takvim ödeme github",
         Page::Ai => "claude codex limit",
         Page::Phone => "iphone kumanda kestirme shortcut anahtar",
@@ -773,6 +773,8 @@ fn rows(l: &mut List, p: Page) {
                 }
                 l.note("Başka bir uygulama, içinde bir şey çalarken bu listeye gelir. Sözler bu bilgisayarda saklanır, aynı şarkı bir daha sorulmaz.");
             }
+            l.section("Müzik adası");
+            l.toggle("Karışık çal ve tekrar düğmeleri", "Çubuktaki müzik adasında, şarkı değiştirme düğmelerinin iki yanında", cfg.home.mixes, |c| c.home.mixes ^= true);
             l.section("Aeri");
             l.toggle("Aeri bağlantısı", "Oynatıcıda beğeni düğmesi ve Aeri'nin kendi sesi", cfg.home.aeri, |c| c.home.aeri ^= true);
             if cfg.home.aeri {

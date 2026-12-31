@@ -288,7 +288,7 @@ impl App {
                 match note {
                     Some(notify::Note { click: Some(Click::Open(l)), .. }) => self.act(Act::Url(l), at),
                     Some(n) if n.click.is_some() && !n.aumid.is_empty() => self.hand_over(&n),
-                    Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
+                    Some(n) if !n.aumid.is_empty() => _ = self.show(&self.st.sender(&n)),
                     _ => {}
                 }
             }
@@ -645,6 +645,17 @@ impl App {
                 Ok(p) => self.act(Act::Url(p.to_string_lossy().into_owned()), at),
                 Err(_) => self.say("Talimat dosyası yazılamadı", "Diskte yer olup olmadığına bak"),
             },
+            Act::FetchApp(source, from) => {
+                use smooth_core::clients::Source;
+                if source == Source::Steam {
+                    return self.act(Act::Url(STEAM_DOWNLOADS.into()), at);
+                }
+                let Some(id) = self.st.fetch_app(source, from.as_deref()) else { return };
+                self.close(false);
+                if let (Some(w), Source::Folder) = (self.show(&id), source) {
+                    self.show_downloads(w);
+                }
+            }
             Act::FetchFold(group) => {
                 self.st.fetch_folds = None;
                 if !self.st.fetch_shut.remove(&group) {
@@ -658,6 +669,20 @@ impl App {
                     }
                 }
                 self.dirty |= topic::TIMER;
+            }
+            Act::PutOff(monitor) => {
+                self.close(false);
+                let off = &mut self.st.put_off;
+                let gone = off.contains(&monitor);
+                off.retain(|m| *m != monitor && self.screens.iter().any(|s| s.m.id == *m));
+                if !gone {
+                    off.push(monitor);
+                    // Also from under the pointer, which is still there.
+                    self.revealed = None;
+                }
+                self.reserve();
+                self.aside();
+                self.dirty |= topic::VIEW;
             }
             Act::LeaveScreen(monitor, i) => {
                 let screen = self.st.screen_of(monitor);
@@ -826,15 +851,18 @@ impl App {
             }
         });
     }
-    pub fn show(&mut self, id: &str) {
+    /// The window that comes, if it has one already.
+    pub fn show(&mut self, id: &str) -> Option<isize> {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
-            return self.launch(id.to_string(), false);
+            self.launch(id.to_string(), false);
+            return None;
         };
         self.make_way();
         self.poke(id, Poke::Hop(STEP));
         self.forward(w);
+        Some(w)
     }
     /// To the front, on the screen it was on.
     pub fn forward(&self, h: isize) {

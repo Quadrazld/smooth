@@ -329,13 +329,20 @@ fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
 }
 /// Press Ctrl+V for the user.
 pub fn paste() {
+    with_ctrl(VK_V);
+}
+/// Ctrl+J: every browser shows its downloads then, and a page of its own that is open already comes forward.
+pub fn downloads() {
+    with_ctrl(VK_J);
+}
+fn with_ctrl(k: VIRTUAL_KEY) {
     unsafe {
-        SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
+        SendInput(&[press(VK_CONTROL, false), press(k, false), press(k, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
-/// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
+/// Is something held down that would turn these into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
-    [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+    [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V, VK_J].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {

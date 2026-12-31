@@ -186,6 +186,21 @@ pub fn peeks(old: &Key, new: &Key) -> Option<(i32, i32)> {
     (a.1 == b.1 && a.0 != b.0).then(|| (0, b.0 - a.0))
 }
 
+/// How far the belt is held away from the page on show, by a hand that has not let go yet: in pages, aside and down.
+pub fn lag(st: &State, monitor: isize, w: &What) -> Option<(f32, f32)> {
+    use smooth_core::config::Island as I;
+    match w {
+        What::Island(I::Pill) if st.pill() == Pill::Media => st.peek.and_then(|p| p.lag()).map(|l| (0.0, l)),
+        What::Island(i) if st.tells(monitor, *i) => None,
+        What::Island(i @ (I::Clock | I::Status | I::Downloads)) => {
+            let outlet = st.outlet_turn.lag().filter(|_| *i == I::Status && st.cfg.bar.outputs).map(|l| (0.0, l));
+            let shares = *i == I::Downloads || st.fetch_host(monitor) == Some(*i);
+            outlet.or_else(|| st.fetch_turn.lag().filter(|_| shares).map(|l| if st.fetch_aside { (l, 0.0) } else { (0.0, l) }))
+        }
+        _ => None,
+    }
+}
+
 pub fn key(st: &State, monitor: isize, w: &What) -> Key {
     use smooth_core::config::Island as I;
     let turns = |what: &dyn std::fmt::Debug| format!("f\n{}\n{}\n{what:?}", st.fetch_turn.by, if st.fetch_aside { "aside" } else { "" });
@@ -372,6 +387,20 @@ mod tests {
         assert_eq!((peeks(&was, &next), peeks(&next, &was)), (Some((0, 1)), Some((0, -1))));
         (st.fetch_aside, st.fetch_turn) = (true, Default::default());
         assert_eq!(peeks(&next, &key(&st, 0, &w)), Some((-1, 0)));
+    }
+    #[test]
+    fn a_hand_holds_the_belt_between_two_pages() {
+        use smooth_core::{config::Island, queue::Peek};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let w = What::Island(Island::Downloads);
+        let was = key(&st, 0, &w);
+        st.fetch_turn.begin(Peek::END, false);
+        st.fetch_turn.pull(10.0, 9, 9);
+        // The next page is there, but only a quarter of it, and the song in the pill has nothing to do with it.
+        assert_eq!((peeks(&was, &key(&st, 0, &w)), lag(&st, 0, &w), lag(&st, 0, &What::Island(Island::Pill))), (Some((0, 1)), Some((0.0, -0.75)), None));
+        st.fetch_turn.end();
+        assert!(key(&st, 0, &w).shell == was.shell && lag(&st, 0, &w).is_none());
     }
     #[test]
     fn outputs_pass_by_and_the_status_comes_back() {
