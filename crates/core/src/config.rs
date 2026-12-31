@@ -26,6 +26,10 @@ choice!(
     LitBy { Main, Other }
 );
 choice!(
+    /// What a pair of bars on one cable shows of the screen: one colour, its two sides, or those the other way round.
+    Bars { One, Sides, Swapped }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -690,6 +694,8 @@ pub struct GoveeCfg {
     pub on: bool,
     /// Where they are, as typed, if they are not found by themselves; `govee::addresses` reads it.
     pub addresses: String,
+    /// While they go with the screen.
+    pub bars: Bars,
 }
 
 /// What a phone at home may do here. The key is not in this file.
@@ -784,6 +790,28 @@ impl LightsCfg {
         } else {
             &self.dial
         }
+    }
+    /// The lights that go with the screen, and the ids of their cards: those of the button on the bar, and all that the user has put
+    /// together with one of them. Otherwise a lamp of Govee would stay behind when its button is still that of the room of Hue.
+    pub fn synced<'a>(&self, groups: impl Iterator<Item = &'a crate::hue::Group> + Clone) -> (Vec<crate::hue::Light>, Vec<String>) {
+        use crate::hue::{singles, ALL};
+        let id = self.dialled();
+        let own = self.merged.iter().find(|m| m.id == id);
+        let mut lights: Vec<_> = match own {
+            Some(m) => m.group(groups.clone()).map_or(vec![], |g| g.lights),
+            None => singles(groups.clone().filter(|g| id == ALL || g.id == id)).into_iter().map(|s| s.1).collect(),
+        };
+        let mut cards = vec![id.to_string()];
+        // Only what was put together with these, not in turn what was put together with that.
+        let first: Vec<String> = lights.iter().map(|l| l.id.clone()).collect();
+        for m in self.merged.iter().filter(|m| m.id != id && m.of.iter().any(|x| first.contains(x))) {
+            let more: Vec<_> = m.group(groups.clone()).map_or(vec![], |g| g.lights).into_iter().filter(|l| !lights.iter().any(|x| x.id == l.id)).collect();
+            if !more.is_empty() {
+                cards.push(m.id.clone());
+                lights.extend(more);
+            }
+        }
+        (lights, cards)
     }
     pub fn first(&mut self, id: &str) {
         if let Some(n) = self.cards.iter().position(|c| c.id == id) {
@@ -1459,6 +1487,28 @@ mod tests {
         assert_eq!([l.place("b"), l.place("all"), l.place("a"), l.place("x")], [Some(0), Some(1), None, Some(usize::MAX)]);
         (0..100).for_each(|n| l.learn([(n.to_string().as_str(), "x")].into_iter()));
         assert_eq!(l.cards.len(), 64);
+    }
+    #[test]
+    fn what_was_put_together_goes_with_the_screen_together() {
+        use crate::hue::{Group, Light, Merged};
+        let light = |id: &str| Light { id: id.into(), there: true, ..Default::default() };
+        let room = |id: &str, of: &[&str]| Group { id: id.into(), lights: of.iter().map(|l| light(l)).collect(), ..Default::default() };
+        // Two rooms of Hue, and two lamps of Govee, which are groups without lights.
+        let all = [room("pc", &["h1", "h2", "h3"]), room("hall", &["h4"]), room("g1", &[]), room("g2", &[])];
+        let ids = |l: &LightsCfg| l.synced(all.iter()).0.into_iter().map(|l| l.id).collect::<Vec<_>>();
+        let mut l = LightsCfg { dial: "pc".into(), ..Default::default() };
+        assert_eq!(ids(&l), ["h1", "h2", "h3"]);
+        // Not the whole room, so the button stays with the room.
+        l.merge(Merged { name: "Masa".into(), of: ["h1", "h2", "g1"].map(String::from).into(), ..Default::default() });
+        assert_eq!(l.dialled(), "pc");
+        assert_eq!(ids(&l), ["h1", "h2", "h3", "g1"]);
+        assert_eq!(l.synced(all.iter()).1, ["pc", "merged-1"]);
+        l.dial = "merged-1".into();
+        assert_eq!(ids(&l), ["h1", "h2", "g1"]);
+        l.dial = "hall".into();
+        assert_eq!((ids(&l), l.synced(all.iter()).1.len()), (vec!["h4".to_string()], 1));
+        l.dial.clear();
+        assert_eq!((ids(&l).len(), l.synced(all.iter()).1), (6, vec![crate::hue::ALL.to_string()]));
     }
     #[test]
     fn lights_are_put_together_and_apart() {

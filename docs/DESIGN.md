@@ -471,11 +471,12 @@ them equally bright and lights those that are off. Zones are left out, as their 
 Lights can be put together under a name (`hue::Merged` in `LightsCfg`), whoever made them. That too is no group anywhere: it is worked out from the lights each time (`Merged::group`), and every light is told by itself, never its room,
 because a level still waiting for one lamp could otherwise light it again after the room was switched off. A room that is all in it has no card of its own.
 
-Lights can go with a screen (`core/ambient.rs`, `platform/ambient.rs`), those of the button on the bar, and only while somebody has switched that on; it is never on after a start. Windows hands over each new picture of the desktop (desktop duplication),
+Lights can go with a screen (`core/ambient.rs`, `platform/ambient.rs`), those of the button on the bar with all that was put together with one of them (`LightsCfg::synced`), and only while somebody has switched that on; it is never on after a start. Windows hands over each new picture of the desktop (desktop duplication),
 the graphics card makes it at most 64 dots wide, and one colour and one level for each light are all that is left of it. A screen that stands still wakes nobody.
 Lights of Hue in an entertainment area of the Hue app take 25 colours a second (`hue::Stream`), each from the part of the picture where the area says it is. That line is DTLS with a shared key, which Windows does not offer to programs, so `platform/dtls.rs` does the
 little that is needed out of the ciphers Windows has; it was tried against OpenSSL. The key for it comes with being introduced, and was thrown away before 2.0. The bridge listens to nobody else for these lights until they are let go, so what they had comes back only after `Seen::Over`.
 Without that key or an area they go the way of everything else, ten orders a second for all lamps together (`Queue::left`). Govee gets ten colours a second for each lamp, in one order, as colour and brightness apart make it flicker.
+Two bars of Govee on one cable are one lamp in the network. They can take a colour for each part by a way that is not in Govee's papers, made for the program of Razer (`govee::Pairs`), so it is off until chosen; which bar comes first they do not tell, hence the choice to swap them. After a minute without a word they go back by themselves, so they are told again every ten seconds.
 The level each lamp had is the most it gets. What it had before is given back at the end, also when Smooth is closed.
 
 A lamp that can change its colour has a dot in its row, and a click on it opens one line of eight (`core::tint::CHOICE`): four whites of a home and four colours. Only what the lamp can show is there. The bridge is told lamp by

@@ -108,6 +108,8 @@ pub enum Change {
     Tint(Tint, bool),
     /// Colour and level at once, for lights that go with a screen, where the next one is never far.
     Show([u8; 3], f32, bool),
+    /// The same for a pair of bars that is one lamp, the first bar and the second; `None` when that is over (`govee::Pairs`).
+    Sides(Option<[[u8; 3]; 2]>),
 }
 impl Target {
     pub fn path(&self) -> String {
@@ -132,20 +134,30 @@ pub fn percent(v: f32) -> f64 {
 impl Change {
     /// Of two such changes only the later counts.
     fn over(&self, old: &Change) -> bool {
-        matches!(
-            (old, self),
-            (_, Change::On(_)) | (Change::Show(..), _) | (Change::Level(..) | Change::Tint(..), Change::Show(..)) | (Change::Level(..), Change::Level(..)) | (Change::Tint(..), Change::Tint(..))
-        )
+        // The end of it has to be heard whatever comes next.
+        if matches!(old, Change::Sides(None)) {
+            return false;
+        }
+        if old.shows() || self.shows() && matches!(old, Change::Level(..) | Change::Tint(..)) {
+            return true;
+        }
+        matches!((old, self), (_, Change::On(_)) | (Change::Level(..), Change::Level(..)) | (Change::Tint(..), Change::Tint(..)))
+    }
+    /// One of those that go with a screen.
+    fn shows(&self) -> bool {
+        matches!(self, Change::Show(..) | Change::Sides(Some(_)))
     }
     fn lit(&mut self) -> Option<&mut bool> {
         match self {
             Change::Level(_, lit) | Change::Tint(_, lit) | Change::Show(_, _, lit) => Some(lit),
-            Change::On(_) => None,
+            Change::On(_) | Change::Sides(_) => None,
         }
     }
     pub fn body(&self) -> String {
         match self {
             Change::On(on) => json!({ "on": { "on": on } }),
+            // The bridge has no such lamps.
+            Change::Sides(_) => json!({}),
             Change::Level(v, false) => json!({ "dimming": { "brightness": percent(*v) } }),
             Change::Level(v, true) => json!({ "on": { "on": true }, "dimming": { "brightness": percent(*v) } }),
             Change::Show(c, level, lit) => {
@@ -175,13 +187,15 @@ impl Change {
 #[derive(Default)]
 pub struct Queue {
     waiting: Vec<(Target, Change)>,
-    sent: Vec<(Target, Instant)>,
+    sent: Vec<(Target, Instant, bool)>,
 }
 impl Queue {
     pub fn push(&mut self, t: Target, c: Change) {
         let mut c = c;
         self.waiting.retain_mut(|(x, old)| {
-            let over = *x == t && c.over(old);
+            // Govee is told how bright and which colour apart, so the one does not stand for the other.
+            let apart = matches!((&t, &*old), (Target::Group(_), Change::Level(..))) && c.shows();
+            let over = *x == t && c.over(old) && !apart;
             // What was to light it was never sent.
             if over && old.lit().is_some_and(|l| *l) {
                 if let Some(lit) = c.lit() {
@@ -203,10 +217,10 @@ impl Queue {
                 let busy = self.sent.iter().filter(|s| now.saturating_duration_since(s.1) < Duration::from_secs(2)).count() as u64;
                 Duration::from_millis((busy * 110).clamp(150, 1500))
             }
-            Change::Show(..) => Duration::from_millis(80),
+            Change::Show(..) | Change::Sides(Some(_)) => Duration::from_millis(80),
             _ => return Duration::ZERO,
         };
-        self.sent.iter().find(|s| s.0 == *t).map_or(Duration::ZERO, |s| (s.1 + gap).saturating_duration_since(now))
+        self.sent.iter().find(|s| s.0 == *t && s.2 == c.shows()).map_or(Duration::ZERO, |s| (s.1 + gap).saturating_duration_since(now))
     }
     /// How long until something may be sent.
     pub fn wait(&self, now: Instant) -> Option<Duration> {
@@ -215,8 +229,8 @@ impl Queue {
     pub fn next(&mut self, now: Instant) -> Option<(Target, Change)> {
         let i = self.waiting.iter().position(|(t, c)| self.left(t, c, now).is_zero())?;
         let (t, c) = self.waiting.remove(i);
-        self.sent.retain(|s| s.0 != t);
-        self.sent.push((t.clone(), now));
+        self.sent.retain(|s| s.0 != t || s.2 != c.shows());
+        self.sent.push((t.clone(), now, c.shows()));
         Some((t, c))
     }
     /// The bridge was too busy: later, unless something newer has come since.
@@ -367,7 +381,7 @@ impl Home {
             Change::Level(v, _) => (*on, *level) = (true, level.map(|_| v)),
             Change::Tint(t, _) => (*on, *tint) = (true, Some(t)),
             // What it had before stays known, as it comes back to that.
-            Change::Show(..) => {}
+            Change::Show(..) | Change::Sides(_) => {}
         };
         match t {
             Target::Group(id) => {
@@ -551,7 +565,7 @@ impl Merged {
             Change::Level(v, _) if l.level.is_some() => Some(Change::Level(v, !l.on)),
             Change::Level(..) => (!l.on).then_some(Change::On(true)),
             Change::Tint(t, _) => l.can.show(t).then_some(Change::Tint(t, !l.on)),
-            Change::Show(..) => l.can.color.then_some(c),
+            Change::Show(..) | Change::Sides(_) => l.can.color.then_some(c),
         };
         let lights = self.group(groups.clone()).map_or(vec![], |g| g.lights);
         lights.iter().filter(|l| l.there).filter_map(|l| Some((target(groups.clone(), &l.id), own(l)?))).collect()
@@ -586,7 +600,7 @@ pub fn each<'a>(groups: impl Iterator<Item = &'a Group>, c: Change) -> Vec<(Targ
         return parts(groups).into_iter().flat_map(|g| paint(g, t)).collect();
     }
     let own = |g: &Group| match c {
-        Change::On(_) | Change::Tint(..) | Change::Show(..) => Some(c),
+        Change::On(_) | Change::Tint(..) | Change::Show(..) | Change::Sides(_) => Some(c),
         Change::Level(v, _) if g.level.is_some() => Some(Change::Level(v, !g.on)),
         Change::Level(..) => (!g.on).then_some(Change::On(true)),
     };
@@ -957,6 +971,18 @@ mod tests {
         assert_eq!(c, Change::Show([0, 0, 255], 1.0, true), "it still has to be lit");
         let v: Value = serde_json::from_str(&c.body()).unwrap();
         assert_eq!((v["dimming"]["brightness"].as_f64(), v["on"]["on"].as_bool(), v["dynamics"]["duration"].as_u64()), (Some(100.0), Some(true), Some(300)));
+        let sides = Change::Sides(Some([[1; 3], [2; 3]]));
+        let mut two = Queue::default();
+        // Dimmed by hand while the colours keep coming.
+        let group = Target::Group("g".into());
+        two.push(group.clone(), sides);
+        assert_eq!(two.next(now).unwrap().1, sides);
+        two.push(group.clone(), Change::Level(0.3, false));
+        two.push(group.clone(), sides);
+        assert_eq!(two.next(now + Duration::from_millis(10)).unwrap().1, Change::Level(0.3, false));
+        assert_eq!(two.rest().len(), 1);
+        [sides, sides, Change::Sides(None), Change::Level(0.4, false)].into_iter().for_each(|c| two.push(t.clone(), c));
+        assert_eq!(two.rest(), [(t.clone(), Change::Sides(None)), (t.clone(), Change::Level(0.4, false))], "the end of it is not lost");
         q.push(t.clone(), Change::Show([9, 9, 9], 0.2, false));
         assert_eq!(q.next(now), None, "not so fast");
         // At the end it gets back what it had, and nothing of the screen comes after that.

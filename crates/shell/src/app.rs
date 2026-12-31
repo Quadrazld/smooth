@@ -54,6 +54,12 @@ struct Synced {
     /// It hears its colours from the eye itself.
     quick: bool,
 }
+impl Synced {
+    /// Two bars that are one lamp.
+    fn pair(&self) -> bool {
+        matches!(self.to, smooth_core::hue::Target::Group(_)) && smooth_core::govee::pair(&self.was.name).is_some()
+    }
+}
 
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1200,7 +1206,7 @@ impl App {
         }
         self.hue_turned.retain(|x| x.0 != t);
         self.hue_turned.push((t, Instant::now()));
-        if !matches!(c, smooth_core::hue::Change::Show(..)) {
+        if !matches!(c, smooth_core::hue::Change::Show(..) | smooth_core::hue::Change::Sides(_)) {
             self.dirty |= topic::LAMPS;
         }
     }
@@ -1230,7 +1236,7 @@ impl App {
         let secret = || store::read_kept(&file(HUE_KEY)).and_then(|b| os::hue::unlock(&b));
         let quick = smooth_core::hue::Lan::read(&self.st.cfg.hue.address).filter(|_| !lights.is_empty()).zip(secret()).map(|(at, secret)| os::ambient::Quick { at, secret, lights });
         self.sync = Some(Sync { lamps, eye: Some(os::ambient::open(main, quick, move |s| link.send(Msg::Seen(n, s)))), then: vec![] });
-        self.st.lamps.sync = Some(self.st.cfg.lights.dialled().into());
+        self.st.lamps.sync = Some(self.st.cfg.lights.synced(self.st.lamps.groups()).1);
         self.dirty |= topic::LAMPS;
     }
     fn seen(&mut self, s: os::ambient::Seen) {
@@ -1241,10 +1247,19 @@ impl App {
         match s {
             Seen::Over => self.give_back(),
             _ if sync.eye.is_none() => {}
-            Seen::Shade(s) => {
+            Seen::Shade([s, left, right]) => {
+                use smooth_core::config::Bars;
+                // On those that are known the right one comes first; whoever has them the other way round says so.
+                let two = [right, left].map(|s| s.dimmed(1.0).map(|v| (v * 255.0).round() as u8));
+                let two = match self.st.cfg.govee.bars {
+                    Bars::One => None,
+                    Bars::Sides => Some(two),
+                    Bars::Swapped => Some([two[1], two[0]]),
+                };
+                let two = |l: &Synced| two.filter(|_| l.pair());
                 // A lamp of Govee keeps the brightness it has, and is only told a darker colour.
                 let level = |l: &Synced| if matches!(l.to, Target::Light(_)) { (s.level * l.top).max(0.01) } else { s.level };
-                let all: Vec<_> = sync.lamps.iter().filter(|l| !l.quick).map(|l| (l.to.clone(), Change::Show(s.bytes(), level(l), false))).collect();
+                let all: Vec<_> = sync.lamps.iter().filter(|l| !l.quick).map(|l| (l.to.clone(), two(l).map_or(Change::Show(s.bytes(), level(l), false), |c| Change::Sides(Some(c))))).collect();
                 all.into_iter().for_each(|(t, c)| self.tell_lamp(t, c));
             }
             Seen::Quick(Ok(ids)) => sync.lamps.iter_mut().for_each(|l| l.quick = matches!(l.to, Target::Light(_)) && ids.contains(&l.was.id)),
@@ -1301,6 +1316,9 @@ impl App {
         self.st.lamps.sync = None;
         self.dirty |= topic::LAMPS;
         for l in sync.lamps {
+            if l.pair() {
+                self.tell_lamp(l.to.clone(), Change::Sides(None));
+            }
             if let Some(t) = l.was.tint {
                 self.tell_lamp(l.to.clone(), Change::Tint(t, false));
             }

@@ -1006,6 +1006,13 @@ fn rows(l: &mut List, p: Page) {
             l.section("Ekranla senkron");
             l.row("Işıklar ekrandaki renklere uyar", "Işıklar panelindeki Senkronu başlat ile. Karttaki küçük lamba hangi ışıklar olduğunu seçer", 0.0);
             l.pick("Hangi ekran", "Değişiklik senkronu yeniden başlatınca geçerli olur", picks!(cfg.lights.screen, lights.screen; "Ana ekran" => LitBy::Main, "Öbür ekran" => LitBy::Other));
+            if cfg.govee.on {
+                l.pick(
+                    "İki çubuklu Govee",
+                    "H6056, H6046, H6047, H6048. Ters: yerleri değişir",
+                    picks!(cfg.govee.bars, govee.bars; "Tek renk" => Bars::One, "Sağ sol" => Bars::Sides, "Ters" => Bars::Swapped),
+                );
+            }
             l.note("Hue en hızlı eğlence alanıyla uyar: Hue uygulamasında bir alan olsun, köprüyü 2.0'dan önce eşleştirdiysen bağlantıyı kaldırıp yeniden eşleştir. Yoksa senkron yine çalışır, daha yavaş.");
             l.note("Ekranın görüntüsü bu bilgisayardan çıkmaz ve saklanmaz. Işıklara yalnızca tek bir renk ve parlaklık gider.");
             l.section("Birleştirilmiş ışıklar");

@@ -1,7 +1,7 @@
 //! The way to lights of Govee: small packets in the network at home. They answer to a port of ours that is always the same.
 use crate::util::reg_values;
 use crate::Post;
-use smooth_core::govee::{ask, orders, read, scan, stops, Lamps, LONGEST};
+use smooth_core::govee::{ask, read, scan, stops, Lamps, Pairs, LONGEST};
 use smooth_core::hue::{Change, Home, Lan, Queue, Target};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::os::windows::io::AsRawSocket;
@@ -166,19 +166,18 @@ fn serve(s: &UdpSocket, p: Ports, typed: Vec<Lan>, rx: &Receiver<Order>, post: &
     let to = |at: Lan, text: &str| {
         let _ = s.send_to(text.as_bytes(), (home(at, p), p.lamp));
     };
-    let change = |lamps: &Lamps, t: &Target, c: Change| {
-        if let Some(at) = lamps.at(match t {
-            Target::Group(id) | Target::Light(id) => id,
-        }) {
-            orders(c).iter().for_each(|o| to(at, o));
+    let change = |lamps: &Lamps, pairs: &mut Pairs, t: &Target, c: Change| {
+        let (Target::Group(id) | Target::Light(id)) = t;
+        if let Some(at) = lamps.at(id) {
+            pairs.orders(id, lamps.model(id), c, Instant::now()).iter().for_each(|o| to(at, o));
         }
     };
     let (mut lamps, mut queue, mut told) = (Lamps::new(typed), Queue::default(), None);
-    let mut looked = false;
+    let (mut looked, mut pairs) = (false, Pairs::default());
     let (mut again, mut look, mut scans) = (Instant::now(), Instant::now() + LOOK, 0);
     loop {
         let now = Instant::now();
-        let next = queue.wait(now).map_or(again.min(look), |w| (now + w).min(again).min(look));
+        let next = [queue.wait(now), pairs.wait(now)].into_iter().flatten().fold(again.min(look), |n, w| n.min(now + w));
         match rx.recv_timeout(next.saturating_duration_since(now)) {
             Ok(Order::Do(t, c)) => queue.push(t, c),
             Ok(Order::Packet(from, b)) => {
@@ -193,15 +192,21 @@ fn serve(s: &UdpSocket, p: Ports, typed: Vec<Lan>, rx: &Receiver<Order>, post: &
             }
             Ok(Order::Leave) | Err(RecvTimeoutError::Disconnected) => {
                 // What was last asked for still counts.
-                queue.rest().into_iter().for_each(|(t, c)| change(&lamps, &t, c));
+                queue.rest().into_iter().for_each(|(t, c)| change(&lamps, &mut pairs, &t, c));
+                for (id, o) in pairs.end() {
+                    lamps.at(&id).into_iter().for_each(|at| to(at, &o));
+                }
                 return;
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
         let now = Instant::now();
         if let Some((t, c)) = queue.next(now) {
-            change(&lamps, &t, c);
+            change(&lamps, &mut pairs, &t, c);
             look = now + SETTLE;
+        }
+        for (id, all) in pairs.again(now) {
+            lamps.at(&id).into_iter().for_each(|at| all.iter().for_each(|o| to(at, o)));
         }
         if now >= again {
             call(s, p, lamps.typed());
@@ -276,6 +281,27 @@ mod tests {
         let (_again, rx) = line(p);
         assert!(hear(&door).contains("scan"));
         assert!(rx.try_recv().is_err());
+    }
+    #[test]
+    fn two_bars_are_woken_and_let_go() {
+        let p = ports(34151);
+        let [door, lamp] = [p.scan, p.lamp].map(|n| UdpSocket::bind((Ipv4Addr::LOCALHOST, n)).unwrap());
+        for s in [&door, &lamp] {
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        }
+        let (l, rx) = line(p);
+        hear(&door);
+        door.send_to(br#"{"msg":{"cmd":"scan","data":{"device":"AA:BB","sku":"H6056"}}}"#, (Ipv4Addr::LOCALHOST, p.here)).unwrap();
+        hear(&lamp);
+        lamp.send_to(br#"{"msg":{"cmd":"devStatus","data":{"onOff":1,"brightness":30}}}"#, (Ipv4Addr::LOCALHOST, p.here)).unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        l.say(Target::Group("AA:BB".into()), Change::Sides(Some([[255, 0, 0], [0, 0, 255]])));
+        // Nothing but the questions how it is may come between.
+        let next = || std::iter::repeat_with(|| hear(&lamp)).find(|h| !h.contains("devStatus")).unwrap();
+        assert!(next().contains("uwABsQEK"));
+        assert!(next().contains("razer"));
+        drop(l);
+        assert!(next().contains("uwABsQAL"));
     }
     /// Nobody is at the address of the group, as behind a router that keeps the question to itself.
     #[test]

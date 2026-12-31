@@ -3,6 +3,7 @@
 use crate::hue::{percent, Change, Group, Home, Lan};
 use crate::tint::{Can, Tint};
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
 /// No answer is that long.
 pub const LONGEST: usize = 2048;
@@ -39,6 +40,77 @@ pub fn orders(c: Change) -> Vec<String> {
             let c = if c.iter().all(|x| *x < 3) { [3; 3] } else { c };
             lit.then(|| turn(true)).into_iter().chain([order("colorwc", Tint::Color(c).govee())]).collect()
         }
+        // Only `Pairs` knows how.
+        Change::Sides(_) => vec![],
+    }
+}
+
+/// How many parts the two bars have together, of models that are two bars on one cable. In the network they are one lamp, and they do
+/// not tell which bar comes first. `name` begins with the model (`Lamps::home`).
+pub fn pair(name: &str) -> Option<usize> {
+    match name.split(' ').next()? {
+        "H6046" | "H6047" | "H6048" => Some(20),
+        "H6056" => Some(6),
+        _ => None,
+    }
+}
+/// Not in their papers: what they take from the program of Razer, a colour for each part.
+fn parts(kind: u8, data: &[u8]) -> String {
+    // What counts for the length is the data alone.
+    let mut b = [&[0xbb][..], &(data.len() as u16).to_be_bytes(), &[kind], data].concat();
+    b.push(b.iter().fold(0, |x, b| x ^ b));
+    let mut text = crate::discord::base64url(&b).replace('-', "+").replace('_', "/");
+    while text.len() % 4 != 0 {
+        text.push('=');
+    }
+    order("razer", json!({ "pt": text }))
+}
+fn wake(on: bool) -> String {
+    parts(0xb1, &[u8::from(on)])
+}
+/// The pairs that are being told a colour for each bar. After a minute without one they go back to what they did before, also when Smooth
+/// is gone, so while the screen stands still they are told again.
+#[derive(Default)]
+pub struct Pairs(Vec<(String, String, Instant)>);
+const AGAIN: Duration = Duration::from_secs(10);
+impl Pairs {
+    pub fn orders(&mut self, id: &str, model: &str, c: Change, now: Instant) -> Vec<String> {
+        let known = self.0.iter().position(|p| p.0 == id);
+        match (c, pair(model)) {
+            (Change::Sides(Some(sides)), Some(n)) => {
+                let colours = sides.iter().flat_map(|c| c.repeat(n / 2));
+                let frame = parts(0xb0, &[0, n as u8].into_iter().chain(colours).collect::<Vec<_>>());
+                match known {
+                    Some(i) => {
+                        self.0[i].1 = frame.clone();
+                        vec![frame]
+                    }
+                    None => {
+                        self.0.push((id.into(), frame.clone(), now));
+                        vec![wake(true), frame]
+                    }
+                }
+            }
+            // How bright it is has nothing to do with it.
+            (Change::Level(..), _) => orders(c),
+            _ => known.map(|i| self.0.remove(i)).map(|_| wake(false)).into_iter().chain(orders(c)).collect(),
+        }
+    }
+    /// How long until `again`.
+    pub fn wait(&self, now: Instant) -> Option<Duration> {
+        self.0.iter().map(|p| (p.2 + AGAIN).saturating_duration_since(now)).min()
+    }
+    pub fn again(&mut self, now: Instant) -> Vec<(String, [String; 2])> {
+        let due = self.0.iter_mut().filter(|p| now >= p.2 + AGAIN);
+        due.map(|p| {
+            p.2 = now;
+            (p.0.clone(), [wake(true), p.1.clone()])
+        })
+        .collect()
+    }
+    /// Those that still have to be let go, and how.
+    pub fn end(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.0).into_iter().map(|p| (p.0, wake(false))).collect()
     }
 }
 
@@ -152,6 +224,9 @@ impl Lamps {
     pub fn at(&self, id: &str) -> Option<Lan> {
         self.0.iter().find(|l| l.id == id).map(|l| l.at)
     }
+    pub fn model(&self, id: &str) -> &str {
+        self.0.iter().find(|l| l.id == id).map_or("", |l| &l.model)
+    }
     /// They do not know the names they have in Govee's app, only their model.
     pub fn home(&self) -> Home {
         let mut groups: Vec<Group> = self
@@ -185,6 +260,34 @@ mod tests {
         Said::State { on, level: Some(level), can: Can::default(), tint: None }
     }
 
+    #[test]
+    fn two_bars_take_two_colours() {
+        let (mut p, now) = (Pairs::default(), Instant::now());
+        // Written out: BB, two bytes of length, what it is, the data, and all of it in one byte.
+        assert_eq!(wake(true), order("razer", json!({ "pt": "uwABsQEK" })));
+        assert_eq!(wake(false), order("razer", json!({ "pt": "uwABsQAL" })));
+        let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+        let sides = Change::Sides(Some([red, blue]));
+        let first = p.orders("a", "H6056", sides, now);
+        // 2 + 6 * 3 = 0x14, and the colours cancel each other out: BB ^ 14 ^ B0 ^ 06, then three times FF twice.
+        let bytes = [&[0xbb, 0, 0x14, 0xb0, 0, 6][..], &red.repeat(3), &blue.repeat(3), &[0xbb ^ 0x14 ^ 0xb0 ^ 6]].concat();
+        let text = crate::discord::base64url(&bytes).replace('-', "+").replace('_', "/");
+        assert_eq!(bytes.len() % 3, 1);
+        assert_eq!(first, [wake(true), order("razer", json!({ "pt": format!("{text}==") }))]);
+        assert_eq!(p.orders("a", "H6056", sides, now).len(), 1, "it is awake");
+        // A picture that stands still.
+        assert_eq!((p.wait(now), p.again(now).len()), (Some(AGAIN), 0));
+        assert_eq!(p.again(now + AGAIN), [("a".to_string(), [wake(true), first[1].clone()])]);
+        assert_eq!(p.wait(now + AGAIN), Some(AGAIN));
+        // The level leaves it as it is, all else ends it first, once.
+        assert_eq!(p.orders("a", "H6056", Change::Level(0.5, false), now).len(), 1);
+        assert_eq!(p.orders("a", "H6056", Change::On(false), now), [wake(false), orders(Change::On(false)).remove(0)]);
+        assert!(p.orders("a", "H6056", Change::Sides(None), now).is_empty() && p.wait(now).is_none());
+        p.orders("a", "H6056", sides, now);
+        assert_eq!((p.end(), p.end().len()), (vec![("a".to_string(), wake(false))], 0));
+        assert!(p.orders("b", "H6076", sides, now).is_empty());
+        assert_eq!([pair("H6056"), pair("H6046 (0A:1B)"), pair("H6076"), pair("")], [Some(6), Some(20), None, None]);
+    }
     #[test]
     fn asks_in_their_words() {
         let same = |a: &str, b: &str| assert_eq!(serde_json::from_str::<Value>(a).unwrap(), serde_json::from_str::<Value>(b).unwrap());

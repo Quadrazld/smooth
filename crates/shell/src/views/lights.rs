@@ -59,6 +59,10 @@ fn group(st: &State, g: &Group) -> f32 {
     let open = st.lamps.open.as_ref() == Some(&g.id);
     Lamp::group(g).height(st) + if open { g.lights.iter().map(|l| Lamp::light(st, l).height(st)).sum::<f32>() + 4.0 + if own(st, g) { FOOT } else { 0.0 } } else { 0.0 } + GAP
 }
+/// The lights of this card go with the screen.
+fn synced(st: &State, id: &str) -> bool {
+    st.lamps.sync.as_ref().is_some_and(|s| s.iter().any(|x| x == id))
+}
 /// The user put it together.
 fn own(st: &State, g: &Group) -> bool {
     st.cfg.lights.merged.iter().any(|m| m.id == g.id)
@@ -112,11 +116,12 @@ fn feet(ui: &mut Ui, r: Rect) {
     let mut all = r.columns(usize::from(syncs(st)) + usize::from(several(st)), 8.0).into_iter();
     if let Some(r) = all.next().filter(|_| syncs(st)) {
         let on = st.lamps.sync.is_some();
-        let id = st.lamps.sync.as_deref().unwrap_or(st.cfg.lights.dialled());
-        let name = st.cfg.lights.cards.iter().find(|c| c.id == id).map_or("Tüm ışıklar", |c| c.name.as_str());
+        let ids = st.lamps.sync.clone().unwrap_or_else(|| st.cfg.lights.synced(st.lamps.groups()).1);
+        let name = |id: &String| st.cfg.lights.cards.iter().find(|c| c.id == *id).map_or("Tüm ışıklar", |c| c.name.as_str());
+        let name = ids.iter().map(name).collect::<Vec<_>>().join(" ve ");
         let s = ui.button(r, None, if on { "Senkronu durdur" } else { "Senkronu başlat" }, if on { Kind::Primary } else { Kind::Normal }, Act::LightSync);
         s.tip = Some(if on { format!("{name} ekrandaki renklere uyuyor") } else { format!("{name} ekrandaki renklere uysun") });
-        s.detail = name.into();
+        s.detail = name;
         if let Some(r) = all.next() {
             merge(ui, r);
         }
@@ -224,7 +229,7 @@ pub fn body(ui: &mut Ui) {
             let mut r = a.cut_top(all.height(st) + GAP);
             r.cut_bottom(GAP);
             ui.card(r);
-            lamp(ui, r, "Tüm ışıklar", if st.lamps.sync.as_deref() == Some(ALL) { "Ekranla senkron" } else { "Hepsini birlikte ayarlar" }, &all);
+            lamp(ui, r, "Tüm ışıklar", if synced(st, ALL) { "Ekranla senkron" } else { "Hepsini birlikte ayarlar" }, &all);
             continue;
         };
         let x = x.as_ref();
@@ -244,7 +249,7 @@ pub fn body(ui: &mut Ui) {
             },
             x.lights.len()
         );
-        let synced = st.lamps.sync.as_ref() == Some(&x.id);
+        let synced = self::synced(st, &x.id);
         let about = if synced { "Ekranla senkron".into() } else { about };
         let all = Lamp::group(x);
         let head = r.cut_top(all.height(st));

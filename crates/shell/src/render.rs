@@ -880,7 +880,7 @@ fn shine(st: &mut State, how: &str) {
         st.lamps.open = Some("merged-1".into());
     }
     if how == "lights-sync" {
-        st.lamps.sync = Some(smooth_core::hue::ALL.into());
+        st.lamps.sync = Some(vec![smooth_core::hue::ALL.into()]);
     }
     if how == "lights-merging" {
         st.lamps.merging = Some((String::new(), vec!["Abajur".into(), "H6076".into()]));

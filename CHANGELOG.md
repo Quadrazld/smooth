@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.0.1
+
+### Yeni
+
+- Tek kablodaki iki çubuklu Govee ışıkları (H6056, H6046, H6047, H6048) ekranla senkronda sağ ve sol diye ayrılabilir: sağ çubuk ekranın sağına, sol çubuk soluna uyar. Ayarlar > Işıklar > Ekranla senkron > İki çubuklu Govee'den "Sağ sol"u seç; çubuklar yer değiştirmişse "Ters"i seç.
+
+### Düzeltilen
+
+- Birleştirdiğin ışıklar ekranla senkrona da birlikte girer. Birleşik grup odanın tamamı değilse Govee geride kalıyor, yalnızca Hue ışıkları uyuyordu.
+- Senkron sırasında Govee ışığını elle kısmak yeniden çalışır.
+
 ## 2.0.0
 
 ### Değişen
