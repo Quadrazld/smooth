@@ -41,7 +41,7 @@ pub enum Grab {
     Swipe(Tug, bool),
     /// The island of downloads is pulled up or down; where it last turned.
     /// Whether it is pulled aside, and whether that turns to the clock behind it instead of the next one.
-    Fetches(i32, i32, bool, bool),
+    Fetches(i32, i32, bool, Option<(isize, Island)>),
     /// The button of the lights is pulled up or down. The pointer stays where it was pressed, as there is no room below it.
     Dial(i32, i32),
     /// So is the one that shows the desktop, for the night light.
@@ -225,14 +225,23 @@ impl App {
                     // Held for a moment first, it is the island itself that is taken along.
                     (slot, _) if far > ISLAND_DRAG && self.turns_fetch(n, *slot, (y - py).abs() <= (x - px).abs(), since.elapsed()) => {
                         let aside = (y - py).abs() <= (x - px).abs();
-                        let face = self.fetch_way(n, *slot, aside) == Some(true);
+                        let face = self.fetch_way(n, *slot, aside).flatten();
                         let (slot, place, up) = (*slot, *place, if aside { *px - x } else { *py - y });
                         self.hide_tip();
                         self.squeeze(n, slot, false);
                         self.feel(n, slot, place, None);
                         win::pointer(win::Pointer::Gone);
                         // With more than the two sides of the clock there is something to choose.
-                        if !aside && !face {
+                        if let Some((m, i)) = face {
+                            let all = self.st.sides(m, i);
+                            if all.len() > 2 {
+                                self.grab = Grab::Reel(sx, sy);
+                                let now = self.st.face(m, i);
+                                let drum = Drum::line(0, all.len() as i32 - 1, all.iter().position(|s| *s == now).unwrap_or(0) as i32);
+                                return self.take_reel(Reels::Sides(all), drum, up);
+                            }
+                        }
+                        if !aside && face.is_none() {
                             self.grab = Grab::Reel(sx, sy);
                             let all: Vec<_> = self.st.fetch_groups().into_iter().flat_map(|g| g.2).map(|f| f.key()).collect();
                             let now = self.st.fetch().map(|f| f.key());
@@ -420,7 +429,7 @@ impl App {
                     Grab::Sky(..) => self.pull_sky(up),
                     Grab::Logo(..) => self.pull_logo(up),
                     Grab::Reel(..) => self.pull_reel(up),
-                    Grab::Fetches(_, _, true, _) => self.pull_fetch((px - now.0) as f32 / self.screens[n].scale, false),
+                    Grab::Fetches(_, _, true, _) => self.pull_fetch((px - now.0) as f32 / self.screens[n].scale, None),
                     Grab::Fetches(_, _, _, face) => self.pull_fetch(up, face),
                     _ if up != 0.0 && self.st.lamps.dial.as_mut().is_some_and(|d| d.pull(up)) => self.dial_says(),
                     _ => {}
@@ -1205,7 +1214,7 @@ impl App {
     fn reel_shows(&mut self) {
         self.dirty |= match self.st.reel.as_ref().map(|r| &r.of) {
             Some(Reels::Songs) => topic::PILL | topic::VIEW,
-            Some(Reels::Fetches(_)) => topic::TIMER | topic::VIEW,
+            Some(Reels::Fetches(_) | Reels::Sides(_)) => topic::TIMER | topic::VIEW,
             Some(Reels::Outlets(_)) => topic::SOUND | topic::VIEW,
             None => 0,
         };
@@ -1253,6 +1262,11 @@ impl App {
                 self.after(Tick::Peek, 5000);
             }
             Reels::Fetches(all) => self.st.fetch_chosen = all.get(place as usize).cloned().or(self.st.fetch_chosen.take()),
+            Reels::Sides(all) => {
+                self.st.face_to(all.get(place as usize).copied().unwrap_or(Island::Clock));
+                self.st.fetch_brief = None;
+                self.cancel(Tick::Tuck);
+            }
             Reels::Outlets(all) => {
                 let Some(to) = all.get(place as usize).filter(|to| **to != self.st.sound.device && self.st.sound.devices.iter().any(|d| d.id == **to)).cloned() else { return };
                 self.st.outlet = Some(Outlet { to: to.clone() });
@@ -1468,7 +1482,7 @@ impl App {
         if what == What::Island(Island::Clock) && self.fetch_way(n, slot, false).is_some() {
             let step = -self.notches.turn(delta, Instant::now(), self.motion.belt());
             if step != 0 {
-                self.turn_face(step);
+                self.turn_face((self.screens[n].m.id, Island::Clock), step);
             }
             return;
         }
@@ -1505,17 +1519,17 @@ impl App {
         self.point(n, Some((x, y)));
         self.point_clip();
     }
-    /// What a pull on an island turns to, if to anything: the clock or the downloads behind it, or else the next download.
-    fn fetch_way(&self, n: usize, slot: Slot, aside: bool) -> Option<bool> {
+    /// What a pull on an island turns to, if to anything: what else shares the place of that clock, or else the next download.
+    fn fetch_way(&self, n: usize, slot: Slot, aside: bool) -> Option<Option<(isize, Island)>> {
         let Slot::Bar(i) = slot else { return None };
         let m = self.screens[n].m.id;
         if self.st.tells(m, i) || self.screens[n].surface(slot).map(|s| &s.what) != Some(&What::Island(i)) {
             return None;
         }
-        if !aside && i != Island::Downloads && self.st.fetch_host(m) == Some(i) {
-            return self.st.fetches_told().then_some(true);
+        if !aside && self.st.hosts(m, i) {
+            return (self.st.sides(m, i).len() > 1).then_some(Some((m, i)));
         }
-        (self.st.face(m, i) == Island::Downloads && self.st.fetched().count() > 1).then_some(false)
+        (self.st.face(m, i) == Island::Downloads && self.st.fetched().count() > 1).then_some(None)
     }
     /// Whether a pull this way turns the island of downloads, held for so long before.
     fn turns_fetch(&self, n: usize, slot: Slot, aside: bool, held: Duration) -> bool {
@@ -1540,15 +1554,20 @@ impl App {
             self.dirty |= topic::SOUND;
         }
     }
-    fn turn_face(&mut self, by: i32) {
+    fn turn_face(&mut self, (m, i): (isize, Island), by: i32) {
+        self.st.fetch_aside = false;
+        self.st.fetch_turn.turn(by);
+        self.side_turned((m, i), by);
+    }
+    fn side_turned(&mut self, (m, i): (isize, Island), by: i32) {
+        self.st.turn_side(m, i, by);
         self.st.fetch_brief = None;
-        self.st.turn_face(by);
         // Whoever turned it wants to see that.
         self.cancel(Tick::Tuck);
         self.dirty |= topic::TIMER;
     }
     /// Every pull is one step: the other side of the clock, or aside the next download. They go round.
-    fn pull_fetch(&mut self, up: f32, face: bool) {
+    fn pull_fetch(&mut self, up: f32, face: Option<(isize, Island)>) {
         const ROUND: usize = i32::MAX as usize;
         let was = self.st.fetch_turn.by;
         if self.st.fetch_turn.pull(up, ROUND, ROUND) {
@@ -1556,24 +1575,20 @@ impl App {
         }
         self.belts();
     }
-    fn fetch_ends(&mut self, face: bool) {
+    fn fetch_ends(&mut self, face: Option<(isize, Island)>) {
         win::pointer(win::Pointer::Arrow);
         let was = self.st.fetch_turn.by;
         self.st.fetch_turn.end();
         self.fetch_turned(was, face);
         self.belts();
     }
-    fn fetch_turned(&mut self, was: i32, face: bool) {
+    fn fetch_turned(&mut self, was: i32, face: Option<(isize, Island)>) {
         let by = self.st.fetch_turn.by.wrapping_sub(was);
         if by != 0 {
-            if !face {
-                self.turn_fetch(by);
-            } else {
+            match face {
+                None => self.turn_fetch(by),
                 // Back beyond where it began is two steps, and the same side again.
-                self.st.fetch_face ^= by % 2 != 0;
-                self.st.fetch_brief = None;
-                self.cancel(Tick::Tuck);
-                self.dirty |= topic::TIMER;
+                Some(at) => self.side_turned(at, by),
             }
         }
     }
@@ -1649,6 +1664,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Widget(Island::Ask) => Some(Field::Ask),
             What::Music if self.st.finding => Some(Field::Find),
             What::Settings(_) => Some(Field::Settings),
             What::Diary if self.st.desk.room == crate::diary::Room::Open && !self.st.desk.flying => Some(Field::Leaf(self.st.desk.leaf)),

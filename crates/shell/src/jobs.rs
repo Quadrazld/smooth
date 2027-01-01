@@ -75,6 +75,8 @@ pub enum Msg {
     Towns(Vec<Town>),
     Events(Vec<Event>),
     /// Of which file, when that was written, and what is in it or wrong with it.
+    /// The assistant has the question, or why not.
+    Asked(String, Result<(), &'static str>),
     Payments(String, Option<std::time::SystemTime>, Result<Vec<smooth_core::payments::Payment>, &'static str>),
     Github(Vec<(Date, u8, u32)>),
     /// From whom, and what.
@@ -503,6 +505,14 @@ pub fn payments(link: &Link, path: String, seen: Option<std::time::SystemTime>) 
             }
         };
         link.send(Msg::Payments(path, found.0, found.1));
+    });
+}
+/// Give the assistant a question, and start it if it does not run.
+pub fn ask(link: &Link, text: String, program: String) {
+    let link = link.clone();
+    thread("ask", move || {
+        let said = os::ask::hand(&text, &program);
+        link.send(Msg::Asked(text, said));
     });
 }
 fn hash(s: &str) -> u64 {

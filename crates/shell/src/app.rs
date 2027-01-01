@@ -1890,7 +1890,7 @@ impl App {
     /// until nothing runs any more.
     fn face_fetches(&mut self) {
         let st = &mut self.st;
-        if st.fetches.is_empty() && st.fetch_seen.is_empty() && !st.fetch_face {
+        if st.fetches.is_empty() && st.fetch_seen.is_empty() && !st.fetch_face && !st.ask_face {
             return;
         }
         if st.fetches_come() {
@@ -1910,7 +1910,12 @@ impl App {
         if st.fetch_face && st.fetch_brief.as_ref().is_some_and(|b| b.1) {
             return;
         }
-        if !st.fetch_face || st.fetched().any(|f| f.runs()) {
+        if st.ask_face && !st.fetch_face {
+            // Nobody asks anything, so it is the clock again.
+            if !self.waiting(Tick::Tuck) {
+                self.after(Tick::Tuck, 10_000);
+            }
+        } else if !st.fetch_face || st.fetched().any(|f| f.runs()) {
             self.cancel(Tick::Tuck);
         } else if !self.waiting(Tick::Tuck) {
             // That there is none is soon read.
@@ -2413,10 +2418,16 @@ impl App {
             Tick::Rise => self.sky_moves(),
             Tick::Tuck => {
                 let brief = self.st.fetch_brief.as_ref().is_some_and(|b| b.1);
-                let looked_at = self.panel() == Some(&What::Widget(Island::Downloads))
-                    || self.hover.as_ref().is_some_and(|h| matches!(h.1, Slot::Bar(i) if self.st.displays.iter().any(|d| self.st.fetch_host(d.0) == Some(i))));
-                if brief && looked_at || matches!(self.grab, crate::input::Grab::Fetches(..)) {
-                    self.after(Tick::Tuck, 1000);
+                let asks = self.st.ask_face && !self.st.fetch_face;
+                let looked_at = self.panel() == Some(&What::Widget(if asks { Island::Ask } else { Island::Downloads }))
+                    || self.hover.as_ref().is_some_and(|h| matches!(h.1, Slot::Bar(i) if self.st.displays.iter().any(|d| self.st.hosts(d.0, i))));
+                if (brief || asks) && looked_at || matches!(self.grab, crate::input::Grab::Fetches(..) | crate::input::Grab::Reel(..)) {
+                    self.after(Tick::Tuck, if asks { 3000 } else { 1000 });
+                } else if asks {
+                    self.st.ask_face = false;
+                    self.st.fetch_aside = false;
+                    self.st.fetch_turn.turn(1);
+                    self.dirty |= topic::TIMER;
                 } else if self.st.fetch_face && (brief || !self.st.fetched().any(|f| f.runs())) {
                     self.st.fetch_leaves();
                     self.dirty |= topic::TIMER;
@@ -3102,6 +3113,20 @@ impl App {
                 self.remind_payments();
             }
             Msg::Payments(..) => {}
+            Msg::Asked(text, said) => {
+                self.dirty |= topic::VIEW | topic::EDIT;
+                if let Err(why) = said {
+                    st.asked = Asked::Failed(why);
+                    return;
+                }
+                st.asked = Asked::Idle;
+                if smooth_core::ask::line(st.draft(Field::Ask)).as_ref() == Some(&text) {
+                    st.drafts.insert(Field::Ask, TextBox::default());
+                }
+                if self.panel() == Some(&What::Widget(Island::Ask)) {
+                    self.close(false);
+                }
+            }
             Msg::Github(v) => {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
@@ -3763,6 +3788,7 @@ impl App {
         let island = match &what {
             // Above the clock, where they share its place.
             What::Widget(Island::Downloads) => self.st.fetch_host(monitor).unwrap_or(Island::Downloads),
+            What::Widget(Island::Ask) => self.st.ask_host(monitor).unwrap_or(Island::Ask),
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
             What::Home => crate::overlay::clock_on(&self.st, monitor),
@@ -4017,6 +4043,13 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Ask) => {
+                // What was not sent yet is still there.
+                if self.st.asked != Asked::Going {
+                    self.st.asked = Asked::Idle;
+                }
+                self.set_field(Some(Field::Ask));
+            }
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -4039,6 +4072,7 @@ impl App {
                     (Field::Govee, &c.govee.addresses),
                     (Field::Discord, &c.discord.client_id),
                     (Field::Payments, &c.feeds.payments),
+                    (Field::AskProgram, &c.ask.program),
                 ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }

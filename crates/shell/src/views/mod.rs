@@ -103,6 +103,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::Battery) => BATTERIES,
         What::Widget(I::Downloads) => TIMER | VIEW,
+        What::Island(I::Ask) => 0,
+        What::Widget(I::Ask) => VIEW | EDIT,
         What::Island(I::Timer | I::Downloads) | What::Widget(I::Timer) => TIMER,
         What::Island(I::Discord) => VOICE | ICONS,
         What::Island(I::Rates) | What::Widget(I::Rates) => RATES,
@@ -201,7 +203,7 @@ pub fn lag(st: &State, monitor: isize, w: &What) -> Option<(f32, f32)> {
     match w {
         What::Island(i) if st.tells(monitor, *i) => None,
         What::Island(i @ (I::Clock | I::Status | I::Downloads)) => {
-            let shares = *i == I::Downloads || st.fetch_host(monitor) == Some(*i);
+            let shares = *i == I::Downloads || st.hosts(monitor, *i);
             st.fetch_turn.lag().filter(|_| shares).map(|l| if st.fetch_aside { (l, 0.0) } else { (0.0, l) })
         }
         _ => None,
@@ -227,9 +229,10 @@ pub fn key(st: &State, monitor: isize, w: &What) -> Key {
         What::Island(i) if st.tells(monitor, *i) && st.told() == Some(Pill::Toast) => (format!("n\n{}\n", st.toast_no), String::new()),
         What::Island(i) if st.tells(monitor, *i) => ("code".into(), String::new()),
         What::Island(i) if st.face(monitor, *i) == I::Downloads => (turns(&st.fetch().map(Fetch::key)), String::new()),
-        What::Island(I::Status) if st.cfg.bar.outputs => (outlet(if st.fetch_host(monitor) == Some(I::Status) { st.fetch_turn.by } else { 0 }), String::new()),
+        What::Island(i) if *i != I::Ask && st.face(monitor, *i) == I::Ask => (turns(&I::Ask), String::new()),
+        What::Island(I::Status) if st.cfg.bar.outputs => (outlet(if st.hosts(monitor, I::Status) { st.fetch_turn.by } else { 0 }), String::new()),
         // The other side of the same island: from one to the other they pass by.
-        What::Island(i @ (I::Clock | I::Status)) if st.fetch_host(monitor) == Some(*i) => (turns(i), String::new()),
+        What::Island(i @ (I::Clock | I::Status)) if st.hosts(monitor, *i) => (turns(i), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         // Another song begins at the top of its words again.

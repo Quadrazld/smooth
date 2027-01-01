@@ -74,6 +74,7 @@ pub fn least(w: &What) -> f32 {
     match w {
         What::Weather => 360.0,
         What::Widget(Island::Timer) => 260.0,
+        What::Widget(Island::Ask) => 340.0,
         What::Widget(Island::Downloads | Island::Memory | Island::Cpu | Island::Gpu | Island::Network) => 300.0,
         What::Widget(Island::ScreenTime) => 320.0,
         _ => f32::MAX,
@@ -94,6 +95,7 @@ fn wanted(st: &State, ctx: Ctx, w: &What, max: f32) -> (f32, f32) {
                 300.0,
                 PAD * 2.0 + 30.0 + 56.0 + 36.0 + st.timer.as_ref().map_or(0, |t| t.laps.len().min(LAPS)) as f32 * 28.0 + if st.timer.as_ref().is_some_and(|t| !t.laps.is_empty()) { 10.0 } else { 0.0 },
             ),
+            Island::Ask => (400.0, PAD * 2.0 + 30.0 + 38.0 + 30.0 + 34.0),
             Island::Downloads => (400.0, (PAD * 2.0 + 30.0 + downloads_height(st)).min(max)),
             Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 80.0 + st.stats.gpus.len().saturating_sub(1) as f32 * 26.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
@@ -185,6 +187,20 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.right(&exact(took), r.cut_right(90.0), 13.0, 600, col);
                 ui.text(&format!("Tur {}", n + 1), r, 13.0, 400, c.text);
             }
+        }
+        Island::Ask => {
+            title(ui, &mut a, super::bar::ASK, "Yerel asistan");
+            ui.field(a.cut_top(38.0), Field::Ask, "Sorunu yaz", None, 13.0);
+            let (said, col) = match st.asked {
+                Asked::Idle => ("Cevap programda açılır", c.dim),
+                Asked::Going => ("Gönderiliyor. Kapalıysa önce program açılır", c.dim),
+                Asked::Failed(why) => (why, c.bad),
+            };
+            ui.text(said, a.cut_top(30.0).inset(2.0, 0.0), 11.5, 400, col);
+            let mut keys = a.cut_top(34.0);
+            ui.button(keys.cut_right(84.0), None, "Sor", Kind::Primary, Act::Submit(Field::Ask));
+            keys.cut_right(8.0);
+            ui.button(keys.cut_right(118.0), None, "Programı aç", Kind::Quiet, Act::AskOpen);
         }
         Island::Downloads => {
             let (runs, waits) = st.fetched().fold((0, 0), |n, x| (n.0 + x.runs() as usize, n.1 + (x.waits || x.paused) as usize));

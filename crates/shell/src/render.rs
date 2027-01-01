@@ -431,6 +431,36 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Island(Island::Downloads)
             }
         }
+        "ask" | "ask-clock" | "ask-status" | "ask-widget" | "ask-going-widget" | "ask-failed-widget" | "ask-reel" => {
+            st.code = None;
+            let i = if name == "ask-status" { Island::Status } else { Island::Clock };
+            st.cfg.bar.order.retain(|o| !matches!(o, Island::Clock | Island::Status));
+            st.cfg.bar.order.extend([i, Island::Ask]);
+            st.cfg.bar.batteries = Beside::Off;
+            (st.cfg.ask.with_clock, st.ask_face) = (name != "ask", true);
+            match name {
+                "ask" => What::Island(Island::Ask),
+                "ask-reel" => {
+                    st.cfg.bar.order.push(Island::Downloads);
+                    let all = st.sides(1, i);
+                    let mut drum = smooth_core::drum::Drum::line(0, all.len() as i32 - 1, 1);
+                    drum.grab();
+                    st.reel = Some(Reel { of: Reels::Sides(all), drum });
+                    What::Island(i)
+                }
+                _ if name.ends_with("widget") => {
+                    st.field = Some(Field::Ask);
+                    st.drafts.insert(Field::Ask, TextBox::new(if name == "ask-widget" { "" } else { "KDV dahil fiyattan KDV nasıl ayrılır?" }));
+                    st.asked = match name {
+                        "ask-widget" => Asked::Idle,
+                        "ask-going-widget" => Asked::Going,
+                        _ => Asked::Failed("Program bulunamadı, ayarlardan yerini seç"),
+                    };
+                    What::Widget(Island::Ask)
+                }
+                _ => What::Island(i),
+            }
+        }
         "gpu-widget" => What::Widget(Island::Gpu),
         "quick-screens" => {
             st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }, os::power::Screen { monitor: 2, level: 0.7 }];
@@ -476,6 +506,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.alerts.sound = true;
             st.folds.insert(crate::views::settings::part(Page::Alerts, tr("Notifications")), true);
             What::Settings(Page::Alerts)
+        }
+        "ask-settings" => {
+            st.cfg.bar.order.push(Island::Ask);
+            (st.cfg.bar.all_screens, st.displays) = (true, vec![(1, st.screen_of(1))]);
+            st.folds.insert(crate::views::settings::part(Page::Home, "Soru sor"), true);
+            What::Settings(Page::Home)
         }
         "outputs-settings" => {
             (st.cfg.bar.outputs, st.sound.devices[1].name) = (true, "G27Q2 (NVIDIA High Definition Audio)".into());

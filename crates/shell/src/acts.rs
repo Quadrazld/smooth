@@ -362,6 +362,7 @@ impl App {
             }
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(f) => self.submit(f),
+            Act::AskOpen => self.ask(String::new()),
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
                     self.act(h.act, at);
@@ -1066,6 +1067,16 @@ impl App {
         let _ = smooth_core::store::save(&util::data_dir().join("folds.json"), &self.st.folds);
         self.dirty |= topic::VIEW;
     }
+    /// The assistant comes to the front with this question, or without one.
+    fn ask(&mut self, text: String) {
+        if self.st.asked == Asked::Going {
+            return;
+        }
+        self.st.asked = Asked::Going;
+        self.dirty |= topic::VIEW;
+        smooth_platform::wins::let_forward();
+        jobs::ask(&self.link, text, self.st.cfg.ask.program.clone());
+    }
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -1088,6 +1099,11 @@ impl App {
             }
             Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::Leaf(_) => {}
             Field::LightName => self.act(Act::LightMerged(true), self.keyboard()),
+            Field::Ask => {
+                if let Some(q) = smooth_core::ask::line(&text) {
+                    self.ask(q);
+                }
+            }
             Field::DiaryTitle | Field::DiaryAnswer => self.diary(crate::diary::Dia::Save),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
@@ -1159,7 +1175,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::Hue | Field::Govee | Field::Discord | Field::Payments => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Hue | Field::Govee | Field::Discord | Field::Payments | Field::AskProgram => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1188,6 +1204,12 @@ impl App {
                 let t = t.trim_matches('"').to_string();
                 if self.st.cfg.feeds.payments != t {
                     self.set(|c| c.feeds.payments = t);
+                }
+            }
+            Field::AskProgram => {
+                let t = t.trim_matches('"').to_string();
+                if self.st.cfg.ask.program != t {
+                    self.set(|c| c.ask.program = t);
                 }
             }
             Field::Discord => {

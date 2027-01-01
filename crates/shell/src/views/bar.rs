@@ -156,7 +156,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         return message(&mut f, st, true);
     }
     if own != i {
-        return downloads(&mut f, st, Some(wide));
+        return if i == Island::Ask { lone(&mut f, wide, g::ASK, ASK, ("Soru", "sor")) } else { downloads(&mut f, st, Some(wide)) };
     }
     if let (Island::Status, Some(d), Some(ui)) = (i, st.outlet_shown(), &mut f.ui) {
         return outlet(ui, d);
@@ -287,6 +287,7 @@ fn whole(st: &State, monitor: isize, i: Island) -> Option<(String, Act)> {
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Diary => Some(("Günlük".into(), Act::Toggle(What::Diary))),
+        Island::Ask => Some((ASK.into(), Act::Toggle(What::Widget(i)))),
         Island::Status | Island::Apps | Island::Tray | Island::Battery | Island::Discord => None,
     }
 }
@@ -447,26 +448,29 @@ pub fn fetch_buttons(x: &Fetch) -> Vec<(char, &'static str, Act)> {
 }
 const NO_DOWNLOADS: &str = "Şu an aktif bir indirme yok";
 /// The place of the clock was turned to downloads, and there are none.
-fn no_downloads(f: &mut Flow, all: f32) {
+pub const ASK: &str = "Soru sor";
+/// A few words in the place of another island, which keeps its width: on one line, or on `two` where there is no room for that.
+fn lone(f: &mut Flow, all: f32, glyph: char, words: &'static str, two: (&'static str, &'static str)) {
     let (c, sh) = (f.c, f.sh);
     let wide = |s: &str, size| sh.measure(s, size, 600, None).0.ceil() + 1.0;
-    let one = wide(NO_DOWNLOADS, 13.0);
-    let two = wide("bir indirme yok", 11.5);
+    let (upper, lower) = two;
+    let one = wide(words, 13.0);
+    let two = wide(upper, 11.5).max(wide(lower, 11.5));
     // The sign goes first where there is little room, the words never.
     let sign = if all >= two + 22.0 + 8.0 + 28.0 { 30.0 } else { 0.0 };
     let whole = one + sign + 28.0 <= all;
     let w = if whole { one } else { two.min(all - 12.0) };
     f.gap(((all - sign - w) / 2.0).floor());
     if sign > 0.0 {
-        f.add(22.0, |ui, r| ui.p.icon(g::DOWNLOAD, r, 17.0, c.dim));
+        f.add(22.0, |ui, r| ui.p.icon(glyph, r, 17.0, c.dim));
         f.gap(8.0);
     }
     f.add(w, |ui, r| {
         if whole {
-            return ui.text(NO_DOWNLOADS, r, 13.0, 600, c.text);
+            return ui.text(words, r, 13.0, 600, c.text);
         }
-        ui.center("Şu an aktif", rect(r.x, r.y + 4.0, r.w, 16.0), 11.5, 600, c.text);
-        ui.center("bir indirme yok", rect(r.x, r.y + 20.0, r.w, 16.0), 11.5, 600, c.dim);
+        ui.center(upper, rect(r.x, r.y + 4.0, r.w, 16.0), 11.5, 600, c.text);
+        ui.center(lower, rect(r.x, r.y + 20.0, r.w, 16.0), 11.5, 600, c.dim);
     });
 }
 /// Without a download the island has no width and is not there. `room`: in the place of another island, which keeps its width.
@@ -474,7 +478,7 @@ fn downloads(f: &mut Flow, st: &State, room: Option<f32>) {
     let c = f.c;
     let Some(x) = st.fetch() else {
         if let Some(all) = room {
-            no_downloads(f, all);
+            lone(f, all, g::DOWNLOAD, NO_DOWNLOADS, ("Şu an aktif", "bir indirme yok"));
         }
         return;
     };
@@ -811,6 +815,16 @@ fn reel(ui: &mut Ui, r: &crate::state::Reel) {
                 ui.p.icon(sound_glyph(d), sign, 19.0, c.accent.alpha(c.accent.a * near));
                 (smooth_core::outputs::name(&d.name).to_string(), "Ses çıkışı".into())
             }
+            Reels::Sides(all) => {
+                let Some(s) = nth.and_then(|n| all.get(n)) else { continue };
+                let (glyph, title, below) = match s {
+                    Island::Ask => (g::ASK, ASK.into(), "Yerel asistana".into()),
+                    Island::Downloads => (g::DOWNLOAD, super::settings::island_name(*s).into(), st.fetch().map_or(NO_DOWNLOADS.into(), |x| x.name())),
+                    _ => (g::CLOCK, st.clock(minutes(st.now)), smooth_core::i18n::short_date(Date::of(st.now))),
+                };
+                ui.p.icon(glyph, sign, 19.0, c.accent.alpha(c.accent.a * near));
+                (title, below)
+            }
         };
         let (x, w) = (sign.right() + 10.0, a.right() - 14.0 - sign.right() - 10.0);
         ui.text(&title, rect(x, y - 17.0, w, 18.0), 13.0, 600, c.text.alpha(c.text.a * near));
@@ -1144,6 +1158,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Battery => return batteries(f, st, i),
         Island::Timer => return timer(f, st),
         Island::Downloads => return downloads(f, st, None),
+        Island::Ask => {
+            f.gap(12.0);
+            f.icon(g::ASK, 15.0, c.dim);
+            f.gap(7.0);
+            f.text(ASK, 13.0, 600, c.text);
+            return f.gap(13.0);
+        }
         Island::Discord => {
             voice(f, st);
             // So that it is there when it is needed.

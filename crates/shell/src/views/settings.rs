@@ -56,7 +56,7 @@ fn also(p: Page) -> &'static str {
         Page::Islands => "ada saat ses çıkışı kulaklık hoparlör monitör şarj pil halka çubuk dolan simge kronometre zamanlayıcı ekran kartı gpu kurlar dolar altın işlemci bellek",
         Page::Search => "kısayol tuş klavye alt tab windows",
         Page::Alerts => "rahatsız etme sessiz bildirim sesi ses yükseklik saat adası indirme steam qbittorrent torrent",
-        Page::Home => "zamanlayıcı odak pano yapılacaklar",
+        Page::Home => "zamanlayıcı odak pano yapılacaklar soru sor yerel asistan yapay zeka sohbet",
         Page::Music => "şarkı spotify aeri apple music lyrics romanization türkçe okunuş karışık çal tekrar döngü shuffle repeat",
         Page::Feeds => "hava durumu şehir takvim ödeme github",
         Page::Ai => "claude codex limit",
@@ -81,6 +81,7 @@ pub fn of_island(i: Island) -> Act {
         Island::Lights => (Page::Lights, "Panelde görünenler"),
         Island::Discord => (Page::Discord, "Adada görünenler"),
         Island::Diary => (Page::General, "Günlük"),
+        Island::Ask => (Page::Home, "Soru sor"),
         Island::ScreenTime => (Page::Islands, "Takip"),
         Island::Wallpaper => return Act::Open(What::Settings(Page::Look)),
         Island::ShowDesktop => (Page::Bar, tr("Position")),
@@ -376,7 +377,7 @@ macro_rules! picks {
 
 const ISLANDS: [(&str, &[Island]); 4] = [
     ("Temel", &[Island::Pill, Island::Apps, Island::Status, Island::Clock, Island::Timer, Island::Downloads, Island::Tray, Island::ShowDesktop]),
-    ("Günlük kullanım", &[Island::Rates, Island::Battery, Island::Lights, Island::Discord, Island::Diary, Island::Wallpaper]),
+    ("Günlük kullanım", &[Island::Rates, Island::Battery, Island::Lights, Island::Discord, Island::Diary, Island::Ask, Island::Wallpaper]),
     ("Takip", &[Island::Ai, Island::Github, Island::ScreenTime]),
     ("Bilgisayarın durumu", &[Island::Cpu, Island::Gpu, Island::Memory, Island::Disk, Island::Network]),
 ];
@@ -405,6 +406,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
         Island::Diary => "Günlük",
+        Island::Ask => super::bar::ASK,
     }
 }
 
@@ -419,6 +421,7 @@ fn island_sub(i: Island) -> &'static str {
         Island::Battery => "Kulaklık, fare ve telefon. Aşağıdan saatin yanına da alabilirsin",
         Island::Lights => "Philips Hue ve Govee. Ayarı Işıklar sayfasında",
         Island::Diary => "Yeri \"Genel > Günlük\" altında",
+        Island::Ask => "Saati yukarı ya da aşağı çekince gelir. Soru, bu bilgisayardaki Yerel Asistan'a gider",
         Island::Discord => "Ses kanalındayken ya da oda düğmesi varsa görünür. Ayarı Discord sayfasında",
         _ => "",
     }
@@ -460,6 +463,27 @@ fn diary(l: &mut List) {
             &[("Sol üst köşe".into(), corner, Act::Set(Rc::new(|c| c.diary.corner = true))), ("Çubukta".into(), !corner, Act::Set(Rc::new(|c| c.diary.corner = false)))],
         );
         l.button("Günlükler", "Çalışırken Win tuşuna basıp \"günlük\" yazarak da açılır", "Aç", Act::Open(What::Diary));
+    }
+}
+
+/// Questions for the assistant on this computer.
+fn ask(l: &mut List) {
+    let st = l.ui.st;
+    l.section("Soru sor");
+    let shown = st.shows(Island::Ask);
+    let (screens, chosen): (Vec<Screen>, _) = (st.displays.iter().map(|s| s.1).collect(), st.chosen_screen());
+    let turn = move |c: &mut Config| {
+        if shown {
+            screens.iter().for_each(|s| c.bar.put(*s, Island::Ask, Seated::Off));
+        } else {
+            c.bar.put(chosen, Island::Ask, Seated::Middle);
+        }
+    };
+    l.switch("Soru sor", "Yazdığın soru bu bilgisayardaki Yerel Asistan'da açılır. Öbür ekran için: Adalar", shown, Act::Set(Rc::new(turn)));
+    if shown {
+        l.toggle("Saatin yerinde", "Saati yukarı ya da aşağı çekince gelir. Kapalıyken kendi adası olur", st.cfg.ask.with_clock, |c| c.ask.with_clock ^= true);
+        l.field("Programın yeri", "Boşsa masaüstündeki \"Yerel Asistan\" kısayolu", Field::AskProgram, "C:\\...\\Yerel Asistan.lnk");
+        l.note("Soru internete gitmez ve Smooth'ta saklanmaz.");
     }
 }
 
@@ -755,6 +779,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
+            ask(l);
         }
         Page::Music => {
             l.guide("Sözler, okunuş ve müzik adası", Guide::Music);

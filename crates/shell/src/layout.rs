@@ -33,6 +33,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // Downloads that share the place of the clock have none of their own.
     let shared = st.fetch_host(ctx.monitor).is_some();
     order.retain(|i| !shared || *i != Island::Downloads);
+    let asks = st.ask_host(ctx.monitor).is_some();
+    order.retain(|i| !asks || *i != Island::Ask);
     // It is there only while it runs, so nobody has to choose it before. Its place is beside the pill.
     // Downloads are like that too.
     let guests: Vec<Island> = [Island::Timer, Island::Downloads].into_iter().filter(|g| st.cfg.bar.visits(screen, *g) && !(shared && *g == Island::Downloads)).collect();
@@ -397,6 +399,47 @@ mod tests {
         assert_eq!((st.fetch_host(ctx.monitor), st.face(ctx.monitor, host)), (None, host));
         st.cfg.alerts.downloads_with_clock = false;
         assert_eq!(button(&st, &mut ctx), before);
+    }
+    #[test]
+    fn questions_share_the_place_of_the_clock() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let m = ctx.monitor;
+        st.displays = vec![(m, st.screen_of(m))];
+        st.cfg.alerts.downloads_with_clock = true;
+        st.cfg.bar.order.retain(|i| *i != Island::Downloads);
+        let wide = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).into_iter().map(|i| (i.0, i.1.w)).collect::<Vec<_>>();
+        let before = wide(&st, &mut ctx);
+        assert_eq!(st.ask_host(m), None);
+        st.cfg.bar.order.push(Island::Ask);
+        let host = st.ask_host(m).unwrap();
+        // Turning to them changes no size, and there are only the two sides until downloads join.
+        assert_eq!(wide(&st, &mut ctx), before);
+        let sides = st.sides(m, host);
+        st.turn_side(m, host, -1);
+        assert_eq!((st.face(m, host), wide(&st, &mut ctx)), (Island::Ask, before.clone()));
+        assert_eq!(sides.last(), Some(&Island::Ask));
+        // They go round, either way.
+        st.face_to(host);
+        for s in sides.iter().skip(1).chain([&host]) {
+            st.turn_side(m, host, 1);
+            assert_eq!(st.face(m, host), *s);
+        }
+        // A download that looks in leaves the place to what was there.
+        st.face_to(Island::Ask);
+        st.cfg.bar.order.push(Island::Downloads);
+        assert_eq!(st.sides(m, host), [host, Island::Downloads, Island::Ask]);
+        st.turn_face(-1);
+        assert_eq!(st.face(m, host), Island::Downloads);
+        st.fetch_leaves();
+        assert_eq!(st.face(m, host), Island::Ask);
+        // The panel grows out of the clock, and out of its own island if it has one.
+        let what = crate::state::What::Widget(Island::Ask);
+        st.monitor = m;
+        assert_eq!(crate::overlay::panel_owner(&st, &what), Some(host));
+        st.cfg.ask.with_clock = false;
+        assert_eq!((st.face(m, host), crate::overlay::panel_owner(&st, &what)), (host, Some(Island::Ask)));
+        assert!(wide(&st, &mut ctx).iter().any(|i| i.0 == Island::Ask));
     }
     #[test]
     fn a_new_download_looks_in_and_leaves_unless_it_was_turned_to() {

@@ -182,6 +182,9 @@ pub enum Field {
     DiaryAnswer,
     /// A page of the open diary.
     Leaf(usize),
+    /// A question for the assistant, and where that is.
+    Ask,
+    AskProgram,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -321,6 +324,8 @@ pub enum Act {
     Day(Date),
     /// Show what is due; that was enough then.
     PaymentsSeen,
+    /// The assistant without a question.
+    AskOpen,
     PaymentsTry,
     /// What the table calls it, its day there, and when it will be paid instead.
     PaymentLater(String, Date, Option<Date>),
@@ -789,6 +794,16 @@ pub enum Reels {
     Fetches(Vec<(smooth_core::clients::Source, String)>),
     /// Of the outputs the sound can come out of.
     Outlets(Vec<String>),
+    /// Of what shares the place of the clock.
+    Sides(Vec<Island>),
+}
+/// How it goes with a question for the assistant.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Asked {
+    #[default]
+    Idle,
+    Going,
+    Failed(&'static str),
 }
 #[derive(Clone, Debug)]
 pub struct Reel {
@@ -802,6 +817,7 @@ impl State {
             Reels::Songs => i == Island::Pill && self.pill() == Pill::Media,
             Reels::Fetches(_) => self.face(monitor, i) == Island::Downloads,
             Reels::Outlets(_) => i == Island::Status && self.face(monitor, i) == i,
+            Reels::Sides(ref all) => *all == self.sides(monitor, i),
         };
         self.reel.as_ref().filter(|_| !self.tells(monitor, i)).filter(here)
     }
@@ -850,17 +866,43 @@ impl State {
     }
     /// What the place of an island is about on a screen: itself, or the downloads.
     pub fn face(&self, monitor: isize, i: Island) -> Island {
-        if self.fetch_face && !self.tells(monitor, i) && matches!(i, Island::Clock | Island::Status) && self.fetches_told() && self.fetch_host(monitor) == Some(i) {
-            Island::Downloads
-        } else {
-            i
+        if !self.fetch_face && !self.ask_face || self.tells(monitor, i) {
+            return i;
         }
+        let sides = self.sides(monitor, i);
+        let front = [(self.fetch_face, Island::Downloads), (self.ask_face, Island::Ask)];
+        front.into_iter().find(|(on, f)| *on && sides[1..].contains(f)).map_or(i, |f| f.1)
+    }
+    /// The island whose place the questions share on a screen, as the downloads do.
+    pub fn ask_host(&self, monitor: isize) -> Option<Island> {
+        let with = self.cfg.ask.with_clock && self.cfg.bar.seat(self.screen_of(monitor), Island::Ask) != smooth_core::config::Seated::Off;
+        with.then(|| crate::overlay::clock_on(self, monitor)).filter(|i| *i != Island::Pill)
+    }
+    /// Whether anything else can be in the place of this island.
+    pub fn hosts(&self, monitor: isize, i: Island) -> bool {
+        [self.fetch_host(monitor), self.ask_host(monitor)].contains(&Some(i))
+    }
+    /// All that the place of an island can be turned to, itself first.
+    pub fn sides(&self, monitor: isize, i: Island) -> Vec<Island> {
+        let fetches = self.fetches_told() && self.fetch_host(monitor) == Some(i);
+        let asks = self.ask_host(monitor) == Some(i);
+        [(true, i), (fetches, Island::Downloads), (asks, Island::Ask)].into_iter().filter(|s| s.0).map(|s| s.1).collect()
+    }
+    /// This one is in front from now on.
+    pub fn face_to(&mut self, to: Island) {
+        (self.fetch_face, self.ask_face) = (to == Island::Downloads, to == Island::Ask);
+    }
+    /// So many sides further. They go round.
+    pub fn turn_side(&mut self, monitor: isize, i: Island, by: i32) {
+        let (all, now) = (self.sides(monitor, i), self.face(monitor, i));
+        let at = all.iter().position(|s| *s == now).unwrap_or(0) as i32;
+        self.face_to(all[(at + by).rem_euclid(all.len() as i32) as usize]);
     }
     /// How many programs are fetching something right now.
     pub fn fetching_apps(&self) -> usize {
         self.fetched().filter(|f| f.runs()).map(|f| (f.source, &f.from)).collect::<HashSet<_>>().len()
     }
-    /// The other side of the island they share with the clock.
+    /// They come to the front of the clock, or leave it to what was there before.
     pub fn turn_face(&mut self, by: i32) {
         self.fetch_face = !self.fetch_face;
         self.fetch_aside = false;
@@ -1264,6 +1306,9 @@ pub struct State {
     pub fetch_aside: bool,
     /// The island they share with the clock is about them just now.
     pub fetch_face: bool,
+    /// It is about questions for the assistant.
+    pub ask_face: bool,
+    pub asked: Asked,
     /// Those that have run while anybody looked, so that each one shows itself only once.
     pub fetch_seen: Vec<(smooth_core::clients::Source, String)>,
     /// A group that is being folded away: how much of it is still there.
@@ -1453,6 +1498,8 @@ impl State {
             fetches_hidden: false,
             fetch_aside: false,
             fetch_face: false,
+            ask_face: false,
+            asked: Asked::Idle,
             fetch_seen: vec![],
             fetch_folds: None,
             fetch_turn: Default::default(),

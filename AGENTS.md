@@ -55,7 +55,7 @@ a real choice, seems illogical, or has a security or privacy cost. The user spea
 | Width that does not twitch with changing figures | `f.sized(text, widest_text, ..)` or a fixed measured width | `views/bar.rs` |
 | An island that fills as something goes on | `fill(ui, area, radius, part)` as in `downloads` | `views/bar.rs` |
 | Figures in the middle of a round spot | `ui::number`; `center` leaves them a little too low | `shell/src/ui.rs` (later) |
-| Two islands in one place | `State::face` and `fetch_host`, as downloads behind the clock; the island in front gives the width | `shell/src/state.rs` (later) |
+| Two or more islands in one place | `State::sides`, `face` and `fetch_host`, as downloads and questions behind the clock; the island in front gives the width | `shell/src/state.rs` (later) |
 | Panel of an island | `What::Widget(Island::X)`: size and painting | `views/widgets.rs` |
 | A length chosen by turning | `Act::Drum` with `core::drum`, as in the panel of the clock | `views/home.rs` (later) |
 | Wheel over something that turns one at a time | `self.notches.turn(.., motion.belt())`: never two at once | `shell/src/input.rs` (later) |

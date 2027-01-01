@@ -256,7 +256,7 @@ macro_rules! islands {
         }
     };
 }
-islands!(Status, Clock, Pill, Timer, Downloads, Apps, Memory, Cpu, Gpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Diary, Tray, ShowDesktop);
+islands!(Status, Clock, Pill, Timer, Downloads, Apps, Memory, Cpu, Gpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Diary, Tray, ShowDesktop, Ask);
 
 impl Island {
     /// The pill and the apps are the bar itself; without room for all the rest goes first. The clock is asked for by itself,
@@ -287,9 +287,25 @@ pub struct Config {
     pub lights: LightsCfg,
     pub discord: DiscordCfg,
     pub diary: DiaryCfg,
+    pub ask: AskCfg,
     pub ai: Ai,
     /// Lines the user adds to the menus of apps.
     pub actions: Vec<Action>,
+}
+
+/// Questions for the assistant on this computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AskCfg {
+    /// Its island shares the place of the clock, on every screen where both are.
+    pub with_clock: bool,
+    /// What starts the assistant. Empty: its shortcut on the desktop.
+    pub program: String,
+}
+impl Default for AskCfg {
+    fn default() -> Self {
+        Self { with_clock: true, program: String::new() }
+    }
 }
 
 /// `app` is the id of an app or the name of its program, `run` a program or a link. It is started as it is, without a command line in between.
@@ -1124,6 +1140,7 @@ impl Config {
             remote: section(&t, "remote"),
             discord: section(&t, "discord"),
             diary: section(&t, "diary"),
+            ask: section(&t, "ask"),
             ai: section(&t, "ai"),
             actions: t.get("actions").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.clone().try_into().ok()).collect(),
         };
@@ -1659,6 +1676,15 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn questions_are_only_there_when_asked_for() {
+        let mut c = Config::parse("[bar]\norder = [\"pill\", \"clock\", \"apps\"]");
+        let (a, b) = (Screen { key: "A", main: true, number: 1 }, Screen { key: "B", main: false, number: 2 });
+        assert!(!Config::default().bar.order.contains(&Island::Ask) && !Island::Ask.visits());
+        assert!(c.ask.with_clock && c.ask.program.is_empty());
+        c.bar.put(a, Island::Ask, Seated::Middle);
+        assert_eq!((c.bar.seat(a, Island::Ask), c.bar.seat(b, Island::Ask)), (Seated::Middle, Seated::Off));
     }
     #[test]
     fn what_comes_by_itself_can_be_kept_off_one_screen() {

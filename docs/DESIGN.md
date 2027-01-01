@@ -620,6 +620,10 @@ Downloads share the place of the clock (`State::fetch_host`, `State::face`) unle
 to the other changes no size. A new download looks in there once for a few seconds (`State::fetches_come`). If somebody
 has turned to the downloads they stay, a new one falls in from above, and ten seconds after the last one the clock comes back.
 
+Questions for the assistant on this computer are a third side of that place (`State::sides`, `State::face_to`). With two sides a pull is one step, with three it
+opens the drum. `platform/ask.rs` hands the question to the pipe of the assistant and starts it first if nobody listens there. The text never goes on a command
+line, where any program could read it, and is not kept. The other end treats it as text typed into its field: it cannot save, delete or confirm anything there.
+
 Programs paint the badges on their buttons themselves, mostly a small red spot with a number. `core/badge.rs` takes the number off the spot, so that it can be
 painted in the colours of the bar and in the middle. Any other picture stays as it is.
 

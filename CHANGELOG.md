@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.0.7
+
+### Yeni
+
+- Saatin adasına "Soru sor" eklenebilir. Saati yukarı ya da aşağı çekince gelir; yazdığın soru bu bilgisayardaki Yerel Asistan'da açılır, program kapalıysa önce o açılır. İndirmeler de saatin yerindeyse çekince üçü bir çarkta görünür. Soru internete gitmez, Smooth'ta saklanmaz. Açmak için: Ayarlar > Saat paneli > Soru sor.
+
 ## 2.0.6
 
 ### Yeni
