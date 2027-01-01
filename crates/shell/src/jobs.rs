@@ -204,19 +204,20 @@ pub fn covers(link: &Link) -> Sender<String> {
             let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(name), &bytes));
             link.send(Msg::Icon(key, Some(p)));
             if got.fetch_add(1, SeqCst) % 100 == 0 {
-                thin_covers(&dir);
+                thin(&dir, smooth_core::aeri::covers_to_drop);
             }
         });
     }
     tx
 }
-fn thin_covers(dir: &std::path::Path) {
+/// Takes away what `drop` picks from the names, the sizes and the times of the files in a folder of ours.
+fn thin(dir: &std::path::Path, drop: impl Fn(Vec<(String, u64, std::time::SystemTime)>) -> Vec<String>) {
     let file = |e: std::fs::DirEntry| {
         let m = e.metadata().ok().filter(|m| m.is_file())?;
         Some((e.file_name().into_string().ok()?, m.len(), m.modified().ok()?))
     };
     let all = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(file).collect();
-    for name in smooth_core::aeri::covers_to_drop(all) {
+    for name in drop(all) {
         let _ = std::fs::remove_file(dir.join(name));
     }
 }
@@ -651,6 +652,8 @@ fn words(s: &Song, guesses: &[Song]) -> Option<Kept> {
     let old: Kept = smooth_core::store::load(&path);
     let now = os::util::now();
     if !old.stale(now) {
+        // Those that are looked at stay the longest.
+        let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         return Some(old);
     }
     let ask = |url: &str| match os::web::get(Why::Lyrics, url) {
@@ -671,6 +674,12 @@ fn words(s: &Song, guesses: &[Song]) -> Option<Kept> {
     // What somebody else may still know is asked for again next time.
     if everybody {
         let _ = smooth_core::store::save(&path, &new);
+        // To look through all of them takes a while once there are many.
+        static GOT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if let Some(dir) = path.parent().filter(|_| GOT.fetch_add(1, SeqCst) % 100 == 0) {
+            let by_hand = |n: &str| smooth_core::store::load::<Kept>(&dir.join(n)).late != 0;
+            thin(dir, |all| lyrics::to_drop(all, by_hand));
+        }
     }
     Some(new)
 }

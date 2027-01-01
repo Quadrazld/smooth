@@ -11,6 +11,7 @@ those who use Smooth: what they will notice, in plain words.
 - Hava durumunda yağış şansı da yazar.
 - Takvim panelinde Kronometre, Sayaç, Odaklan, Kapat ve Uyku yan yana. Süre, telefondaki gibi saat ve dakikayı kaydırarak seçilir; tekerlek ve tıklama da çalışır.
 - Bilgisayar belirli bir süre sonra uykuya da geçebilir. Kapatmada olduğu gibi beş ve bir dakika önce haber verir, oradan iptal edilir.
+- Saklanan şarkı sözleri diskte en çok 200 MB yer tutar. Dolunca en uzun süredir dinlemediklerin silinir; gecikmesini elle ayarladıkların kalır.
 
 ### Farklı
 

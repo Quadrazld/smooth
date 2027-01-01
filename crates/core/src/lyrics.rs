@@ -610,6 +610,16 @@ pub fn read_unison(json: &str, s: &Song) -> Option<Lyrics> {
 
 // What is kept.
 
+/// The words of so many songs stay on the disk, and so many bytes of them.
+pub const KEPT: usize = 40_000;
+pub const KEPT_BYTES: u64 = 200 << 20;
+/// Which of the files have to go, as `store::oldest`. A delay that was set by hand (`by_hand`) is work of the user's: those stay.
+pub fn to_drop<T: Ord>(files: Vec<(String, u64, T)>, by_hand: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut names = crate::store::oldest(files, KEPT, KEPT_BYTES);
+    names.retain(|n| !by_hand(n));
+    names
+}
+
 /// What is known about one song, found or not.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -698,6 +708,14 @@ mod tests {
         Song { title: t.into(), artist: a.into(), seconds }
     }
 
+    #[test]
+    fn the_words_we_keep_never_take_much_room() {
+        let some = |n: usize, size: u64| (0..n).map(|i| (i.to_string(), size, i)).collect::<Vec<_>>();
+        assert!(to_drop(some(20_000, 7000), |_| false).is_empty());
+        assert_eq!(to_drop(some(super::KEPT + 3, 10), |_| false), ["2", "1", "0"], "the oldest go");
+        assert_eq!(to_drop(some(203, 1 << 20), |_| false), ["2", "1", "0"], "200 MB");
+        assert_eq!(to_drop(some(203, 1 << 20), |n| n == "1"), ["2", "0"], "what was set by hand stays");
+    }
     #[test]
     fn reads_lines_with_times() {
         let l = lrc("[00:26.03] Bak\n[00:29.05] Kırıldı kolum kanadım\n[01:02.5]Vur\n[1:03]Son\n[00:01.234] İlk\n");

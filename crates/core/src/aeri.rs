@@ -94,15 +94,8 @@ pub const COVER: usize = 100 << 10;
 pub const COVERS: usize = 40_000;
 pub const COVER_BYTES: u64 = 200 << 20;
 /// Which of the files have to go, by name, size and when they were last looked at: those nobody has looked at for the longest time.
-pub fn covers_to_drop<T: Ord>(mut files: Vec<(String, u64, T)>) -> Vec<String> {
-    files.sort_by(|a, b| b.2.cmp(&a.2));
-    let (mut n, mut bytes) = (0, 0);
-    let stays = |f: &(String, u64, T)| {
-        (n, bytes) = (n + 1, bytes + f.1);
-        n <= COVERS && bytes <= COVER_BYTES
-    };
-    let kept = files.iter().map(stays).take_while(|s| *s).count();
-    files.split_off(kept).into_iter().map(|f| f.0).collect()
+pub fn covers_to_drop<T: Ord>(files: Vec<(String, u64, T)>) -> Vec<String> {
+    crate::store::oldest(files, COVERS, COVER_BYTES)
 }
 /// It sends no more than this, and no more is kept.
 const MOST: usize = 50;

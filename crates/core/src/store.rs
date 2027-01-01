@@ -158,6 +158,19 @@ pub fn tidy(dir: &Path) {
     }
 }
 
+/// What has to go so that no more than `most` files and `bytes` of them stay, by name, size and when they were last looked at: those
+/// nobody has looked at for the longest time.
+pub fn oldest<T: Ord>(mut files: Vec<(String, u64, T)>, most: usize, bytes: u64) -> Vec<String> {
+    files.sort_by(|a, b| b.2.cmp(&a.2));
+    let (mut n, mut sum) = (0, 0);
+    let stays = |f: &(String, u64, T)| {
+        (n, sum) = (n + 1, sum + f.1);
+        n <= most && sum <= bytes
+    };
+    let kept = files.iter().map(stays).take_while(|s| *s).count();
+    files.split_off(kept).into_iter().map(|f| f.0).collect()
+}
+
 /// So does the time at which the computer is to go off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct KeptOff {
