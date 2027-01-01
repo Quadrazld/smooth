@@ -13,6 +13,7 @@ use std::rc::Rc;
 pub const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+const LIST_LEAST: f32 = 94.0;
 /// Words or songs, shuffle, repeat.
 const CHOICE: f32 = 36.0;
 /// A song that waits.
@@ -37,13 +38,19 @@ fn weeks(st: &State) -> usize {
     let start = first.week_start(st.cfg.general.week_starts_monday);
     ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7)
 }
-fn agenda_height(st: &State) -> f32 {
-    let n = st.agenda(st.day).len();
-    if n == 0 {
-        40.0
-    } else {
-        n.min(4) as f32 * 40.0
-    }
+/// So many things of a day are shown.
+const AGENDA: usize = 4;
+/// How many fit under the month. Where the screen is too low, the list above gives way first, and then these.
+fn agenda_rows(st: &State, ctx: Ctx) -> usize {
+    (2..=AGENDA).rev().find(|n| least(st, *n) <= ctx.h - 24.0).unwrap_or(1)
+}
+/// The height with so many of them and the list as low as it gets.
+fn least(st: &State, rows: usize) -> f32 {
+    height(st, rows) - if tab(st).is_some() { LIST - LIST_LEAST } else { 0.0 }
+}
+/// Whether the panel has room on the screen as it is.
+pub fn fits(st: &State, ctx: Ctx) -> bool {
+    least(st, 1) <= ctx.h - 24.0
 }
 
 /// How high the player is: it has a row more if the volume of its program can be set.
@@ -216,23 +223,23 @@ fn choice(ui: &mut Ui, mut r: Rect) {
 }
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let list = if tab(st).is_some() { LIST - list_height(st, ctx) } else { 0.0 };
-    (W, (height(st) - list).min(ctx.h - 24.0))
+    (W, (height(st, agenda_rows(st, ctx)) - list).min(ctx.h - 24.0))
 }
 /// Where the screen is too low for everything, the list makes room.
 fn list_height(st: &State, ctx: Ctx) -> f32 {
-    (LIST - (height(st) - (ctx.h - 24.0)).max(0.0)).max(94.0)
+    (LIST - (height(st, agenda_rows(st, ctx)) - (ctx.h - 24.0)).max(0.0)).max(LIST_LEAST)
 }
-fn height(st: &State) -> f32 {
+fn height(st: &State, rows: usize) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.timer {
-        y += timer_height(st) + 52.0 + 20.0;
+        y += WORK + 10.0;
     }
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
     if h.calendar {
-        y += 34.0 + if st.months { MONTHS } else { 22.0 + weeks(st) as f32 * 40.0 } + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+        y += 34.0 + if st.months { MONTHS } else { 22.0 + weeks(st) as f32 * 40.0 } + 8.0 + st.agenda(st.day).len().clamp(1, rows) as f32 * 40.0 + 8.0 + 40.0 + PAD - 4.0;
     }
     y
 }
@@ -260,9 +267,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.timer {
-        timer(ui, a.cut_top(timer_height(st)));
-        a.cut_top(10.0);
-        switch_off(ui, a.cut_top(52.0));
+        works(ui, a.cut_top(WORK));
         a.cut_top(10.0);
     }
     if let Some(on) = tab(st) {
@@ -816,84 +821,136 @@ pub(super) fn transport_keys(
     }
 }
 
-/// With nothing running there is a second line, for the stopwatch and the focus.
-fn timer_height(st: &State) -> f32 {
-    if st.timer.is_some() {
-        52.0
+/// The card of what goes by the clock: it is as high whatever it shows, so that nothing below it moves.
+const WORK: f32 = 156.0;
+/// A number on a drum.
+pub const DRUM_ROW: f32 = 30.0;
+fn works(ui: &mut Ui, r: Rect) {
+    let st = ui.st;
+    ui.card(r);
+    let mut a = r.inset(8.0, 10.0);
+    let runs = |w: Work| match w {
+        Work::Off | Work::Sleep => st.off.is_some_and(|p| p.sleep == (w == Work::Sleep)),
+        _ => st.timer.as_ref().is_some_and(|t| t.work() == w),
+    };
+    let row = a.cut_top(34.0);
+    let cells = ui.signed_segments(row, &Work::ALL.map(|w| (Some(w.glyph()), w.name().into(), w == st.work, Act::Work(w))));
+    // A dot at those that run.
+    for (_, r) in Work::ALL.into_iter().zip(cells).filter(|x| runs(x.0)) {
+        ui.p.circle(r.right() - 6.0, r.y + 6.0, 2.5, ui.c.accent);
+    }
+    a.cut_top(8.0);
+    let a = a.inset(6.0, 0.0);
+    match (st.work, &st.timer, &st.off) {
+        (w, Some(t), _) if t.work() == w => running(ui, a, t),
+        (Work::Off | Work::Sleep, _, Some(p)) if runs(st.work) => planned(ui, a, p),
+        (w, ..) => choose(ui, a, w),
+    }
+}
+/// How long it is to take, and when that is over.
+fn choose(ui: &mut Ui, mut a: Rect, w: Work) {
+    let (st, c) = (ui.st, ui.c);
+    let mut right = a.cut_right(a.w * 0.42);
+    let secs = st.lengths[w as usize].secs();
+    if w == Work::Stopwatch {
+        ui.text("00:00", a.center(a.w - 20.0, 44.0), 34.0, 600, c.text);
     } else {
-        94.0
-    }
-}
-fn timer(ui: &mut Ui, r: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    ui.card(r);
-    let mut a = r.inset(10.0, 9.0);
-    if let Some(t) = &st.timer {
-        let (time, full) = t.shown();
-        let ring = a.cut_left(34.0);
-        ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, full, c.accent, c.track);
-        a.cut_left(10.0);
-        ui.text(&time, a.cut_left(86.0), 20.0, 600, c.text);
-        ui.icon_button(a.cut_right(34.0), g::CLOSE, tr("End"), Act::TimerStop);
-        a.cut_right(4.0);
-        let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
-        ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        if t.counts_up() && t.paused.is_none() {
-            ui.icon_button(a.cut_right(34.0), g::FLAG, "Tur al", Act::Lap);
+        let box_ = a.center(a.w, DRUM_ROW * 3.0);
+        ui.p.fill(box_.center(box_.w, DRUM_ROW), 9.0, c.track);
+        for (half, minutes) in box_.columns(2, 0.0).into_iter().zip([false, true]) {
+            drum(ui, half, w, minutes);
         }
-        ui.text(
-            if t.focus {
-                tr("Focus: alerts are quiet")
-            } else if t.counts_up() {
-                "Kronometre"
-            } else {
-                tr("Timer")
-            },
-            a,
-            12.5,
-            400,
-            c.dim,
-        );
-        return;
     }
-    let mut row = a.cut_bottom(34.0);
-    a.cut_bottom(8.0);
-    let half = row.cut_right((row.w - 8.0) / 2.0);
-    row.cut_right(8.0);
-    ui.button(row, Some(g::TIMER), "Kronometre", Kind::Normal, Act::Stopwatch);
-    ui.button(half, Some(g::FOCUS), &format!("{} {}", tr("Focus"), st.cfg.home.focus_minutes), Kind::Primary, Act::Focus);
-    for n in [15, 5] {
-        ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} {}", tr("min")), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
-        a.cut_right(6.0);
+    right.cut_left(16.0);
+    let col = right.center(right.w, 84.0);
+    let (title, time) = match w {
+        Work::Stopwatch => ("Sıfırdan sayar", String::new()),
+        _ if secs == 0 => ("Süreyi kaydırarak seç", String::new()),
+        Work::Off => ("Kapanma saati", st.clock(minutes(st.now + secs))),
+        Work::Sleep => ("Uyku saati", st.clock(minutes(st.now + secs))),
+        _ => ("Bitiş", st.clock(minutes(st.now + secs))),
+    };
+    let top = rect(col.x, col.y, col.w, 42.0);
+    if time.is_empty() {
+        ui.center(title, top, 12.5, 400, c.dim);
+    } else {
+        ui.center(title, rect(top.x, top.y, top.w, 17.0), 12.0, 400, c.dim);
+        ui.center(&time, rect(top.x, top.y + 16.0, top.w, 24.0), 17.0, 600, c.text);
     }
-    ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
-    ui.p.icon(g::TIMER, a.cut_left(20.0), 15.0, c.dim);
-    a.cut_left(6.0);
-    ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
+    let b = rect(col.x, col.bottom() - 36.0, col.w, 36.0);
+    // Nobody is to lose one that runs without knowing.
+    let other = st.timer.as_ref().filter(|t| !matches!(w, Work::Off | Work::Sleep) && t.work() != w);
+    let said = other.map(|t| format!("Başlayınca {} biter", t.work().name().to_lowercase()));
+    let kind = if w == Work::Stopwatch || secs > 0 { Kind::Primary } else { Kind::Normal };
+    ui.button(b, None, "Başlat", kind, if kind == Kind::Primary { Act::Begin } else { Act::None }).tip = said;
 }
-
-/// When the computer goes off by itself, or a choice of when.
-fn switch_off(ui: &mut Ui, r: Rect) {
+/// One drum: what is in the middle counts. Further up and down the numbers get smaller and fade.
+fn drum(ui: &mut Ui, r: Rect, w: Work, minutes: bool) {
     let (st, c) = (ui.st, ui.c);
-    ui.card(r);
-    let mut a = r.inset(10.0, 9.0);
-    if let Some(p) = &st.off {
-        let now = super::bar::utc(st);
-        ui.p.icon(g::POWER, a.cut_left(34.0), 17.0, c.accent);
-        a.cut_left(10.0);
-        ui.text(&st.clock(minutes(st.now + p.at - now)), a.cut_left(86.0), 20.0, 600, c.text);
-        ui.icon_button(a.cut_right(34.0), g::CLOSE, "Kapatmayı iptal et", Act::OffNever).tip = Some("Kapatmayı iptal et".into());
-        ui.text(&format!("Kapanmaya {} kaldı", smooth_core::shutdown::span(p.minutes(now))), a, 12.5, 400, c.dim);
-        return;
+    let l = &st.lengths[w as usize];
+    let (d, unit, name) = if minutes { (&l.minutes, "dk", "Dakika") } else { (&l.hours, "sa", "Saat") };
+    let n = rect(r.x + r.w / 2.0 - 34.0, r.y, 34.0, r.h);
+    ui.p.clip(r);
+    let first = d.at.round() as i64 - 2;
+    for place in first..first + 5 {
+        let off = place as f32 - d.at;
+        let near = (1.0 - off.abs() / 1.75).clamp(0.0, 1.0);
+        let y = r.cy() + off * DRUM_ROW * (1.0 - 0.06 * off.abs());
+        let size = 15.0 + 5.0 * (1.0 - off.abs()).max(0.0);
+        ui.right(&d.number(place).to_string(), rect(n.x, y - DRUM_ROW / 2.0, n.w, DRUM_ROW), size, 600, c.text.alpha(c.text.a * near));
     }
-    for h in [4, 2, 1] {
-        ui.button(a.cut_right(55.0), None, &format!("{h} sa"), Kind::Normal, Act::OffIn(h * 3600)).label = format!("Bilgisayarı {h} saat sonra kapat");
+    ui.p.unclip();
+    ui.text(unit, rect(n.right() + 7.0, r.cy() - 8.0, 24.0, 18.0), 13.0, 400, c.dim);
+    let s = ui.spot(r, &format!("{name}: {}", d.value()), 10.0, Act::Drum(minutes));
+    s.glow = None;
+}
+fn running(ui: &mut Ui, mut a: Rect, t: &Timer) {
+    let c = ui.c;
+    let (time, full) = t.shown();
+    let ring = a.cut_left(72.0);
+    ui.p.ring(ring.cx(), ring.cy(), 27.0, 5.0, full, c.accent, c.track);
+    ui.p.icon(t.work().glyph(), ring, 17.0, c.dim);
+    a.cut_left(12.0);
+    let mut put = |gl, l, act| {
+        let b = a.cut_right(36.0).center(36.0, 36.0);
         a.cut_right(6.0);
+        ui.p.fill(b, 18.0, c.track);
+        ui.icon_button(b, gl, l, act).tip = Some(l.into());
+    };
+    put(g::CLOSE, tr("End"), Act::TimerStop);
+    let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
+    put(gl, l, Act::TimerPause);
+    if t.counts_up() && t.paused.is_none() {
+        put(g::FLAG, "Tur al", Act::Lap);
     }
-    ui.spot(a, "Bilgisayarı kapat", 10.0, Act::Field(Field::Off)).role = Role::Field;
-    ui.p.icon(g::POWER, a.cut_left(20.0), 15.0, c.dim);
-    a.cut_left(6.0);
-    ui.edit(a, Field::Off, "Kapat: 1sa 30dk…", 13.0);
+    let said = match t.laps.len() {
+        _ if t.focus => tr("Focus: alerts are quiet").to_string(),
+        _ if t.paused.is_some() => "Duraklatıldı".into(),
+        0 => t.work().name().into(),
+        n => format!("{n} tur"),
+    };
+    two(ui, a, &time, &said);
+}
+/// The computer goes off or to sleep by itself.
+fn planned(ui: &mut Ui, mut a: Rect, p: &smooth_core::shutdown::Plan) {
+    let (st, c) = (ui.st, ui.c);
+    let now = super::bar::utc(st);
+    let sign = a.cut_left(72.0);
+    ui.p.fill(sign.center(56.0, 56.0), 28.0, c.track);
+    let (work, what, stop) = if p.sleep { (Work::Sleep, "Uykuya", "Uykuyu iptal et") } else { (Work::Off, "Kapanmaya", "Kapatmayı iptal et") };
+    ui.p.icon(work.glyph(), sign, 22.0, c.accent);
+    a.cut_left(12.0);
+    let b = a.cut_right(36.0).center(36.0, 36.0);
+    a.cut_right(6.0);
+    ui.p.fill(b, 18.0, c.track);
+    ui.icon_button(b, g::CLOSE, stop, Act::OffNever).tip = Some(stop.into());
+    two(ui, a, &st.clock(minutes(st.now + p.at - now)), &format!("{what} {} kaldı", smooth_core::shutdown::span(p.minutes(now))));
+}
+/// A time, and below it what it is.
+fn two(ui: &Ui, a: Rect, time: &str, said: &str) {
+    let a = a.center(a.w, 52.0);
+    ui.text(time, rect(a.x, a.y, a.w, 34.0), 26.0, 600, ui.c.text);
+    ui.text(said, rect(a.x, a.y + 34.0, a.w, 18.0), 12.5, 400, ui.c.dim);
 }
 
 fn rows(st: &State, t: Tab) -> usize {
@@ -1018,7 +1075,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     let (w, more) = (ui.p.measure(&title, 14.0, 600) + 8.0, ui.p.measure(&number, 13.0, 400) + 2.0);
     let mut t = head.cut_left(w + more + 26.0);
     ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
-    ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
+    ui.p.icon(if st.month { g::UP } else { g::DOWN }, t.cut_right(20.0), 10.0, c.dim);
     ui.text(&title, t.cut_left(w), 14.0, 600, c.text);
     ui.text(&number, t, 13.0, 400, c.dim);
 
@@ -1081,7 +1138,8 @@ fn agenda(ui: &mut Ui, mut a: Rect) {
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
+    let rows = agenda_rows(st, ui.ctx);
+    for (i, (start, end, title, place, own)) in list.iter().take(rows).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
         if let Some(p) = st.payments.iter().find(|p| own.is_none() && !p.paid && p.name == *title && p.is_on(st.day)) {
@@ -1100,8 +1158,8 @@ fn agenda(ui: &mut Ui, mut a: Rect) {
         if let Some(k) = own {
             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
         }
-        if i == 3 && list.len() > 4 {
-            ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
+        if i + 1 == rows && list.len() > rows {
+            ui.right(&format!("+{}", list.len() - rows), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
         }
         let w = ui.p.measure(title, 13.0, 400).min(r.w);
         ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });

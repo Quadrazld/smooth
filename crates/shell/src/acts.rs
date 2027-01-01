@@ -190,8 +190,22 @@ impl App {
                 }
                 self.dirty |= topic::TIMER;
             }
-            Act::Stopwatch => self.timer(Timer::up(Duration::ZERO)),
-            Act::OffIn(secs) => self.plan_off(Some(secs)),
+            Act::Work(w) => {
+                self.set_field(None);
+                self.st.work = w;
+                self.dirty |= topic::TIMER;
+            }
+            // Only the keys come here; the pointer takes hold of it.
+            Act::Drum(minutes) => self.turn_drum(minutes, 1),
+            Act::Begin => {
+                let secs = self.st.length().map_or(0, |l| l.secs());
+                match self.st.work {
+                    Work::Stopwatch => self.timer(Timer::up(Duration::ZERO)),
+                    _ if secs == 0 => {}
+                    Work::Focus | Work::Timer => self.timer(Timer::new(secs, self.st.work == Work::Focus)),
+                    Work::Off | Work::Sleep => self.plan_off(Some(smooth_core::shutdown::Plan::new(util::now(), secs, self.st.work == Work::Sleep))),
+                }
+            }
             Act::OffNever => self.plan_off(None),
             Act::Focus => self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true)),
             Act::TimerPause => {
@@ -1098,20 +1112,6 @@ impl App {
                     }
                 }
                 clear(self);
-            }
-            Field::Timer => {
-                if let Some(s) = quickadd::duration(&text) {
-                    clear(self);
-                    self.set_field(None);
-                    self.timer(Timer::new(s, false));
-                }
-            }
-            Field::Off => {
-                if let Some(s) = quickadd::duration(&text) {
-                    clear(self);
-                    self.set_field(None);
-                    self.plan_off(Some(s));
-                }
             }
             Field::WifiPassword => {
                 if let Some(ssid) = self.st.wifi_ask.take() {

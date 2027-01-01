@@ -76,7 +76,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let pin = |i: Island| st.cfg.bar.pin_for(screen, if guests.contains(&i) { Island::Pill } else { i });
     // One that comes and goes by itself does not count, or the button would leave its corner and return with every download.
     let last = items.iter().rposition(|i| i.kind == Island::ShowDesktop || pin(i.kind).is_none() && !i.kind.visits());
-    let corner = last.filter(|n| items[*n].kind == Island::ShowDesktop && pin(Island::ShowDesktop) != Some(Pin::Left)).map(|n| items.remove(n));
+    let corner = last.filter(|n| items[*n].kind == Island::ShowDesktop && pin(Island::ShowDesktop) != Some(Pin::Left) && !st.cfg.bar.free(screen)).map(|n| items.remove(n));
     let corner = corner.map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
     // Islands can sit at the edges, leaving the middle free; the rest stay in a row in the middle.
     let width = ctx.w;
@@ -287,6 +287,21 @@ mod tests {
         let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
+    }
+    #[test]
+    fn the_button_for_the_desktop_can_be_pulled_out_of_the_corner() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let s = st.screen_of(ctx.monitor);
+        st.cfg.bar.order.push(Island::ShowDesktop);
+        let last = *st.cfg.bar.order.iter().rfind(|i| **i != Island::ShowDesktop).unwrap();
+        let at = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).into_iter().find(|i| i.0 == Island::ShowDesktop).unwrap().1;
+        st.cfg.bar.carry(s, Island::ShowDesktop, Some(last), None, 0.1);
+        let v = islands(&st, &sh, &mut ctx, None);
+        let n = v.iter().position(|i| i.0 == Island::ShowDesktop).unwrap();
+        assert_eq!(v[n - 1].1.right() + GAP, v[n].1.x, "it is one of the row");
+        st.cfg.bar.carry(s, Island::ShowDesktop, Some(last), None, 0.9);
+        assert!(at(&st, &mut ctx).right() >= ctx.w - MARGIN - 1.0);
     }
     #[test]
     fn a_message_takes_the_place_of_the_clock() {

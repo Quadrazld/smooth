@@ -155,6 +155,7 @@ pub enum Tick {
     Rise,
     /// So does the logo of Discord.
     Logo,
+    Spin,
     /// It has been seen for long enough.
     Sink,
     /// The table of payments may have changed.
@@ -481,6 +482,14 @@ pub struct App {
     /// When the sky was last moved on.
     pub sky_at: Instant,
     pub logo_at: Instant,
+    /// When the hand last moved the drum in the place of an island.
+    pub reel_at: Instant,
+    /// When the drums last went on.
+    pub spin_at: Instant,
+    /// A wheel over what turns one at a time.
+    pub notches: smooth_core::queue::Notches,
+    /// Where the island that is dragged was taken, or last went to another place.
+    pub held_from: f32,
     /// The windows that were put away from the bar, the last one at the end.
     pub away: Vec<isize>,
     pub grab: crate::input::Grab,
@@ -710,6 +719,10 @@ impl App {
             aeri_turned: None,
             sky_at: Instant::now(),
             logo_at: Instant::now(),
+            reel_at: Instant::now(),
+            spin_at: Instant::now(),
+            notches: Default::default(),
+            held_from: 0.0,
             away: vec![],
             grab: crate::input::Grab::None,
             sheet_click: None,
@@ -2421,6 +2434,7 @@ impl App {
                 }
             }
             Tick::Logo => self.logo_moves(),
+            Tick::Spin => self.drums_move(),
             Tick::Sink => {
                 self.st.logo.iter_mut().for_each(|l| _ = l.leave());
                 self.logo_goes();
@@ -2749,6 +2763,7 @@ impl App {
                 }
                 if t.as_ref().map(|t| (&t.app, &t.title)) != st.track.as_ref().map(|t| (&t.app, &t.title)) {
                     st.peek = None;
+                    st.reel.take_if(|r| r.of == Reels::Songs);
                 }
                 st.track = t;
                 st.place_song();
@@ -3979,6 +3994,10 @@ impl App {
             What::Home => {
                 self.st.months = false;
                 self.st.day = self.st.today();
+                // The whole month, if the screen is high enough for it.
+                self.st.month = true;
+                self.st.month = self.screen(self.st.monitor).is_none_or(|s| crate::views::home::fits(&self.st, s.ctx));
+                self.st.open_work(util::now());
                 self.st.now = util::local_now();
                 self.later(Tick::Payments, 0);
             }
@@ -4583,7 +4602,8 @@ impl App {
             self.st.timer = Some(timer);
         }
         if let Some(at) = off {
-            self.st.off = Some(shutdown::Plan::at(at, util::now()));
+            let (at, sleep) = at;
+            self.st.off = Some(shutdown::Plan::at(at, util::now(), sleep));
             self.look_off();
         }
         let was = self.memory.clone();
@@ -4690,10 +4710,10 @@ impl App {
         crate::later::keep(self.st.off.as_ref(), self.st.timer.as_ref().map(timer))
     }
 
-    // Switching the computer off.
+    // Switching the computer off, or sending it to sleep.
 
-    pub fn plan_off(&mut self, secs: Option<i64>) {
-        self.st.off = secs.map(|s| shutdown::Plan::new(util::now(), s));
+    pub fn plan_off(&mut self, plan: Option<shutdown::Plan>) {
+        self.st.off = plan;
         self.cancel(Tick::Off);
         self.look_off();
         self.dirty |= topic::TIMER;
@@ -4704,24 +4724,32 @@ impl App {
         match p.look(now) {
             shutdown::Now::Wait => {}
             shutdown::Now::Warn(m) => {
-                self.say(&format!("Bilgisayar {m} dakika sonra kapanacak"), "İptal etmek için tıkla");
+                let said = p.warning(m);
+                self.say(&said, "İptal etmek için tıkla");
                 if let Some(t) = &mut self.st.toast {
                     t.to = To::Home;
                 }
             }
             shutdown::Now::Missed => {
+                let said = p.missed();
                 self.st.off = None;
-                self.say("Bilgisayar kapatılmadı", "Kapanma saati uykudayken geçti");
+                if let Some([title, body]) = said {
+                    self.say(title, body);
+                }
             }
             shutdown::Now::Off => {
+                let (sleep, instead) = (p.sleep, p.instead());
                 self.st.off = None;
                 self.dirty |= topic::TIMER;
                 // A copy that is only tried out leaves the computer alone.
                 if self.run.hands_off {
-                    self.say("Deneme", "Bilgisayar şimdi kapanırdı");
+                    self.say("Deneme", instead);
                     return;
                 }
                 self.close(false);
+                if sleep {
+                    return util::session::sleep();
+                }
                 self.save();
                 // Not by force: a program with something unsaved may still object, and Windows asks about it.
                 util::session::shut_down();

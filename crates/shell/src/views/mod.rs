@@ -1,4 +1,5 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
+pub mod air;
 pub mod bar;
 pub mod clips;
 pub mod diary;
@@ -161,6 +162,14 @@ pub fn passes(old: &Key, new: &Key) -> bool {
     let song = |k: &Key| k.shell.starts_with("m\n");
     song(old) && song(new) || turned(old, new).is_some()
 }
+const REEL: &str = "reel";
+/// A drum takes the place of an island, or goes: what is in the middle of both is the same.
+pub fn reels(old: &Key, new: &Key) -> bool {
+    is_reel(old) != is_reel(new)
+}
+pub fn is_reel(k: &Key) -> bool {
+    k.shell == REEL
+}
 /// The island of downloads was turned to another one, by so many: aside, or up and down. Messages in the place of the clock follow each other like that too.
 fn turned(old: &Key, new: &Key) -> Option<(i32, i32)> {
     let read = |k: &Key| {
@@ -190,12 +199,10 @@ pub fn peeks(old: &Key, new: &Key) -> Option<(i32, i32)> {
 pub fn lag(st: &State, monitor: isize, w: &What) -> Option<(f32, f32)> {
     use smooth_core::config::Island as I;
     match w {
-        What::Island(I::Pill) if st.pill() == Pill::Media => st.peek.and_then(|p| p.lag()).map(|l| (0.0, l)),
         What::Island(i) if st.tells(monitor, *i) => None,
         What::Island(i @ (I::Clock | I::Status | I::Downloads)) => {
-            let outlet = st.outlet_turn.lag().filter(|_| *i == I::Status && st.cfg.bar.outputs).map(|l| (0.0, l));
             let shares = *i == I::Downloads || st.fetch_host(monitor) == Some(*i);
-            outlet.or_else(|| st.fetch_turn.lag().filter(|_| shares).map(|l| if st.fetch_aside { (l, 0.0) } else { (0.0, l) }))
+            st.fetch_turn.lag().filter(|_| shares).map(|l| if st.fetch_aside { (l, 0.0) } else { (0.0, l) })
         }
         _ => None,
     }
@@ -207,6 +214,7 @@ pub fn key(st: &State, monitor: isize, w: &What) -> Key {
     // The outputs of sound pass by in the same way, on top of what the downloads behind the same island do.
     let outlet = |by: i32| format!("f\n{}\n\n{:?}", by.wrapping_add(st.outlet_turn.by), st.outlet_shown().map(|d| &d.id));
     let (shell, content) = match w {
+        What::Island(i) if st.reel_on(monitor, *i).is_some() => (REEL.into(), String::new()),
         What::Island(I::Pill) => (
             match st.pill() {
                 Pill::Media => format!("m\n{}\n{}", st.peek.map_or(0, |p| p.by), st.track.as_ref().map_or("", |t| t.title.as_str())),
@@ -403,6 +411,25 @@ mod tests {
         assert!(key(&st, 0, &w).shell == was.shell && lag(&st, 0, &w).is_none());
     }
     #[test]
+    fn a_drum_takes_the_place_of_its_own_island_only() {
+        use smooth_core::config::Island;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.alerts.downloads_with_clock = false;
+        let w = What::Island(Island::Status);
+        let was = key(&st, 0, &w);
+        st.reel = Some(Reel { of: Reels::Outlets(vec!["a".into(), "b".into()]), drum: smooth_core::drum::Drum::line(0, 1, 0) });
+        let drum = key(&st, 0, &w);
+        assert!(reels(&was, &drum) && reels(&drum, &was) && !reels(&drum, &drum) && !passes(&was, &drum) && change(&was, &drum) == Change::Page);
+        assert!([Island::Pill, Island::Clock, Island::Downloads].iter().all(|i| st.reel_on(0, *i).is_none()));
+        // It keeps its page while it turns.
+        st.reel.iter_mut().for_each(|r| r.drum.turn(1));
+        assert!(key(&st, 0, &w).shell == drum.shell);
+        // Nothing plays any more: there is nothing to turn in the pill.
+        st.reel = Some(Reel { of: Reels::Songs, drum: smooth_core::drum::Drum::line(-1, 1, 0) });
+        assert!(st.reel_on(0, Island::Pill).is_none() && st.reel_on(0, Island::Status).is_none());
+    }
+    #[test]
     fn outputs_pass_by_and_the_status_comes_back() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
@@ -412,7 +439,7 @@ mod tests {
         let w = What::Island(smooth_core::config::Island::Status);
         let was = key(&st, 0, &w);
         st.outlet_turn.turn(1);
-        st.outlet = Some(Outlet { from: "a".into(), by: 1, to: "b".into() });
+        st.outlet = Some(Outlet { to: "b".into() });
         let other = key(&st, 0, &w);
         assert!(passes(&was, &other) && was.shell != other.shell);
         // Downloads that are turned somewhere else have nothing to do with it.

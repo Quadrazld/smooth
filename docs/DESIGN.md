@@ -375,7 +375,7 @@ A pin in that panel keeps it (`Shown.pinned`, `Slot::Pinned`). It then leaves th
 when pointed at, and it has no keyboard. It makes room for a panel that needs its place and for what is full screen, and comes back. The pin or a click on the pill closes it. It is not remembered when Smooth ends.
 Pinned, it can be pulled sideways by its end, and its pill goes along (`State::away`, `tow` in `core/layout.rs`): the others step aside or into the place it has left, and the order in the settings stays as it was. Without the pin both slide back, and only then does the panel close.
 
-Pulled up or down (`Peek` in `core/queue.rs`), the pill shows the names of the songs to come or of those before, like a reel, one for every pull however long it is, while the song goes on; a moment after it is let go it is back. What comes next only Aeri tells: Windows knows nothing but the song that plays. Those before are the last two Smooth has seen the player play (`Heard`), in memory only. With Aeri the wave is a button meanwhile and plays the song that is looked at.
+Pulled up or down, the pill becomes a drum (`State::reel`, `Drum::line`, the same as for the length of a timer) with the songs to come and those before. It follows the hand, runs on when it is thrown and rests on one of them, which the pill then shows for a moment while the song goes on. Steps along the way were tried first, and then songs that snap into place: with both one had to aim. Outputs and downloads are turned in the same way; only where there are two sides, as the clock and the downloads behind it, every pull is one step (`Peek` in `core/queue.rs`). What comes next only Aeri tells: Windows knows nothing but the song that plays. Those before are the last two Smooth has seen the player play (`Heard`), in memory only. With Aeri the wave is a button meanwhile and plays the song that is looked at.
 
 A game covers one screen. On the others the pill goes on, with its words and bars.
 
@@ -574,6 +574,13 @@ It goes by the clock: a moment the computer slept through is over two minutes la
 warns in a window of Windows with a button to call it off, and ends when nothing is left. The next copy asks it to stop, and it writes down what is left for that one. What was written down more than two minutes ago does not switch anything off,
 and after a restart of Windows nobody waits any more.
 Nothing is forced, so a program with something unsaved can still stop it. A copy with `SMOOTH_TEST` only says that it would.
+The same plan can send the computer to sleep instead (`Plan::sleep`). There is one plan at a time. One that was missed because the computer slept already says nothing.
+How long something takes is chosen on two drums (`core/drum.rs`): they follow the hand, run on when they are let go and always rest on a number. They ask for frames only while they turn.
+
+## The weather behind its panel
+
+`core/air.rs` says what is in the air for a weather and how each thing moves, as loops; `views/air.rs` gives it colours, and `compose/air.rs` hands the loops to the compositor. So it moves without the program doing anything, and it is gone with the panel.
+Without animations it stands still. It is the same every time, so painting the panel again does not make it jump.
 
 ## Diaries
 
@@ -617,7 +624,7 @@ Programs paint the badges on their buttons themselves, mostly a small red spot w
 painted in the colours of the bar and in the middle. Any other picture stays as it is.
 
 ## What the sound comes out of
-The sign of the volume is pulled like a song in the pill (`queue::Peek`, the belt), but the output is only switched when the hand lets go: some take a second
+The sign of the volume is pulled like a song in the pill, but the output is only switched when the drum has come to rest: some take a second
 to wake up, and those passed on the way are not meant. The signs of headphones and monitors are those with sound in them, as plain headphones stand for a battery.
 The phone gets names and places, never the ids of Windows.
 

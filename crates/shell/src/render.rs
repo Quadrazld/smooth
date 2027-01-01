@@ -140,8 +140,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Todo;
             What::Home
         }
-        "home-off" => {
-            st.off = Some(smooth_core::shutdown::Plan::new(smooth_platform::util::now(), 4 * 3600 - 30));
+        "home-off" | "home-sleep" => {
+            st.off = Some(smooth_core::shutdown::Plan::new(smooth_platform::util::now(), 4 * 3600 - 30, name == "home-sleep"));
+            st.work = if name == "home-sleep" { Work::Sleep } else { Work::Off };
+            What::Home
+        }
+        "home-clock" | "home-wait" | "home-stopwatch" | "home-stopwatch-wait" => {
+            (st.month, st.work) = (true, if name.starts_with("home-stopwatch") { Work::Stopwatch } else { Work::Timer });
+            st.timer = match name {
+                "home-clock" => Some(Timer::new(5000, false)),
+                "home-stopwatch" => Some(Timer { laps: vec![13_400, 31_900], ..Timer::up(Duration::from_millis(73_400)) }),
+                _ => None,
+            };
+            What::Home
+        }
+        // On its way from one number to another.
+        "home-turning" => {
+            let l = &mut st.lengths[Work::Focus as usize];
+            l.minutes.turn(6);
+            l.step(0.12, false);
             What::Home
         }
         "notes" => {
@@ -279,6 +296,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.only_open = true;
             return Some(vec![]);
         }
+        "weather-clear" | "weather-partly" | "weather-cloudy" | "weather-rain" | "weather-snow" | "weather-storm" | "weather-night" | "weather-partly-night" => {
+            use smooth_core::feeds::Sky::*;
+            if let Some(w) = &mut st.weather {
+                let all = [("clear", Clear), ("night", Clear), ("partly", Partly), ("cloudy", Cloudy), ("rain", Rain), ("snow", Snow), ("storm", Storm)];
+                w.sky = all.into_iter().find(|s| name[8..].starts_with(s.0)).map_or(w.sky, |s| s.1);
+                w.day = !name.ends_with("night");
+            }
+            What::Weather
+        }
         "fog" | "fog-panel" => {
             use smooth_core::feeds::Sky;
             if let Some(w) = &mut st.weather {
@@ -329,7 +355,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             if name == "status-ears-low" {
                 st.sound.volume = 0.1;
             }
-            st.outlet = name.starts_with("status-outlet").then(|| Outlet { from: "a".into(), by: 0, to: to.into() });
+            st.outlet = name.starts_with("status-outlet").then(|| Outlet { to: to.into() });
             What::Island(Island::Status)
         }
         "status-rings" => {
@@ -577,6 +603,33 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.code = None;
             (st.hushed, st.hush_seen) = (true, if name == "pill-hushed" { 1.0 } else { 0.5 });
             What::Island(Island::Pill)
+        }
+        "pill-reel" | "pill-reel-end" | "status-reel" | "downloads-reel" => {
+            use smooth_core::drum::Drum;
+            let (of, count, island) = match name {
+                "status-reel" => {
+                    (st.cfg.bar.outputs, st.code) = (true, None);
+                    st.sound.devices.push(os::audio::Device { id: "c".into(), name: "G27Q2 (NVIDIA High Definition Audio)".into(), headphones: false, screen: true });
+                    (Reels::Outlets(st.outlets().map(|d| d.id.clone()).collect()), 3, Island::Status)
+                }
+                "downloads-reel" => {
+                    pick(st, "downloads");
+                    (Reels::Fetches(st.fetched().map(|f| f.key()).collect()), 5, Island::Downloads)
+                }
+                _ => {
+                    aeri(st, false);
+                    (Reels::Songs, 1, Island::Pill)
+                }
+            };
+            let mut drum = if of == Reels::Songs { Drum::line(-1, st.around().1 as i32, 1) } else { Drum::line(0, count - 1, 1) };
+            drum.grab();
+            drum.pull(if name.ends_with("end") { 99.0 } else { 0.3 }, 1.0);
+            if island != Island::Pill {
+                drum.end(1.0);
+                drum.step(0.0, true);
+            }
+            st.reel = Some(Reel { of, drum });
+            What::Island(island)
         }
         "aeri" | "aeri-liked" | "pill-aeri" => {
             aeri(st, name == "aeri-liked");
@@ -1235,6 +1288,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
+        if *w == What::Weather {
+            if let Some(a) = st.weather.as_ref().map(|w| (w.sky, w.day)) {
+                views::air::picture(ui.p, a, st.pal.dark);
+            }
+        }
         views::draw(&mut ui, w);
         out = ui.out;
         if let Some((r, q)) = out.ring {

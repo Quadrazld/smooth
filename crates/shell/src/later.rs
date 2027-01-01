@@ -2,7 +2,7 @@
 //! there is something to wait for, and gives it back to the next copy.
 use crate::guard;
 use smooth_core::shutdown::{Now, Plan};
-use smooth_core::store::{self, KeptTimer};
+use smooth_core::store::{self, KeptOff, KeptTimer};
 use smooth_platform::util;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,21 +27,21 @@ fn timer_file() -> PathBuf {
 /// Write down what is left to do. `false`: there is nothing that goes on by itself.
 pub fn keep(off: Option<&Plan>, timer: Option<KeptTimer>) -> bool {
     let saved = |r: std::io::Result<()>| r.is_ok();
-    let off = off.is_some_and(|p| saved(store::save(&off_file(), &(p.at, util::now()))));
+    let off = off.is_some_and(|p| saved(store::save(&off_file(), &KeptOff { at: p.at, written: util::now(), sleep: p.sleep })));
     // A stopwatch goes by the clock, so nobody has to wait for it.
     let runs = timer.as_ref().is_some_and(|t| !t.paused && t.total > 0);
     timer.is_some_and(|t| saved(store::save(&timer_file(), &t))) && runs || off
 }
-/// Take it back.
-pub fn take() -> (Option<i64>, Option<KeptTimer>) {
+/// Take it back: when it goes off, and whether it only goes to sleep.
+pub fn take() -> (Option<(i64, bool)>, Option<KeptTimer>) {
     let now = util::now();
     let (off, timer) = (off_file(), timer_file());
-    let kept: Option<(i64, i64)> = off.exists().then(|| store::load(&off));
+    let kept: Option<KeptOff> = off.exists().then(|| store::load(&off));
     let run = timer.exists().then(|| store::load(&timer));
     for f in [off, timer] {
         let _ = std::fs::remove_file(f);
     }
-    (kept.filter(|(at, written)| (0..FRESH).contains(&(now - written)) && *at > now).map(|o| o.0), run)
+    (kept.filter(|k| (0..FRESH).contains(&(now - k.written)) && k.at > now).map(|k| (k.at, k.sleep)), run)
 }
 
 fn event() -> HSTRING {
@@ -81,7 +81,7 @@ pub fn wait(pid: u32, trial: bool) {
         return;
     }
     let (at, timer) = take();
-    let mut off = at.map(|at| Plan::at(at, util::now()));
+    let mut off = at.map(|(at, sleep)| Plan::at(at, util::now(), sleep));
     // One that is paused stays where it is.
     let (paused, mut timer) = timer.map_or((None, None), |t| if t.paused || t.total == 0 { (Some(t), None) } else { (None, Some(t)) });
     keep(None, paused);
@@ -96,16 +96,23 @@ pub fn wait(pid: u32, trial: bool) {
         if let Some(p) = &mut off {
             let soon = first && p.minutes(now) <= 5;
             match p.look(now) {
-                Now::Wait if soon => warn(p.minutes(now), &called_off, wake),
+                Now::Wait if soon => warn(p, p.minutes(now), &called_off, wake),
                 Now::Wait => {}
-                Now::Warn(m) => warn(m, &called_off, wake),
+                Now::Warn(m) => warn(p, m, &called_off, wake),
                 Now::Missed => {
+                    if let Some([title, body]) = p.missed() {
+                        say(&format!("{title}. {body}."), wake);
+                    }
                     off = None;
-                    say("Bilgisayar kapatılmadı: kapanma saati uykudayken geçti.", wake);
                 }
                 Now::Off if trial => {
+                    say(&format!("Deneme. {}.", p.instead()), wake);
                     off = None;
-                    say("Deneme: bilgisayar şimdi kapanırdı.", wake);
+                }
+                // A timer goes on when it is awake again.
+                Now::Off if p.sleep => {
+                    off = None;
+                    util::session::sleep_here();
                 }
                 // Not by force, as in the program itself.
                 Now::Off => return util::session::shut_down(),
@@ -165,9 +172,9 @@ fn show(text: String, kind: MESSAGEBOX_STYLE, wake: HANDLE, then: impl FnOnce(bo
 fn say(text: &str, wake: HANDLE) {
     show(text.into(), MB_OK | MB_ICONINFORMATION, wake, |_| {});
 }
-fn warn(minutes: i64, called_off: &Arc<AtomicBool>, wake: HANDLE) {
+fn warn(p: &Plan, minutes: i64, called_off: &Arc<AtomicBool>, wake: HANDLE) {
     let flag = called_off.clone();
-    show(format!("Bilgisayar {minutes} dakika sonra kapanacak.\n\nKapanmasın istiyorsan İptal'e bas."), MB_OKCANCEL | MB_ICONWARNING, wake, move |no| {
+    show(format!("{}.\n\nİstemiyorsan İptal'e bas.", p.warning(minutes)), MB_OKCANCEL | MB_ICONWARNING, wake, move |no| {
         if no {
             flag.store(true, Ordering::Relaxed);
         }

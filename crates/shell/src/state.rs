@@ -153,9 +153,6 @@ pub enum Field {
     Search,
     Todo,
     Agenda,
-    Timer,
-    /// When the computer goes off.
-    Off,
     WifiPassword,
     Town,
     Github,
@@ -286,12 +283,16 @@ pub enum Act {
     Lyrics(i32),
     Timer(i64),
     Focus,
-    /// Switch the computer off in so many seconds, or not at all.
-    OffIn(i64),
+    /// Another tab of what goes by the clock.
+    Work(Work),
+    /// The drum of the minutes, or that of the hours.
+    Drum(bool),
+    /// Start what is chosen there, for as long as the drums say.
+    Begin,
+    /// The computer is not to go off or to sleep by itself.
     OffNever,
     TimerPause,
     TimerStop,
-    Stopwatch,
     Lap,
     /// Let go of the drive with that number.
     Eject(u32),
@@ -606,6 +607,38 @@ impl Words {
     }
 }
 
+/// What goes by the clock, in the panel of the clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    Stopwatch,
+    Timer,
+    Focus,
+    Off,
+    Sleep,
+}
+impl Work {
+    pub const ALL: [Work; 5] = [Work::Stopwatch, Work::Timer, Work::Focus, Work::Off, Work::Sleep];
+    pub fn name(self) -> &'static str {
+        match self {
+            Work::Stopwatch => "Kronometre",
+            Work::Focus => "Odaklan",
+            Work::Off => "Kapat",
+            Work::Sleep => "Uyku",
+            Work::Timer => "Sayaç",
+        }
+    }
+    pub fn glyph(self) -> char {
+        use crate::ui::g;
+        match self {
+            Work::Stopwatch => g::TIMER,
+            Work::Focus => g::FOCUS,
+            Work::Off => g::POWER,
+            Work::Sleep => g::MOON,
+            Work::Timer => g::CLOCK,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Timer {
     /// In seconds; 0 for a stopwatch.
@@ -635,6 +668,13 @@ impl Timer {
     }
     pub fn counts_up(&self) -> bool {
         self.total == 0
+    }
+    pub fn work(&self) -> Work {
+        match self {
+            t if t.focus => Work::Focus,
+            t if t.counts_up() => Work::Stopwatch,
+            _ => Work::Timer,
+        }
     }
     /// What is left, or what has passed on a stopwatch.
     pub fn left(&self) -> Duration {
@@ -739,13 +779,45 @@ impl Fetch {
 /// Somebody pulls for another output.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outlet {
-    /// Where the pull began, and how far it is from there.
-    pub from: String,
-    pub by: i32,
-    /// The one it would be now.
     pub to: String,
 }
+/// What a drum in the place of an island is about, in the order it had when it was taken.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reels {
+    /// Counted from the one that plays.
+    Songs,
+    Fetches(Vec<(smooth_core::clients::Source, String)>),
+    /// Of the outputs the sound can come out of.
+    Outlets(Vec<String>),
+}
+#[derive(Clone, Debug)]
+pub struct Reel {
+    pub of: Reels,
+    pub drum: smooth_core::drum::Drum,
+}
 impl State {
+    /// The drum that is in the place of an island on a screen, from when it is pulled until it has come to rest.
+    pub fn reel_on(&self, monitor: isize, i: Island) -> Option<&Reel> {
+        let here = |r: &&Reel| match r.of {
+            Reels::Songs => i == Island::Pill && self.pill() == Pill::Media,
+            Reels::Fetches(_) => self.face(monitor, i) == Island::Downloads,
+            Reels::Outlets(_) => i == Island::Status && self.face(monitor, i) == i,
+        };
+        self.reel.as_ref().filter(|_| !self.tells(monitor, i)).filter(here)
+    }
+    /// How long the chosen thing is to take. A stopwatch has no end.
+    pub fn length(&mut self) -> Option<&mut smooth_core::drum::Length> {
+        (self.work != Work::Stopwatch).then(|| &mut self.lengths[self.work as usize])
+    }
+    pub fn drum(&mut self, minutes: bool) -> Option<&mut smooth_core::drum::Drum> {
+        self.length().map(|l| if minutes { &mut l.minutes } else { &mut l.hours })
+    }
+    /// The panel of the clock opens with the focus, unless something runs or the computer is about to go off.
+    pub fn open_work(&mut self, now: i64) {
+        self.lengths[Work::Focus as usize] = smooth_core::drum::Length::new(self.cfg.home.focus_minutes);
+        let soon = self.off.filter(|p| p.minutes(now) <= 5).map(|p| if p.sleep { Work::Sleep } else { Work::Off });
+        self.work = soon.or(self.timer.as_ref().map(Timer::work)).unwrap_or(Work::Focus);
+    }
     /// The outputs to choose from, without those that are passed over.
     pub fn outlets(&self) -> impl Iterator<Item = &smooth_platform::audio::Device> {
         self.sound.devices.iter().filter(|d| !self.cfg.bar.outputs_out.contains(&d.id)).take(24)
@@ -1107,6 +1179,8 @@ pub struct State {
     pub logo_web: bool,
     /// The pill shows the name of another song than the one that plays.
     pub peek: Option<smooth_core::queue::Peek>,
+    /// What is turned in the place of an island just now.
+    pub reel: Option<Reel>,
     pub heard: smooth_core::queue::Heard,
 
     pub stats: os::stats::Stats,
@@ -1171,6 +1245,9 @@ pub struct State {
     /// The devices whose battery is known.
     pub gauges: Vec<smooth_core::battery::Gauge>,
     pub off: Option<smooth_core::shutdown::Plan>,
+    pub work: Work,
+    /// How long each of `Work::ALL` is to take.
+    pub lengths: [smooth_core::drum::Length; 5],
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
@@ -1299,6 +1376,7 @@ impl State {
             logo: None,
             logo_web: false,
             peek: None,
+            reel: None,
             heard: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
@@ -1363,6 +1441,8 @@ impl State {
             rates_failed: false,
             gauges: vec![],
             off: None,
+            work: Work::Focus,
+            lengths: [0, 5, 25, 60, 30].map(smooth_core::drum::Length::new),
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
@@ -1690,10 +1770,16 @@ impl State {
     }
     /// The song the pill shows in place of the one that plays: its title, a line below that, and its place in the queue if it can be played.
     pub fn peeked(&self) -> Option<(String, String, Option<&smooth_core::aeri::Next>)> {
-        let (by, t) = (self.peek.map(|p| p.by).filter(|b| *b != 0)?, self.track.as_ref()?);
+        self.song_at(self.peek.map(|p| p.by).filter(|b| *b != 0)?)
+    }
+    /// The same for the one so many further on, or back.
+    pub fn song_at(&self, by: i32) -> Option<(String, String, Option<&smooth_core::aeri::Next>)> {
+        let t = self.track.as_ref()?;
         let n = by.unsigned_abs() as usize;
         let line = |place: String, artist: &str| if artist.is_empty() { place } else { format!("{place} · {artist}") };
-        Some(if by > 0 {
+        Some(if by == 0 {
+            (t.title.clone(), line("Çalıyor".into(), &t.artist), None)
+        } else if by > 0 {
             match self.aeri_says().map(|a| a.next.get(n - 1)) {
                 Some(Some(s)) => (s.title.clone(), line(if n == 1 { "Sıradaki".into() } else { format!("{n}. sırada") }, &s.artist), Some(s)),
                 Some(None) => ("Sırada şarkı yok".into(), "Liste burada bitiyor".into(), None),

@@ -185,6 +185,9 @@ pub struct Own {
     /// Those that would come by themselves, but not on this screen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub without: Vec<Island>,
+    /// The button for the desktop was pulled out of its corner and is like any other.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub free: bool,
 }
 impl Own {
     fn repair(&mut self) {
@@ -195,6 +198,7 @@ impl Own {
         self.right.retain(|i| self.order.contains(i) && !self.left.contains(i));
         once(&mut self.without);
         self.without.retain(|i| i.visits() && !self.order.contains(i));
+        self.free &= self.order.contains(&Island::ShowDesktop);
     }
 }
 fn once(v: &mut Vec<Island>) {
@@ -223,7 +227,13 @@ fn read_screens<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<Strin
         let name = Some(k.trim()).filter(|k| !k.is_empty())?;
         Some((
             name.to_owned(),
-            Own { order: list(v, "order")?, left: list(v, "left").unwrap_or_default(), right: list(v, "right").unwrap_or_default(), without: list(v, "without").unwrap_or_default() },
+            Own {
+                order: list(v, "order")?,
+                left: list(v, "left").unwrap_or_default(),
+                right: list(v, "right").unwrap_or_default(),
+                without: list(v, "without").unwrap_or_default(),
+                free: v.get("free").and_then(|f| f.as_bool()).unwrap_or_default(),
+            },
         ))
     };
     Ok(v.as_table().into_iter().flatten().filter_map(one).collect())
@@ -425,7 +435,7 @@ impl Bar {
         if self.own_of(s).is_none() {
             let order = self.order_for(s).to_vec();
             let at = |p: Pin| order.iter().copied().filter(|i| self.pin_for(s, *i) == Some(p)).collect();
-            let own = Own { left: at(Pin::Left), right: at(Pin::Right), order, without: vec![] };
+            let own = Own { left: at(Pin::Left), right: at(Pin::Right), order, ..Own::default() };
             self.screens.insert(s.key.to_owned(), own);
         }
         self.screens.entry(s.key.to_owned()).or_default()
@@ -484,6 +494,8 @@ impl Bar {
         }
         if to != Seated::Off {
             own.without.retain(|x| *x != i);
+        } else if i == Island::ShowDesktop {
+            own.free = false;
         }
         for v in [&mut own.left, &mut own.right] {
             v.retain(|x| *x != i);
@@ -492,7 +504,7 @@ impl Bar {
             Seated::Off => own.order.retain(|x| *x != i),
             _ if !own.order.contains(&i) => {
                 // The button for the desktop is in its corner because it is the last one, and stays that.
-                let end = own.order.len() - (own.order.last() == Some(&Island::ShowDesktop)) as usize;
+                let end = own.order.len() - (!own.free && own.order.last() == Some(&Island::ShowDesktop)) as usize;
                 own.order.insert(end, i);
             }
             _ => {}
@@ -503,13 +515,54 @@ impl Bar {
             _ => {}
         }
     }
+    /// Whether the button for the desktop was pulled out of its corner.
+    pub fn free(&self, s: Screen) -> bool {
+        self.own_of(s).is_some_and(|o| o.free)
+    }
+    /// Whether it stands there: it is the last one that is not at an edge, and nobody has pulled it out.
+    fn cornered(&self, s: Screen) -> bool {
+        let last = self.order_for(s).iter().rfind(|i| **i == Island::ShowDesktop || self.pin_for(s, **i).is_none() && !i.visits());
+        last == Some(&Island::ShowDesktop) && self.pin_for(s, Island::ShowDesktop) != Some(Pin::Left) && !self.free(s)
+    }
     /// An island was dragged to between two others. It belongs with them then: next to those at an edge it is one of the edge, too.
-    pub fn carry(&mut self, s: Screen, i: Island, after: Option<Island>, before: Option<Island>) {
-        let own = self.seat(s, i);
+    /// `lean`: where it is held in the gap between the two, from 0 to 1. Nearer to one of them it goes to where that one is, and in between it
+    /// stays as it was; so nobody has to pull an island from an edge past the whole of the next one.
+    pub fn carry(&mut self, s: Screen, i: Island, after: Option<Island>, before: Option<Island>, lean: f32) {
+        const NEAR: f32 = 0.45;
+        let mut corner = self.cornered(s);
+        // Something is taken past the button for the desktop: that gives way like any other, and is the next one from the edge then.
+        if corner && i != Island::ShowDesktop && after == Some(Island::ShowDesktop) && self.seat(s, i) != Seated::Off {
+            self.put(s, Island::ShowDesktop, Seated::Right);
+            self.own(s).free = true;
+            corner = false;
+        }
+        let mut own = self.seat(s, i);
         // The button for the desktop stands in its corner whatever is next to it.
-        let near = |x: Option<Island>| x.filter(|x| *x != Island::ShowDesktop).map(|x| self.seat(s, x));
+        let near = |x: Option<Island>| x.filter(|x| *x != Island::ShowDesktop || !corner).map(|x| self.seat(s, x));
         let (from, to) = (near(after).unwrap_or(Seated::Left), near(before).unwrap_or(Seated::Right));
-        let seat = if i == Island::ShowDesktop || own == Seated::Off || from > to { own } else { own.clamp(from, to) };
+        if i == Island::ShowDesktop && own != Seated::Off {
+            // Behind all the others: it goes back to the corner, or has not left it yet.
+            if before.is_none() && (from == Seated::Right || lean > 1.0 - NEAR || corner && lean >= NEAR) {
+                if !corner {
+                    let own = self.own(s);
+                    own.free = false;
+                    own.order.retain(|x| *x != i);
+                    own.order.push(i);
+                    own.left.retain(|x| *x != i);
+                }
+                return;
+            }
+            if corner {
+                own = Seated::Right;
+            }
+            self.own(s).free = true;
+        }
+        let seat = match () {
+            _ if own == Seated::Off || from > to => own,
+            _ if lean < NEAR => from,
+            _ if lean > 1.0 - NEAR => to,
+            _ => own.clamp(from, to),
+        };
         let mut order = self.order_for(s).to_vec();
         let with = |x: &Option<Island>| x.is_some_and(|x| self.seat(s, x) == seat);
         // The list also has the islands of the other places in between, so only one of the same place says where it goes.
@@ -1273,27 +1326,90 @@ mod tests {
         [Discord, Battery, Status].iter().for_each(|i| b.put(MAIN, *i, Seated::Right));
         let is = |b: &Bar, i, seat, order: &[Island]| assert_eq!((b.seat(MAIN, i), b.order_for(MAIN)), (seat, order));
         let first = b.clone();
-        b.carry(MAIN, Pill, Some(Apps), Some(Discord));
+        b.carry(MAIN, Pill, Some(Apps), Some(Discord), 0.5);
         assert_eq!(b, first, "nothing was passed");
-        b.carry(MAIN, Pill, Some(Discord), Some(Battery));
+        b.carry(MAIN, Pill, Some(Discord), Some(Battery), 0.5);
         is(&b, Pill, Seated::Right, &[Apps, Discord, Pill, Battery, Status, ShowDesktop]);
         // Between the two it stays where it was, and on the far side of the other it is in the middle again.
-        b.carry(MAIN, Pill, Some(Apps), Some(Discord));
+        b.carry(MAIN, Pill, Some(Apps), Some(Discord), 0.5);
         is(&b, Pill, Seated::Right, &[Apps, Pill, Discord, Battery, Status, ShowDesktop]);
-        b.carry(MAIN, Pill, None, Some(Apps));
+        b.carry(MAIN, Pill, None, Some(Apps), 0.5);
         is(&b, Pill, Seated::Middle, &[Pill, Apps, Discord, Battery, Status, ShowDesktop]);
         // The corner is next to the last one, but no place to go to.
-        b.carry(MAIN, Discord, Some(Status), Some(ShowDesktop));
+        b.carry(MAIN, Discord, Some(Status), Some(ShowDesktop), 0.5);
         is(&b, Discord, Seated::Right, &[Pill, Apps, Battery, Status, Discord, ShowDesktop]);
         // Without any at the edges everything stays in the middle.
         let mut b = Bar::default();
         b.arrange(MAIN, vec![Apps, Pill, Status]);
-        b.carry(MAIN, Pill, Some(Status), None);
+        b.carry(MAIN, Pill, Some(Status), None, 0.5);
         is(&b, Pill, Seated::Middle, &[Apps, Status, Pill]);
-        b.carry(MAIN, Pill, None, Some(Apps));
+        b.carry(MAIN, Pill, None, Some(Apps), 0.5);
         is(&b, Pill, Seated::Middle, &[Pill, Apps, Status]);
-        b.carry(MAIN, Discord, Some(Apps), None);
+        b.carry(MAIN, Discord, Some(Apps), None, 0.5);
         assert_eq!(b.seat(MAIN, Discord), Seated::Off);
+    }
+    #[test]
+    fn an_island_leaves_an_edge_as_soon_as_it_is_nearer_to_the_next() {
+        use Island::{Lights, Pill, Status};
+        let mut b = Bar::default();
+        b.arrange(MAIN, vec![Pill, Status, Lights]);
+        b.put(MAIN, Lights, Seated::Right);
+        // Alone at the edge, pulled towards the middle, and back.
+        b.carry(MAIN, Lights, Some(Status), None, 0.5);
+        assert_eq!(b.seat(MAIN, Lights), Seated::Right);
+        b.carry(MAIN, Lights, Some(Status), None, 0.2);
+        assert_eq!((b.seat(MAIN, Lights), b.order_for(MAIN)), (Seated::Middle, &[Pill, Status, Lights][..]));
+        b.carry(MAIN, Lights, Some(Status), None, 0.5);
+        assert_eq!(b.seat(MAIN, Lights), Seated::Middle);
+        b.carry(MAIN, Lights, Some(Status), None, 0.9);
+        assert_eq!(b.seat(MAIN, Lights), Seated::Right);
+        b.carry(MAIN, Lights, None, Some(Pill), 0.1);
+        assert_eq!(b.seat(MAIN, Lights), Seated::Left);
+    }
+    #[test]
+    fn the_button_for_the_desktop_gives_way_in_its_corner() {
+        use Island::{Apps, Pill, ShowDesktop, Status};
+        let mut b = Bar::default();
+        b.arrange(MAIN, vec![Apps, Pill, Status, ShowDesktop]);
+        b.put(MAIN, Status, Seated::Right);
+        b.carry(MAIN, Pill, Some(ShowDesktop), None, 0.5);
+        assert_eq!(b.order_for(MAIN), [Apps, Status, ShowDesktop, Pill]);
+        assert!([Status, ShowDesktop, Pill].iter().all(|i| b.seat(MAIN, *i) == Seated::Right) && b.free(MAIN));
+        // And back again, one after the other.
+        b.carry(MAIN, Pill, Some(Status), Some(ShowDesktop), 0.5);
+        assert_eq!(b.order_for(MAIN), [Apps, Status, Pill, ShowDesktop]);
+        b.carry(MAIN, Pill, Some(Apps), Some(Status), 0.2);
+        assert_eq!((b.seat(MAIN, Pill), b.order_for(MAIN)), (Seated::Middle, &[Apps, Pill, Status, ShowDesktop][..]));
+    }
+    #[test]
+    fn the_button_for_the_desktop_can_leave_its_corner() {
+        use Island::{Discord, Pill, ShowDesktop, Status};
+        let mut c = Config::default();
+        c.bar.arrange(MAIN, vec![Pill, Status, ShowDesktop]);
+        let first = c.bar.clone();
+        c.bar.carry(MAIN, ShowDesktop, Some(Status), None, 0.5);
+        assert_eq!(c.bar, first, "it is still there");
+        // To the row, then into the middle of it, to the left edge, and back to the corner.
+        c.bar.carry(MAIN, ShowDesktop, Some(Status), None, 0.2);
+        assert_eq!((c.bar.free(MAIN), c.bar.seat(MAIN, ShowDesktop), c.bar.order_for(MAIN)), (true, Seated::Middle, &[Pill, Status, ShowDesktop][..]));
+        assert_eq!(again(&c), c);
+        c.bar.carry(MAIN, ShowDesktop, Some(Pill), Some(Status), 0.5);
+        assert_eq!(c.bar.order_for(MAIN), [Pill, ShowDesktop, Status]);
+        c.bar.carry(MAIN, ShowDesktop, None, Some(Pill), 0.1);
+        assert_eq!(c.bar.seat(MAIN, ShowDesktop), Seated::Left);
+        c.bar.carry(MAIN, ShowDesktop, Some(Status), None, 0.9);
+        assert_eq!((c.bar.free(MAIN), c.bar.seat(MAIN, ShowDesktop), c.bar.order_for(MAIN)), (false, Seated::Middle, &[Pill, Status, ShowDesktop][..]));
+        // With others at the right edge it goes among those, and behind the last of them is the corner.
+        c.bar.arrange(MAIN, vec![Pill, Discord, Status, ShowDesktop]);
+        [Discord, Status].iter().for_each(|i| c.bar.put(MAIN, *i, Seated::Right));
+        c.bar.carry(MAIN, ShowDesktop, Some(Discord), Some(Status), 0.5);
+        assert_eq!((c.bar.seat(MAIN, ShowDesktop), c.bar.order_for(MAIN)), (Seated::Right, &[Pill, Discord, ShowDesktop, Status][..]));
+        c.bar.carry(MAIN, ShowDesktop, Some(Status), None, 0.0);
+        assert!(!c.bar.free(MAIN) && c.bar.order_for(MAIN).last() == Some(&ShowDesktop));
+        // Switched off and on again it is where it belongs.
+        c.bar.carry(MAIN, ShowDesktop, None, Some(Pill), 0.1);
+        c.bar.put(MAIN, ShowDesktop, Seated::Off);
+        assert!(!c.bar.free(MAIN));
     }
     #[test]
     fn screens_are_repaired_one_by_one() {

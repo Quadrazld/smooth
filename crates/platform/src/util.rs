@@ -520,8 +520,12 @@ pub mod session {
         }
     }
     pub fn sleep() {
+        std::thread::spawn(sleep_here);
+    }
+    /// This comes back only when the computer is awake again.
+    pub fn sleep_here() {
         let _ = allow();
-        std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
+        unsafe { SetSuspendState(false, false, false) };
     }
     pub fn restart() {
         let _ = allow();

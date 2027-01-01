@@ -175,6 +175,10 @@ impl Motion {
     pub fn panel(&self) -> Option<Spring> {
         self.spring(15.0, 0.78)
     }
+    /// So long one page takes to pass to the next. Nothing that is turned with a wheel goes on sooner, even if nothing moves.
+    pub fn belt(&self) -> Duration {
+        Duration::from_secs_f32(self.panel().map_or(0.3, |s| s.settle(0.02)))
+    }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)

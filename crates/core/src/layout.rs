@@ -212,10 +212,46 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
     }
 }
 
+/// What an island that is dragged lies between: the numbers of its neighbours on the left and on the right in `row`, and where it is in the
+/// gap between them, from 0 to 1. `row` has the left and the right end of all of them in their order, `n` is the one that is dragged and
+/// `at` where it is held now. Another one is passed as soon as the end that goes ahead is over its middle; so the last place at an edge can
+/// be reached, however wide the island is.
+pub fn between(row: &[(f32, f32)], n: usize, at: (f32, f32), width: f32) -> (Option<usize>, Option<usize>, f32) {
+    let mid = |r: &(f32, f32)| (r.0 + r.1) / 2.0;
+    let is_right = |(i, r): &(usize, &(f32, f32))| if *i > n { at.1 <= mid(r) } else { at.0 < mid(r) };
+    let others = || row.iter().enumerate().filter(|o| o.0 != n);
+    let right = others().filter(is_right).min_by(|a, b| mid(a.1).total_cmp(&mid(b.1)));
+    let left = others().filter(|o| !is_right(o)).max_by(|a, b| mid(a.1).total_cmp(&mid(b.1)));
+    let (from, to) = (left.map_or(0.0, |l| l.1 .1), right.map_or(width, |r| r.1 .0));
+    // Without much room to move in the gap there is nothing to be nearer to.
+    let room = to - from - (at.1 - at.0);
+    let lean = if room < 40.0 { 0.5 } else { ((at.0 - from) / room).clamp(0.0, 1.0) };
+    (left.map(|l| l.0), right.map(|r| r.0), lean)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_wide_island_passes_a_small_one_at_the_edge() {
+        // The pill in the middle, something small beside it, and the button in the corner.
+        let row = [(700.0, 1100.0), (1108.0, 1148.0), (1872.0, 1912.0)];
+        let at = |by: f32| between(&row, 0, (700.0 + by, 1100.0 + by), 1920.0);
+        assert_eq!((at(0.0).0, at(0.0).1), (None, Some(1)));
+        assert_eq!((at(40.0).0, at(40.0).1), (Some(1), Some(2)));
+        let (left, right, lean) = at(700.0);
+        assert!(left == Some(1) && right == Some(2) && lean > 0.7);
+        // Its middle is still far from the corner then.
+        assert_eq!((at(795.0).0, at(795.0).1), (Some(2), None));
+        // Once they have changed places it does not go to and fro.
+        let after = [(1108.0, 1148.0), (1464.0, 1504.0), (1512.0, 1912.0)];
+        assert_eq!(between(&after, 2, (1495.0, 1895.0), 1920.0).0, Some(1));
+        assert_eq!(between(&after, 2, (1480.0, 1880.0), 1920.0).1, Some(1));
+        // The same on the left, and alone.
+        assert_eq!(between(&[(8.0, 48.0), (700.0, 1100.0)], 1, (20.0, 420.0), 1920.0).1, Some(0));
+        assert_eq!(between(&[(700.0, 1100.0)], 0, (0.0, 400.0), 1920.0), (None, None, 0.0));
+    }
     #[test]
     fn an_island_is_towed_past_the_others() {
         let row = |v: &[(char, f32, f32)]| v.iter().map(|&(kind, x, w)| Placed { kind, x, w }).collect::<Vec<_>>();

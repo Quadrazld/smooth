@@ -81,7 +81,7 @@ pub fn least(w: &What) -> f32 {
 }
 fn wanted(st: &State, ctx: Ctx, w: &What, max: f32) -> (f32, f32) {
     match w {
-        What::Weather => (400.0, 376.0),
+        What::Weather => (400.0, 388.0),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -343,6 +343,8 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     }
 }
 
+/// How high the row is that tells what it is like now.
+const NOW: f32 = 38.0;
 fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(w) = &st.weather else { return };
@@ -358,14 +360,18 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
     ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
     ui.right(if st.weather_asked { "Yenileniyor…" } else { sky_name(w.sky) }, rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
-    a.cut_top(8.0);
-    let row = a.cut_top(24.0).columns(3, 4.0);
-    for (r, (l, v)) in
-        row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} {}", w.wind, tr("km/h"))), (tr("Humidity"), smooth_core::i18n::percent(w.humidity.round()))])
-    {
-        let lw = ui.p.measure(l, 12.0, 400) + 5.0;
-        ui.text(l, r, 12.0, 400, c.faint);
-        ui.text(&v, rect(r.x + lw, r.y, r.w - lw, r.h), 12.0, 600, c.dim);
+    ui.out.air = Some((w.sky, w.day));
+    a.cut_top(6.0);
+    let percent = |v: f32| smooth_core::i18n::percent(v.round());
+    let all = [
+        (tr("Feels like"), degrees(st, w.feels)),
+        ("Yağış şansı", w.hours.first().map_or("–".into(), |h| percent(h.3))),
+        (tr("Wind"), format!("{:.0} {}", w.wind, tr("km/h"))),
+        (tr("Humidity"), percent(w.humidity)),
+    ];
+    for (r, (l, v)) in a.cut_top(NOW).columns(4, 4.0).into_iter().zip(all) {
+        ui.center(l, rect(r.x, r.y, r.w, 16.0), 11.5, 400, c.dim);
+        ui.center(&v, rect(r.x, r.y + 17.0, r.w, 20.0), 14.0, 600, c.text);
     }
     a.cut_top(10.0);
     let hours = a.cut_top(92.0);

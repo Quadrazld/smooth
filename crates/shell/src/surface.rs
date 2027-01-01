@@ -376,6 +376,8 @@ pub enum Poke {
 pub const LEAP: f32 = 15.0;
 pub const STEP: f32 = 6.0;
 
+type Overhead = ((smooth_core::feeds::Sky, bool), (f32, f32), bool);
+
 /// One content of the glass. Another panel is a new page fading in; another list under the
 /// same chrome keeps this page and cross-fades only the list.
 pub struct Page {
@@ -390,6 +392,8 @@ pub struct Page {
     caret: Option<Caret>,
     wave: Option<(Rect, Vec<Color>, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
+    /// With what it was made for: the weather, the size, and whether the glass is dark.
+    air: Option<(Overhead, ContainerVisual)>,
     verse: Option<(Sung, Verse)>,
     sprites: HashMap<String, Live>,
     /// Whether only the apps that run were wanted when they were last painted.
@@ -423,6 +427,7 @@ impl Page {
             caret: None,
             wave: None,
             marquee: None,
+            air: None,
             verse: None,
             sprites: HashMap::new(),
             few: cx.st.cfg.bar.only_open,
@@ -560,6 +565,23 @@ impl Page {
     fn parts(&mut self, cx: &Cx) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
+        let over = self.out.air.map(|a| (a, (area.0 / k, area.1 / k), pal.dark));
+        if self.air.as_ref().map(|a| a.0) != over {
+            let was = self.air.take();
+            if let Some((sky, size, dark)) = over {
+                let v = views::air::moving(cx.gfx, k, sky, size, dark, cx.motion.reduced)?;
+                kids.InsertAtBottom(&v)?;
+                if was.is_some() {
+                    fade(&v, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                }
+                self.air = Some((over.unwrap(), v));
+            }
+            if let Some((_, v)) = was {
+                let out = cx.motion.content_out();
+                fade(&v, None, 0.0, out, Duration::ZERO)?;
+                self.gone.push((self.root.clone(), v.cast()?, Instant::now() + out));
+            }
+        }
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
@@ -1119,7 +1141,8 @@ impl Surface {
         }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
-        let passing = views::passes(&self.key, &key);
+        let reels = views::reels(&self.key, &key);
+        let passing = reels || views::passes(&self.key, &key);
         let peeks = views::peeks(&self.key, &key);
         let lag = views::lag(cx.st, cx.ctx.monitor, what);
         if change == views::Change::Content {
@@ -1171,7 +1194,10 @@ impl Surface {
             let was = std::mem::replace(&mut self.page, next);
             let mut out = out;
             if passing && !into.is_zero() {
-                let _ = self.pass(cx, &was, peeks, held);
+                // The island grows away from its edge, and what was in its middle goes along to the middle of the drum.
+                let ay = self.glass.anchor().1;
+                let by = reels.then_some((was.size.h - self.page.size.h) / 2.0 * (1.0 - 2.0 * ay));
+                let _ = self.pass(cx, &was, peeks, held, by);
                 out = cx.motion.turn() * 2;
             }
             let now = self.belt.as_ref().map_or((0.0, 0.0), |b| b.at);
@@ -1199,6 +1225,14 @@ impl Surface {
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
     }
+    /// The drum in the place of the island has turned, and nothing else: only that is painted.
+    pub fn turn(&mut self, cx: &Cx) -> Result<()> {
+        if !views::is_reel(&self.key) {
+            return Ok(());
+        }
+        let what = self.what.clone();
+        self.page.paint(cx, &self.glass, &what, self.rect, false)
+    }
     /// A hand on the island has moved, and nothing else: only the belt goes along.
     pub fn follow(&mut self, cx: &Cx) -> Result<()> {
         let lag = views::lag(cx.st, cx.ctx.monitor, &self.what);
@@ -1221,7 +1255,8 @@ impl Surface {
     /// The page that has just come lies beside `was`, on the side it was asked for. The belt goes there from wherever it is, as fast
     /// as it moves, so turning again and again, or back, is one movement.
     /// `peeks`: it goes up or down instead, for a look at other songs. `held`: by a hand, so every page has its own place.
-    fn pass(&mut self, cx: &Cx, was: &Page, peeks: Option<(i32, i32)>, held: bool) -> Result<()> {
+    /// `by`: only so far down, over the one before.
+    fn pass(&mut self, cx: &Cx, was: &Page, peeks: Option<(i32, i32)>, held: bool, by: Option<f32>) -> Result<()> {
         let c = &cx.gfx.compositor;
         if self.belt.is_none() {
             let set = c.CreatePropertySet()?;
@@ -1245,6 +1280,7 @@ impl Surface {
         let size = (was.size.w.max(self.page.size.w), was.size.h.max(self.page.size.h));
         *step = size;
         match peeks {
+            _ if by.is_some() => at.1 += by.unwrap_or_default(),
             Some((x, y)) if held => (at.0, at.1) = (at.0 + size.0 * x as f32, at.1 + size.1 * y as f32),
             Some((x, y)) => (at.0, at.1) = (at.0 + size.0 * x.signum() as f32, at.1 + size.1 * y.signum() as f32),
             None if cx.st.way() == smooth_core::song::Turn::Next => at.0 += size.0,

@@ -1,6 +1,7 @@
 //! A row of a list that is carried to another place by its handle, while the others make way.
 
 use crate::aeri::Next;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lift {
@@ -94,15 +95,19 @@ pub struct Peek {
     reach: f32,
     /// Nothing moves: the next one is there from half the way on, all of it.
     still: bool,
+    /// The way this pull went first: up is 1, down is -1.
+    side: i32,
 }
 impl Peek {
     /// About as high as an island, so that what is in it stays under the hand.
     pub const END: f32 = 40.0;
     /// The same to the side.
     pub const ASIDE: f32 = 120.0;
-    /// Every pull is one song, however long it is: one up and one down lead back to where it was.
+    /// Every pull is one step, however long it is: one up and one down lead back to where it was. Taken back without letting go it ends where
+    /// it began, however far the hand goes: the one on the other side takes a pull of its own. Where there are more to choose from, a drum takes
+    /// the place of the island instead: `drum::Drum::line`.
     pub fn begin(&mut self, reach: f32, still: bool) {
-        (self.from, self.up, self.reach, self.still) = (self.by, 0.0, reach, still);
+        *self = Peek { by: self.by, from: self.by, up: 0.0, reach, still, side: 0 };
     }
     /// Turned by that many at once, as with a wheel.
     pub fn turn(&mut self, by: i32) {
@@ -117,8 +122,12 @@ impl Peek {
         if self.reach <= 0.0 {
             return false;
         }
-        self.up = (self.up + up).clamp(-self.reach, self.reach);
-        let step = if self.up == 0.0 || self.still && !self.far() { 0 } else { self.up.signum() as i32 };
+        if self.side == 0 && up != 0.0 {
+            self.side = up.signum() as i32;
+        }
+        let end = self.side as f32 * self.reach;
+        self.up = (self.up + up).clamp(end.min(0.0), end.max(0.0));
+        let step = if self.up == 0.0 || self.still && !self.far() { 0 } else { self.side };
         self.by = (self.from + step).clamp(-(back.max(1) as i32), on.max(1) as i32);
         self.by != was
     }
@@ -139,6 +148,47 @@ impl Peek {
         self.by != was
     }
 }
+/// A wheel over something that turns one at a time. The next one comes only when the last has arrived, and what was turned meanwhile is
+/// forgotten: otherwise one strong turn goes two on, or there and back again where there are only two.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Notches {
+    sum: i32,
+    last: Option<Instant>,
+    /// The last one has arrived by then, and which way it went.
+    there: Option<(Instant, i32)>,
+}
+impl Notches {
+    const ONE: i32 = 120;
+    /// So long without a turn and it is a new one. A wheel that runs out gets slow, but not as slow as this.
+    const PAUSE: Duration = Duration::from_millis(350);
+    /// Whoever goes on turning gets the next one only so long after the last has arrived, and after so many notches.
+    const ON: (Duration, i32) = (Duration::from_millis(250), 4);
+    /// Turned by that much, in parts of 120. The way it goes now: 1, -1, or 0 for not yet. `lasts`: how long it takes to get there.
+    pub fn turn(&mut self, delta: i32, now: Instant, lasts: Duration) -> i32 {
+        let fresh = self.last.replace(now).is_none_or(|l| now.saturating_duration_since(l) > Self::PAUSE);
+        if self.there.is_some_and(|t| now < t.0) {
+            self.sum = 0;
+            return 0;
+        }
+        if fresh || self.sum.signum() == -delta.signum() {
+            self.sum = 0;
+        }
+        // Back is another turn as well.
+        if fresh || self.there.is_some_and(|t| t.1 == -delta.signum()) {
+            self.there = None;
+        }
+        self.sum = self.sum.saturating_add(delta);
+        // Whoever is still turning has to mean it: the end of a strong turn is not a second one.
+        let (from, notches) = self.there.map_or((now, 1), |t| (t.0 + Self::ON.0, Self::ON.1));
+        if now < from || self.sum.abs() < Self::ONE * notches {
+            return 0;
+        }
+        let way = std::mem::take(&mut self.sum).signum();
+        self.there = Some((now + lasts, way));
+        way
+    }
+}
+
 /// What was played since Smooth began, by each player. It is only kept in memory.
 #[derive(Clone, Debug, Default)]
 pub struct Heard(Vec<Played>);
@@ -198,6 +248,27 @@ impl Heard {
 mod tests {
     use super::*;
     #[test]
+    fn a_strong_turn_of_the_wheel_goes_one_on() {
+        let (t0, lasts) = (Instant::now(), Duration::from_millis(330));
+        let run = |all: &[(u64, i32)]| {
+            let mut n = Notches::default();
+            all.iter().map(|(ms, by)| n.turn(*by, t0 + Duration::from_millis(*ms), lasts)).collect::<Vec<_>>()
+        };
+        // Five notches quickly after each other.
+        assert_eq!(run(&[(0, 120), (40, 120), (90, 120), (200, 120), (350, 120)]), [1, 0, 0, 0, 0]);
+        // Whoever goes on turning gets the next one when the first is there.
+        assert_eq!(run(&[(0, 120), (150, 120), (300, 120), (400, 120), (500, 120), (600, 120), (700, 120)]), [1, 0, 0, 0, 0, 0, 1]);
+        // A wheel that runs out: the last notches come slowly, and are still of the same turn.
+        assert_eq!(run(&[(0, 120), (35, 120), (75, 120), (125, 120), (190, 120), (280, 120), (490, 120)]), [1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(run(&[(0, 120), (60, 120), (130, 120), (220, 120), (345, 120), (520, 120), (760, 120)]), [1, 0, 0, 0, 0, 0, 0]);
+        // One after the other, and back.
+        assert_eq!(run(&[(0, 120), (600, 120), (1200, -120)]), [1, 1, -1]);
+        assert_eq!(run(&[(0, 120), (200, 120), (400, -120)]), [1, 0, -1]);
+        // A fine wheel, and one that hardly moved.
+        assert_eq!(run(&[(0, 50), (10, 50), (20, 50), (30, 50)]), [0, 0, 1, 0]);
+        assert_eq!(run(&[(0, 50), (900, 50), (1800, 50)]), [0, 0, 0]);
+    }
+    #[test]
     fn every_pull_looks_one_song_further() {
         let mut p = Peek::default();
         let mut go = |up: &[f32]| {
@@ -220,8 +291,19 @@ mod tests {
         // The next one comes into sight at once, a quarter of the way.
         assert!(p.pull(10.0, 9, 9) && !p.pull(5.0, 9, 9) && !p.pull(-5.0, 9, 9));
         assert_eq!((p.by, p.lag()), (1, Some(-0.75)));
-        // Down beyond where it began it is the other one.
-        assert!(p.pull(-20.0, 9, 9));
+        // Taken back too far it stays where it began, and follows at once when it is pulled up again.
+        assert!(p.pull(-200.0, 9, 9) && !p.pull(-20.0, 9, 9));
+        assert_eq!((p.by, p.lag()), (0, Some(0.0)));
+        assert!(p.pull(10.0, 9, 9));
+        assert_eq!((p.by, p.lag()), (1, Some(-0.75)));
+        assert!(p.pull(-30.0, 9, 9) && !p.end());
+        assert_eq!(p.by, 0);
+        // The same the other way round, and in the next pull the other side is free.
+        p.begin(40.0, false);
+        assert!(p.pull(-40.0, 9, 9) && p.pull(90.0, 9, 9) && !p.end());
+        assert_eq!(p.by, 0);
+        p.begin(40.0, false);
+        assert!(p.pull(-10.0, 9, 9));
         assert_eq!((p.by, p.lag()), (-1, Some(0.75)));
         // Something that turns it meanwhile does not get lost.
         p.turn(5);

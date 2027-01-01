@@ -2,6 +2,7 @@
 pub mod aeri;
 pub mod again;
 pub mod agents;
+pub mod air;
 pub mod ambient;
 pub mod badge;
 pub mod battery;
@@ -19,6 +20,7 @@ pub mod diary;
 pub mod discord;
 pub mod door;
 pub mod downloads;
+pub mod drum;
 pub mod edit;
 pub mod feeds;
 pub mod find;

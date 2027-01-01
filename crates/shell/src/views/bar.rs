@@ -68,6 +68,9 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+/// A row of the drum that takes the place of an island. Three of them can be seen.
+pub const REEL_ROW: f32 = 42.0;
+const REEL_W: f32 = 230.0;
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = height(st, sh, ctx.monitor, i);
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
@@ -77,11 +80,12 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     }
     island(&mut f, st, ctx, i);
     let least = st.wide_on(ctx.monitor).filter(|_| i == Island::Pill).unwrap_or(0.0);
-    (f.x.ceil().max(least), h)
+    let reel = st.reel_on(ctx.monitor, i).map_or(0.0, |_| REEL_W);
+    (f.x.ceil().max(least).max(reel), h)
 }
-/// The voice channel has two lines and is next to the pill for most, so it is as high.
+/// The voice channel has two lines and is next to the pill for most, so it is as high. The rates are often next to those.
 pub fn at_rest(i: Island) -> f32 {
-    if matches!(i, Island::Pill | Island::Discord) {
+    if matches!(i, Island::Pill | Island::Discord | Island::Rates) {
         PILL_H
     } else {
         H
@@ -98,6 +102,8 @@ pub fn height(st: &State, sh: &Shared, monitor: isize, i: Island) -> f32 {
         } else {
             62.0
         }
+    } else if st.reel_on(monitor, i).is_some() {
+        REEL_ROW * 3.0
     } else if i == Island::Pill {
         pill_height(st)
     } else {
@@ -119,6 +125,9 @@ pub fn pill_height(st: &State) -> f32 {
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
+    if let Some(r) = st.reel_on(ctx.monitor, i) {
+        return reel(ui, r);
+    }
     let (own, i) = (i, st.face(ctx.monitor, i));
     if let Some(whole) = whole(st, ctx.monitor, i) {
         let a = ui.p.area();
@@ -749,16 +758,70 @@ fn outlet_glyph(st: &State) -> char {
     }
 }
 /// In the place of the whole island, which keeps its width: what the sound comes out of from now on.
-fn outlet(ui: &mut Ui, d: &smooth_platform::audio::Device) {
-    let (a, c) = (ui.p.area(), ui.c);
-    let name = smooth_core::outputs::name(&d.name);
-    let glyph = if d.headphones {
+fn sound_glyph(d: &smooth_platform::audio::Device) -> char {
+    if d.headphones {
         g::EARS[3]
     } else if d.screen {
         g::SCREEN_SOUND
     } else {
         g::VOLUME[3]
-    };
+    }
+}
+/// What is turned in the place of an island, like the drums of a length: the one in the middle counts.
+fn reel(ui: &mut Ui, r: &crate::state::Reel) {
+    use crate::state::Reels;
+    let (st, c, a) = (ui.st, ui.c, ui.p.area());
+    // It can be taken again before it has come to rest.
+    if matches!(r.of, Reels::Outlets(_)) {
+        ui.spot(a, "Ses çıkışı", 24.0, Act::Outlet).glow = None;
+    }
+    ui.p.fill(a.center(a.w - 8.0, REEL_ROW), 14.0, c.track);
+    ui.p.clip(a);
+    let first = r.drum.at.round() as i32 - 2;
+    for place in first..first + 5 {
+        let off = place as f32 - r.drum.at;
+        let near = (1.0 - off.abs() / 1.75).clamp(0.0, 1.0);
+        let y = a.cy() + off * REEL_ROW * (1.0 - 0.06 * off.abs());
+        let sign = rect(a.x + 8.0, y - 15.0, 30.0, 30.0);
+        let nth = usize::try_from(place).ok();
+        let (title, below) = match &r.of {
+            Reels::Songs => {
+                let (back, on) = st.around();
+                if place < -(back.max(1) as i32) || place > on.max(1) as i32 {
+                    continue;
+                }
+                let Some((title, below, song)) = st.song_at(place) else { continue };
+                let cover = if place == 0 { st.cover.as_ref().map(|k| k.1.clone()) } else { song.filter(|s| !s.cover.is_empty()).and_then(|s| st.icon(&format!("{}{}", crate::icons::SONG, s.cover))) };
+                match cover {
+                    Some(b) => ui.p.image(&b, sign, 9.0, near),
+                    None => {
+                        ui.p.fill(sign, 9.0, music_color(st).alpha(0.16 * near));
+                        ui.p.icon(g::NOTE, sign, 13.0, c.dim.alpha(c.dim.a * near));
+                    }
+                }
+                (title, below)
+            }
+            Reels::Fetches(all) => {
+                let Some(x) = nth.and_then(|n| all.get(n)).and_then(|k| st.fetched().find(|f| f.key() == *k)) else { continue };
+                fetch_logo(ui, st, x.source, x.from.as_deref(), sign.center(22.0, 22.0));
+                (x.name(), fetched(st, x))
+            }
+            Reels::Outlets(all) => {
+                let Some(d) = nth.and_then(|n| all.get(n)).and_then(|id| st.sound.devices.iter().find(|d| d.id == *id)) else { continue };
+                ui.p.icon(sound_glyph(d), sign, 19.0, c.accent.alpha(c.accent.a * near));
+                (smooth_core::outputs::name(&d.name).to_string(), "Ses çıkışı".into())
+            }
+        };
+        let (x, w) = (sign.right() + 10.0, a.right() - 14.0 - sign.right() - 10.0);
+        ui.text(&title, rect(x, y - 17.0, w, 18.0), 13.0, 600, c.text.alpha(c.text.a * near));
+        ui.text(&below, rect(x, y, w, 16.0), 11.5, 400, c.dim.alpha(c.dim.a * near));
+    }
+    ui.p.unclip();
+}
+fn outlet(ui: &mut Ui, d: &smooth_platform::audio::Device) {
+    let (a, c) = (ui.p.area(), ui.c);
+    let name = smooth_core::outputs::name(&d.name);
+    let glyph = sound_glyph(d);
     const SIGN: f32 = 22.0;
     let most = a.w - 2.0 * 12.0 - SIGN - 8.0;
     let w = ui.p.measure(name, 13.0, 600).max(ui.p.measure("Ses çıkışı", 10.5, 400)).ceil().min(most - 1.0) + 1.0;
@@ -903,19 +966,19 @@ fn voice(f: &mut Flow, st: &State) {
 }
 /// Where one can go, two above each other. Only while Discord would hear it.
 fn doors(f: &mut Flow, st: &State) {
-    const MOST: f32 = 110.0;
-    const SIGN: f32 = 16.0;
-    const ROW: f32 = 18.0;
-    const COUNT: f32 = 18.0;
+    const MOST: f32 = 116.0;
+    const SIGN: f32 = 21.0;
+    const ROW: f32 = 20.0;
+    const COUNT: f32 = 20.0;
     // More would push everything else off the bar.
     let all = &st.cfg.discord.rooms[..st.cfg.discord.rooms.len().min(12)];
     if all.is_empty() || st.voice.status != Some(smooth_core::discord::Status::Linked) {
         return;
     }
-    f.gap(10.0);
+    f.gap(12.0);
     for (n, pair) in all.chunks(2).enumerate() {
-        f.gap(if n > 0 { 10.0 } else { 0.0 });
-        let w = pair.iter().map(|d| f.sh.measure(&d.name, 12.0, 600, None).0.ceil() + 1.0).fold(0.0, f32::max).min(MOST);
+        f.gap(if n > 0 { 18.0 } else { 0.0 });
+        let w = pair.iter().map(|d| f.sh.measure(&d.name, 12.5, 600, None).0.ceil() + 1.0).fold(0.0, f32::max).min(MOST);
         let people = |d: &smooth_core::discord::Door| st.voice.inside.iter().find(|i| i.0.is(d)).map_or(&[][..], |i| &i.1);
         let count = if pair.iter().any(|d| !people(d).is_empty()) { COUNT } else { 0.0 };
         f.add(SIGN + w + count, |ui, r| {
@@ -932,15 +995,15 @@ fn doors(f: &mut Flow, st: &State) {
                     }
                     ui.text(&inside.len().to_string(), rect(q.right() - COUNT + 5.0, q.y, COUNT - 5.0, ROW), 12.0, 600, ui.c.good);
                 }
-                let s = ui.spot(rect(q.x - 4.0, q.y, q.w + 8.0, q.h), &said, 7.0, Act::DiscordSwitch(smooth_core::discord::Switch::Join(d.clone())));
+                let s = ui.spot(rect(q.x - 6.0, q.y, q.w + 12.0, q.h), &said, 7.0, Act::DiscordSwitch(smooth_core::discord::Switch::Join(d.clone())));
                 s.alt = Act::Open(What::Menu(Menu::Island(Island::Discord)));
                 s.tip = Some(said);
-                ui.p.icon(g::VOLUME[3], rect(q.x - 1.0, q.y, 13.0, q.h), 12.0, if some { ui.c.good } else { ui.c.dim });
-                ui.text(&d.name, rect(q.x + SIGN, q.y, w, ROW), 12.0, 600, ui.c.text);
+                ui.p.icon(g::VOLUME[3], rect(q.x - 1.0, q.y, 15.0, q.h), 13.0, if some { ui.c.good } else { ui.c.dim });
+                ui.text(&d.name, rect(q.x + SIGN, q.y, w, ROW), 12.5, 600, ui.c.text);
             }
         });
     }
-    f.gap(10.0);
+    f.gap(12.0);
 }
 /// Stays until it is clicked or everything is paid. Its width is the same lit or not, so nothing next to it moves.
 fn payments(f: &mut Flow, n: &smooth_core::payments::Notice, lit: bool) {

@@ -447,6 +447,35 @@ impl Turn {
     }
 }
 
+/// The player in a hand that pulls it aside. Taken back without letting go it ends where it began, however far the hand goes: the song on the
+/// other side takes a pull of its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tug {
+    from: f32,
+    /// So far it is from there.
+    pub by: f32,
+    /// The way it went first, once that was more than a hand that trembles: 1 or -1.
+    side: f32,
+}
+impl Tug {
+    const SURE: f32 = 9.0;
+    pub fn new(x: f32) -> Tug {
+        Tug { from: x, by: 0.0, side: 0.0 }
+    }
+    /// The hand is there now. `free`: it may go both ways, as for winding.
+    pub fn to(&mut self, x: f32, free: bool) -> f32 {
+        if !free && (x - self.from) * self.side < 0.0 {
+            // Pulled again it follows at once.
+            self.from = x;
+        }
+        self.by = x - self.from;
+        if self.side == 0.0 && self.by.abs() >= Self::SURE {
+            self.side = self.by.signum();
+        }
+        self.by
+    }
+}
+
 /// Winding: the player is held where it was pulled to, to the right for forwards and to the left for backwards, as on the line of a player.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Wind {
@@ -483,6 +512,17 @@ impl Wind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pull_aside_that_is_taken_back_ends_where_it_began() {
+        let mut t = Tug::new(500.0);
+        // A hand that trembles has not chosen a side yet.
+        assert_eq!([t.to(503.0, false), t.to(480.0, false), t.to(400.0, false)], [3.0, -20.0, -100.0]);
+        assert_eq!([t.to(520.0, false), t.to(600.0, false), t.to(590.0, false)], [0.0, 0.0, -10.0]);
+        assert_eq!(Turn::of(t.to(700.0, false)), None);
+        // Winding goes both ways.
+        assert_eq!(t.to(800.0, true), 100.0);
+        assert_eq!(Tug::new(0.0).to(60.0, false), 60.0);
+    }
     #[test]
     fn a_sign_comes_and_goes() {
         let mut t = 0.0;

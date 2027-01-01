@@ -3,6 +3,30 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.0.6
+
+### Yeni
+
+- Hava durumu panelinin arkasında hava canlanır: güneş, yıldızlar, bulutlar, sis, yağmur, kar ve fırtına. Windows'ta animasyonlar kapalıysa durur.
+- Hava durumunda yağış şansı da yazar.
+- Takvim panelinde Kronometre, Sayaç, Odaklan, Kapat ve Uyku yan yana. Süre, telefondaki gibi saat ve dakikayı kaydırarak seçilir; tekerlek ve tıklama da çalışır.
+- Bilgisayar belirli bir süre sonra uykuya da geçebilir. Kapatmada olduğu gibi beş ve bir dakika önce haber verir, oradan iptal edilir.
+
+### Farklı
+
+- Müzik adasını yukarı ya da aşağı çekince ada bir çarka dönüşür: önceki ve sonraki şarkılar da görünür, çark elini izler ve bırakınca bir şarkıda durur. İndirmeler ve ses çıkışları da böyle seçilir.
+- Takvim paneli bütün ay açık ve Odaklan seçili olarak gelir. Ekrana sığmayacaksa yalnızca hafta görünür.
+- Discord adasındaki odaların simgeleri ve adları daha ferah durur.
+- Kur adası Discord adasıyla aynı yükseklikte.
+
+### Düzeltilen
+
+- Takvim ve indirme adasında tekerleği biraz fazla çevirince iki kez kaymaz. Önce geçiş biter, çevirmeye devam edersen sıradaki gelir.
+- Takvim ve indirme adasını çekip bırakmadan geri getirince başladığın yerde durur. Fazla itsen de öbür tarafa kaymaz.
+- Köşedeki ve kenardaki küçük adalar (gece ışığı, ışıklar) sürükleyince yerinden çıkar. Gece ışığını köşeye geri sürükleyince yine oraya oturur.
+- Bir adayı en sağa ya da en sola sürükleyince oradaki ada yer verir; köşedeki gece ışığı da. Geniş adalar da en uca kadar gider.
+- Ayın yanındaki ok, takvim açıkken yukarı bakar.
+
 ## 2.0.5
 
 ### Yeni

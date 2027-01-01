@@ -57,6 +57,8 @@ a real choice, seems illogical, or has a security or privacy cost. The user spea
 | Figures in the middle of a round spot | `ui::number`; `center` leaves them a little too low | `shell/src/ui.rs` (later) |
 | Two islands in one place | `State::face` and `fetch_host`, as downloads behind the clock; the island in front gives the width | `shell/src/state.rs` (later) |
 | Panel of an island | `What::Widget(Island::X)`: size and painting | `views/widgets.rs` |
+| A length chosen by turning | `Act::Drum` with `core::drum`, as in the panel of the clock | `views/home.rs` (later) |
+| Wheel over something that turns one at a time | `self.notches.turn(.., motion.belt())`: never two at once | `shell/src/input.rs` (later) |
 | Opening of a panel | It grows out of its island by itself: `panel_owner`; as wide as the island, at least `widgets::least` | `shell/src/overlay.rs` (later) |
 | Right-click menus | `Menu`, with "Bu ekranda gösterme" already on every island | `views/menu.rs` |
 | Rows of the settings | `l.section`, `l.toggle`, `l.pick(.., picks!(..))`, `l.choose`, `l.button`, `l.note` | `views/settings.rs` |
@@ -97,7 +99,7 @@ Measures: islands are `H` = 40 high, the pill `PILL_H` = 46, `GAP` and `MARGIN` 
 
 ## ★ 4. Swiping and dragging
 
-The user's reference for feel is the **music pill**. It has: one pull = one step however far, a threshold, an end, reversal in mid-way, a spring that can be
+The user's reference for feel is the **music pill**. It has: a pull opens a drum of all there is to choose (`State::reel`; where there are only two, one pull = one step), a threshold, an end, reversal in mid-way, a spring that can be
 interrupted. To give that to another island:
 
 1. State: a `queue::Peek` in `State`. On grab `begin()`, on moves `pull(up, back, on)`, for the wheel `turn(by)`. It returns true only when the step changes; only then set `dirty`.
@@ -143,6 +145,7 @@ The user runs Smooth from this checkout while you work, so its `.exe` is locked,
 - Never kill the user's Smooth. A trial start is `smooth.exe --quit` on the running one, then the new build; tell the user that and when you did it.
   Start the new build from the app's Terminal panel (`run_in_terminal`), never from your own shell: Windows does not see what that writes to the registry (the night light fails). (later)
 - After changes to polling, files or notifications: `scripts/measure.ps1`. A notification that arrives meanwhile makes Windows write about 18 MB by itself; measure again when it is quiet.
+- Python is installed: run it with `py`. Plain `python` is only the shortcut to the Microsoft Store and says that there is none. ★
 
 What the user's words mean: "kapat ve dene" = trial start as above. "commitle" = local commit. "commit + push" = no install. "commit + kur" = commit, push, install, no release.
 "kur ve yayınla" = all of it with a release. Without such words: none of these. Never install what the user has not tried.

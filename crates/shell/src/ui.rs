@@ -311,6 +311,8 @@ pub struct Out {
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Vec<Color>)>,
     pub thumbs: Vec<(isize, Rect)>,
+    /// The weather that moves behind the page, by day or not.
+    pub air: Option<(smooth_core::feeds::Sky, bool)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// What is sung, which comes in like a wave.
@@ -441,16 +443,46 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.value = v;
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
+        let all: Vec<_> = items.iter().map(|(l, on, act)| (None, l.clone(), *on, act.clone())).collect();
+        self.signed_segments(r, &all);
+    }
+    /// With a glyph before each name. Each is as wide as it needs then, with the same room around all of them. Returns where they are.
+    pub fn signed_segments(&mut self, r: Rect, items: &[(Option<char>, String, bool, Act)]) -> Vec<Rect> {
+        const SIGN: f32 = 17.0;
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
-        for ((label, on, act), cell) in items.iter().zip(cells) {
+        let mut inner = r.inset(3.0, 3.0);
+        let cells = if items.iter().any(|i| i.0.is_some()) {
+            // As wide as when it is chosen, so that nothing moves with the choice.
+            let needs: Vec<f32> = items.iter().map(|i| self.p.measure(&i.1, 12.5, 600).ceil() + if i.0.is_some() { SIGN } else { 0.0 }).collect();
+            let spare = (inner.w - 3.0 * (items.len() - 1) as f32 - needs.iter().sum::<f32>()) / items.len() as f32;
+            let cut = |w: &f32| {
+                let cell = inner.cut_left(w + spare);
+                inner.cut_left(3.0);
+                cell
+            };
+            needs.iter().map(cut).collect()
+        } else {
+            inner.columns(items.len(), 3.0)
+        };
+        for ((glyph, label, on, act), cell) in items.iter().zip(&cells) {
             if *on {
-                self.p.fill(cell, 9.5, self.c.raised);
+                self.p.fill(*cell, 9.5, self.c.raised);
             }
-            self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
-            let s = self.spot(cell, label, 9.5, act.clone());
+            let (weight, col) = if *on { (600, self.c.text) } else { (400, self.c.dim) };
+            match glyph {
+                Some(gl) => {
+                    let w = self.p.measure(label, 12.5, weight).ceil() + 1.0;
+                    let mut row = cell.center((SIGN + w).min(cell.w), cell.h);
+                    self.p.icon(*gl, row.cut_left(13.0), 13.0, col);
+                    row.cut_left(SIGN - 13.0);
+                    self.text(label, row, 12.5, weight, col);
+                }
+                None => self.center(label, cell.inset(4.0, 0.0), 12.5, weight, col),
+            }
+            let s = self.spot(*cell, label, 9.5, act.clone());
             s.role = Role::Radio(*on);
         }
+        cells
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);

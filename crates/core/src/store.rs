@@ -158,6 +158,15 @@ pub fn tidy(dir: &Path) {
     }
 }
 
+/// So does the time at which the computer is to go off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct KeptOff {
+    pub at: i64,
+    pub written: i64,
+    /// Only to sleep. Older versions could only switch off, and wrote a list of the two above.
+    #[serde(default)]
+    pub sleep: bool,
+}
 /// A timer that outlives a restart of the program.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -234,6 +243,13 @@ pub fn forget(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_plan_of_an_older_version_is_read() {
+        let old: KeptOff = serde_json::from_str("[500, 400]").unwrap();
+        assert_eq!((old.at, old.written, old.sleep), (500, 400, false));
+        let new = KeptOff { at: 500, written: 400, sleep: true };
+        assert!(serde_json::from_str::<KeptOff>(&serde_json::to_string(&new).unwrap()).unwrap().sleep);
+    }
     #[test]
     fn a_timer_goes_on() {
         let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true, laps: vec![] };

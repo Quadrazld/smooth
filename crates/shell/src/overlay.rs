@@ -641,6 +641,11 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         self.bar.iter_mut().try_for_each(|(_, s)| s.follow(&cx))
     }
+    /// A drum in the place of an island has turned. The others have nothing to do with it.
+    pub fn turn(&mut self, st: &State, motion: Motion) -> Result<()> {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        self.bar.iter_mut().try_for_each(|(_, s)| s.turn(&cx))
+    }
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
     pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {

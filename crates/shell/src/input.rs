@@ -9,10 +9,12 @@ use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island};
+use smooth_core::drum::Drum;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::queue::Peek;
+use smooth_core::song::Tug;
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -35,8 +37,8 @@ pub enum Grab {
         take: Option<u64>,
         since: Instant,
     },
-    /// The player is pulled sideways, from here, to turn to another song: how far it is now, and whether the song was wound instead.
-    Swipe(f32, f32, bool),
+    /// The player is pulled sideways to turn to another song, and whether the song was wound instead.
+    Swipe(Tug, bool),
     /// The island of downloads is pulled up or down; where it last turned.
     /// Whether it is pulled aside, and whether that turns to the clock behind it instead of the next one.
     Fetches(i32, i32, bool, bool),
@@ -44,15 +46,21 @@ pub enum Grab {
     Dial(i32, i32),
     /// So is the one that shows the desktop, for the night light.
     Sky(i32, i32),
-    /// The sign of the volume is pulled up or down for another output.
-    Outlet(i32, i32),
     /// The same with the island of Discord, which brings it or puts it away.
     Logo(i32, i32),
-    /// And the player, for a look at the songs around the one that plays.
-    Peek(i32, i32),
+    /// And the player, for a look at the songs around the one that plays, the sign of the volume, for another output, and the downloads: a drum
+    /// takes the place of the island.
+    Reel(i32, i32),
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
+    /// The drum of the minutes or of the hours: where the pointer is, since when, and whether it has moved.
+    Drum {
+        minutes: bool,
+        y: f32,
+        since: Instant,
+        moved: bool,
+    },
     /// A sticker of the diary: where it was pressed, and whether it has moved.
     Sticker(f32, f32, bool),
     /// The bar beside a list, and how far below the upper end of its handle.
@@ -93,7 +101,7 @@ const SHEET_TOP: f32 = 58.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
 /// So much of a turn of the wheel is the next download: a notch.
-const FETCH_WHEEL: i32 = 120;
+const DRUM_WHEEL: i32 = 120;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 /// So much of a turn of the wheel is one hundredth of the volume: a notch, 120, is five.
@@ -162,6 +170,18 @@ impl App {
                 self.point(n, Some((x, y)));
                 self.point_clip();
             }
+            Grab::Drum { minutes, y: was, since, moved } => {
+                let (minutes, by, dt) = (*minutes, was - y, since.elapsed().as_secs_f32());
+                // A hand that trembles has not turned it yet.
+                if !moved && by.abs() < 3.0 || by == 0.0 {
+                    return;
+                }
+                if let Some(d) = self.st.drum(minutes) {
+                    d.pull(by / crate::views::home::DRUM_ROW, dt);
+                }
+                self.grab = Grab::Drum { minutes, y, since: Instant::now(), moved: true };
+                self.dirty |= topic::TIMER;
+            }
             // On the island of downloads a pull turns to another one. Aside it takes the file along where there is no other, or once it was
             // held for a moment.
             Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, since, .. } if !self.turns_fetch(n, *slot, (y - py).abs() <= (x - px).abs(), since.elapsed()) => {
@@ -194,11 +214,13 @@ impl App {
                         self.feel(n, slot, place, None);
                         win::pointer(win::Pointer::Gone);
                         self.cancel(Tick::Outlet);
-                        self.grab = Grab::Outlet(sx, sy);
-                        let from = self.st.sound.device.clone();
-                        self.st.outlet = Some(Outlet { to: from.clone(), from, by: 0 });
-                        self.st.outlet_turn.begin(Peek::END, self.motion.reduced);
-                        self.pull_outlet(up);
+                        self.grab = Grab::Reel(sx, sy);
+                        let all: Vec<_> = self.st.outlets().map(|d| d.id.clone()).collect();
+                        let now = all.iter().position(|d| *d == self.st.sound.device);
+                        // One that is passed over stands before the others while it is on.
+                        let all: Vec<_> = now.is_none().then(|| self.st.sound.device.clone()).into_iter().chain(all).collect();
+                        let drum = Drum::line(0, all.len() as i32 - 1, now.unwrap_or(0) as i32);
+                        self.take_reel(Reels::Outlets(all), drum, up);
                     }
                     // Held for a moment first, it is the island itself that is taken along.
                     (slot, _) if far > ISLAND_DRAG && self.turns_fetch(n, *slot, (y - py).abs() <= (x - px).abs(), since.elapsed()) => {
@@ -209,6 +231,14 @@ impl App {
                         self.squeeze(n, slot, false);
                         self.feel(n, slot, place, None);
                         win::pointer(win::Pointer::Gone);
+                        // With more than the two sides of the clock there is something to choose.
+                        if !aside && !face {
+                            self.grab = Grab::Reel(sx, sy);
+                            let all: Vec<_> = self.st.fetch_groups().into_iter().flat_map(|g| g.2).map(|f| f.key()).collect();
+                            let now = self.st.fetch().map(|f| f.key());
+                            let drum = Drum::line(0, all.len() as i32 - 1, all.iter().position(|k| Some(k) == now.as_ref()).unwrap_or(0) as i32);
+                            return self.take_reel(Reels::Fetches(all), drum, up);
+                        }
                         self.grab = Grab::Fetches(sx, sy, aside, face);
                         self.st.fetch_aside = aside;
                         self.st.fetch_turn.begin(if aside { Peek::ASIDE } else { Peek::END }, self.motion.reduced);
@@ -268,18 +298,21 @@ impl App {
                             return;
                         }
                         self.cancel(Tick::Peek);
-                        self.grab = Grab::Peek(sx, sy);
-                        let still = self.motion.reduced;
-                        self.st.peek.get_or_insert_default().begin(Peek::END, still);
-                        self.pull_peek(up);
+                        self.grab = Grab::Reel(sx, sy);
+                        let (back, on) = self.st.around();
+                        // One further than is known says that there is none.
+                        let drum = Drum::line(-(back.max(1) as i32), on.max(1) as i32, self.st.peek.map_or(0, |p| p.by));
+                        self.take_reel(Reels::Songs, drum, up);
                     }
                     (slot, None) if far > ISLAND_DRAG && (x - px).abs() > (y - py).abs() && self.swipes(n, *slot, *px, *py, since.elapsed()) => {
                         let (slot, place, px) = (*slot, *place, *px);
                         self.hide_tip();
                         self.squeeze(n, slot, false);
                         self.feel(n, slot, place, None);
-                        self.grab = Grab::Swipe(px, 0.0, false);
-                        self.swipe(n, x - px);
+                        let mut tug = Tug::new(px);
+                        let dx = tug.to(x, false);
+                        self.grab = Grab::Swipe(tug, false);
+                        self.swipe(n, dx);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && self.at_rest(n, *i) && self.shown.panel.is_none() && self.st.away.is_none() => {
                         let i = *i;
@@ -372,11 +405,11 @@ impl App {
                 }
                 self.dirty |= topic::VIEW;
             }
-            &(Grab::Dial(px, py) | Grab::Sky(px, py) | Grab::Logo(px, py) | Grab::Outlet(px, py) | Grab::Peek(px, py) | Grab::Fetches(px, py, ..)) => {
+            &(Grab::Dial(px, py) | Grab::Sky(px, py) | Grab::Logo(px, py) | Grab::Reel(px, py) | Grab::Fetches(px, py, ..)) => {
                 // Where it is now, not where it was: some of what is still to come is from before it was put back.
                 let now = if self.run.hands_off { (sx, sy) } else { util::cursor() };
                 if self.run.hands_off {
-                    if let Grab::Dial(x, y) | Grab::Sky(x, y) | Grab::Logo(x, y) | Grab::Outlet(x, y) | Grab::Peek(x, y) | Grab::Fetches(x, y, ..) = &mut self.grab {
+                    if let Grab::Dial(x, y) | Grab::Sky(x, y) | Grab::Logo(x, y) | Grab::Reel(x, y) | Grab::Fetches(x, y, ..) = &mut self.grab {
                         (*x, *y) = (sx, sy);
                     }
                 } else if now != (px, py) {
@@ -386,19 +419,16 @@ impl App {
                 match self.grab {
                     Grab::Sky(..) => self.pull_sky(up),
                     Grab::Logo(..) => self.pull_logo(up),
-                    Grab::Peek(..) => self.pull_peek(up),
-                    Grab::Outlet(..) => self.pull_outlet(up),
+                    Grab::Reel(..) => self.pull_reel(up),
                     Grab::Fetches(_, _, true, _) => self.pull_fetch((px - now.0) as f32 / self.screens[n].scale, false),
                     Grab::Fetches(_, _, _, face) => self.pull_fetch(up, face),
                     _ if up != 0.0 && self.st.lamps.dial.as_mut().is_some_and(|d| d.pull(up)) => self.dial_says(),
                     _ => {}
                 }
             }
-            Grab::Swipe(px, ..) => {
-                let dx = x - *px;
-                if let Grab::Swipe(_, by, _) = &mut self.grab {
-                    *by = dx;
-                }
+            &Grab::Swipe(mut tug, wound) => {
+                let dx = tug.to(x, wound);
+                self.grab = Grab::Swipe(tug, wound);
                 self.swipe(n, dx);
             }
             Grab::App(..) => self.drag_app(n, x),
@@ -522,7 +552,7 @@ impl App {
         win::pointer(match &spot {
             Some(s) if s.role == Role::Field => win::Pointer::Text,
             Some(s) if matches!(s.act, Act::Player) => win::Pointer::Hand,
-            Some(s) if matches!(s.act, Act::Stretch | Act::Carry(..)) => win::Pointer::UpDown,
+            Some(s) if matches!(s.act, Act::Stretch | Act::Carry(..) | Act::Drum(_)) => win::Pointer::UpDown,
             _ => win::Pointer::Arrow,
         });
         // Pointing chooses in the switcher only after the cursor has moved.
@@ -642,7 +672,7 @@ impl App {
             }
             if button == Button::Left && self.swipes(n, slot, x, y, Duration::ZERO) {
                 win::capture(Some(h));
-                self.grab = Grab::Swipe(x, 0.0, false);
+                self.grab = Grab::Swipe(Tug::new(x), false);
             } else if button == Button::Left && self.is_island(n, slot) {
                 win::capture(Some(h));
                 self.squeeze(n, slot, true);
@@ -684,6 +714,13 @@ impl App {
                 self.set_field(Some(*f));
                 self.place_caret(n, slot, *f, x, y, win::held(VK_SHIFT));
                 Grab::Text(*f, slot)
+            }
+            (Act::Drum(minutes), Button::Left) => {
+                self.set_field(None);
+                if let Some(d) = self.st.drum(*minutes) {
+                    d.grab();
+                }
+                Grab::Drum { minutes: *minutes, y, since: Instant::now(), moved: false }
             }
             (Act::Diary(d @ crate::diary::Dia::Sticker(..)), Button::Left) => {
                 self.diary(*d);
@@ -751,6 +788,16 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
+            Grab::Drum { minutes, moved: false, .. } => {
+                // A click on a number above or below leads there.
+                let spot = self.screens[n].hit(&self.st, x, y).and_then(|(slot, place)| self.screens[n].spot(slot, place?));
+                let by = spot.filter(|s| matches!(s.0.act, Act::Drum(m) if m == minutes)).map_or(0, |(_, r)| ((y - r.cy()) / crate::views::home::DRUM_ROW).round() as i32);
+                if let Some(d) = self.st.drum(minutes) {
+                    d.end(1.0);
+                }
+                self.turn_drum(minutes, by);
+            }
+            Grab::Drum { minutes, since, .. } => self.drum_ends(minutes, since),
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
@@ -809,10 +856,9 @@ impl App {
             Grab::Dial(..) => self.dial_ends(),
             Grab::Sky(..) => self.sky_ends(),
             Grab::Logo(..) => self.logo_ends(),
-            Grab::Peek(..) => self.peek_ends(),
-            Grab::Outlet(..) => self.outlet_ends(),
+            Grab::Reel(..) => self.reel_ends(),
             Grab::Fetches(_, _, _, face) => self.fetch_ends(face),
-            Grab::Swipe(px, _, wound) => {
+            Grab::Swipe(mut tug, wound) => {
                 if let Some((.., w)) = self.st.wind.take() {
                     if let Some(t) = &mut self.st.track {
                         (t.position, t.at) = (w.at, Instant::now());
@@ -821,7 +867,7 @@ impl App {
                     self.goes_on();
                 }
                 self.swiped();
-                let cmd = self.turn(x - px).filter(|_| !wound);
+                let cmd = self.turn(tug.to(x, wound)).filter(|_| !wound);
                 if let Some(cmd) = cmd {
                     self.sides(cmd);
                     let _ = self.to.media.send(cmd);
@@ -839,6 +885,7 @@ impl App {
     pub fn let_go(&mut self) {
         match std::mem::replace(&mut self.grab, Grab::None) {
             Grab::None => {}
+            Grab::Drum { minutes, since, .. } => self.drum_ends(minutes, since),
             Grab::Press { win, slot, place, .. } => {
                 if let Some(n) = self.index(win) {
                     self.squeeze(n, slot, false);
@@ -874,8 +921,7 @@ impl App {
             Grab::Dial(..) => self.dial_ends(),
             Grab::Sky(..) => self.sky_ends(),
             Grab::Logo(..) => self.logo_ends(),
-            Grab::Peek(..) => self.peek_ends(),
-            Grab::Outlet(..) => self.outlet_ends(),
+            Grab::Reel(..) => self.reel_ends(),
             Grab::Text(..) | Grab::Bar(..) | Grab::Sheet { .. } | Grab::Sticker(..) => {}
         }
     }
@@ -1106,9 +1152,9 @@ impl App {
     }
     /// It is still held aside.
     pub fn wind(&mut self) {
-        let Grab::Swipe(_, dx, wound) = &mut self.grab else { return };
+        let Grab::Swipe(tug, wound) = &mut self.grab else { return };
         let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) else { return };
-        let dx = *dx;
+        let dx = tug.by;
         match &mut self.st.wind {
             Some((.., w)) => w.step(dx, WIND_STEP as f64 / 1000.0),
             // It has become another song meanwhile.
@@ -1143,13 +1189,77 @@ impl App {
         self.after(Tick::Dial, 1800);
         self.dirty |= topic::LAMPS;
     }
-    /// Up for the songs to come, down for those that were played. The one that plays goes on.
-    fn pull_peek(&mut self, up: f32) {
-        let (back, on) = self.st.around();
-        if self.st.peek.get_or_insert_default().pull(up, back, on) {
-            self.dirty |= topic::PILL;
+    /// A drum takes the place of the island, or it is the one that is still on its way there. Up for what comes next, down for what was before.
+    fn take_reel(&mut self, of: Reels, drum: Drum, up: f32) {
+        let same = |r: &Reel| std::mem::discriminant(&r.of) == std::mem::discriminant(&of);
+        if !self.st.reel.as_ref().is_some_and(same) {
+            self.reel_rests();
+            self.st.reel = Some(Reel { of, drum });
         }
-        self.belts();
+        self.st.reel.iter_mut().for_each(|r| r.drum.grab());
+        self.reel_at = Instant::now();
+        self.reel_shows();
+        self.pull_reel(up);
+    }
+    /// It comes or goes: the island has another size, and everything takes its place.
+    fn reel_shows(&mut self) {
+        self.dirty |= match self.st.reel.as_ref().map(|r| &r.of) {
+            Some(Reels::Songs) => topic::PILL | topic::VIEW,
+            Some(Reels::Fetches(_)) => topic::TIMER | topic::VIEW,
+            Some(Reels::Outlets(_)) => topic::SOUND | topic::VIEW,
+            None => 0,
+        };
+    }
+    /// It has only turned: nothing else is painted for that.
+    fn reel_turns(&mut self) {
+        if self.dirty != 0 {
+            return self.reel_shows();
+        }
+        for s in &mut self.screens {
+            if s.turn(&self.st, self.motion).is_err() {
+                self.dirty |= topic::VIEW;
+            }
+        }
+    }
+    fn pull_reel(&mut self, up: f32) {
+        let Some(r) = self.st.reel.as_mut().filter(|_| up != 0.0) else { return };
+        r.drum.pull(up / crate::views::bar::REEL_ROW, self.reel_at.elapsed().as_secs_f32());
+        self.reel_at = Instant::now();
+        // A mouse moves up to a thousand times a second, and no screen shows that.
+        if !self.waiting(Tick::Spin) {
+            self.after(Tick::Spin, 8u64.saturating_sub(self.spin_at.elapsed().as_millis() as u64));
+        }
+    }
+    /// Let go: it runs on and comes to rest on one of them.
+    fn reel_ends(&mut self) {
+        win::pointer(win::Pointer::Arrow);
+        let idle = self.reel_at.elapsed().as_secs_f32();
+        self.st.reel.iter_mut().for_each(|r| r.drum.end(idle));
+        self.spin_at = Instant::now();
+        if !self.waiting(Tick::Spin) {
+            self.after(Tick::Spin, 0);
+        }
+    }
+    /// What is in the middle is what the island is about from now on, and it is as it was. Nothing is switched before.
+    fn reel_rests(&mut self) {
+        self.reel_shows();
+        let Some(r) = self.st.reel.take() else { return };
+        let place = r.drum.place();
+        match r.of {
+            Reels::Songs => {
+                let mut peek = Peek::default();
+                peek.turn(place);
+                self.st.peek = (place != 0).then_some(peek);
+                self.after(Tick::Peek, 5000);
+            }
+            Reels::Fetches(all) => self.st.fetch_chosen = all.get(place as usize).cloned().or(self.st.fetch_chosen.take()),
+            Reels::Outlets(all) => {
+                let Some(to) = all.get(place as usize).filter(|to| **to != self.st.sound.device && self.st.sound.devices.iter().any(|d| d.id == **to)).cloned() else { return };
+                self.st.outlet = Some(Outlet { to: to.clone() });
+                self.put_out(to);
+                self.later(Tick::Outlet, 1800);
+            }
+        }
     }
     /// The hand has moved, or let go. What else has changed is painted later, and takes the belts along by itself.
     fn belts(&mut self) {
@@ -1160,15 +1270,6 @@ impl App {
                 }
             }
         }
-    }
-    /// There is a moment left to read it.
-    fn peek_ends(&mut self) {
-        win::pointer(win::Pointer::Arrow);
-        if self.st.peek.as_mut().is_some_and(|p| p.end()) {
-            self.dirty |= topic::PILL;
-        }
-        self.belts();
-        self.after(Tick::Peek, 5000);
     }
     fn pull_sky(&mut self, up: f32) {
         let Some(sky) = self.st.sky.as_mut().filter(|_| up != 0.0) else { return };
@@ -1273,18 +1374,77 @@ impl App {
         self.shown.pulled = None;
         self.dirty |= topic::VIEW | topic::MEDIA | topic::PILL;
     }
+    /// Let go: it runs on and comes to rest.
+    fn drum_ends(&mut self, minutes: bool, since: Instant) {
+        if let Some(d) = self.st.drum(minutes) {
+            d.end(since.elapsed().as_secs_f32());
+        }
+        self.drum_goes();
+    }
+    pub fn turn_drum(&mut self, minutes: bool, by: i32) {
+        if let Some(d) = self.st.drum(minutes) {
+            d.turn(by);
+        }
+        self.drum_goes();
+    }
+    fn drum_goes(&mut self) {
+        self.dirty |= topic::TIMER;
+        if !self.waiting(Tick::Spin) {
+            self.spin_at = Instant::now();
+            self.after(Tick::Spin, 0);
+        }
+    }
+    /// The drums go on towards their number, as long as they are not there.
+    pub fn drums_move(&mut self) {
+        let dt = self.spin_at.elapsed().as_secs_f32();
+        self.spin_at = Instant::now();
+        // Nobody sees it any more.
+        let at_once = self.motion.reduced || self.panel() != Some(&What::Home);
+        let mut on = false;
+        if let Some(l) = self.st.length().filter(|l| l.turns()) {
+            on = l.step(dt, at_once);
+            self.dirty |= topic::TIMER;
+        }
+        // The one in the place of an island is there for everyone to see.
+        let still = self.motion.reduced;
+        if let Some((held, goes)) = self.st.reel.as_mut().map(|r| (r.drum.held(), r.drum.step(dt, still))) {
+            on |= goes;
+            if goes || held {
+                self.reel_turns();
+            } else {
+                self.reel_rests();
+            }
+        }
+        if on {
+            self.after(Tick::Spin, 10);
+        }
+    }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
+        if self.shown.held.is_none() {
+            self.held_from = x;
+        }
+        let began = self.held_from;
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
-        // The ones on either side of the pointer.
-        let others = || self.screens[n].bar.iter().filter(|b| b.0 != i).map(|b| (b.0, b.1.rect.cx()));
-        let before = others().filter(|o| o.1 > x).min_by(|a, b| a.1.total_cmp(&b.1)).map(|o| o.0);
-        let after = others().filter(|o| o.1 <= x).max_by(|a, b| a.1.total_cmp(&b.1)).map(|o| o.0);
+        // The ones on either side of it.
+        let bar = &self.screens[n].bar;
+        let Some(own) = bar.iter().position(|b| b.0 == i) else { return };
+        let half = bar[own].1.rect.w / 2.0;
+        let row: Vec<_> = bar.iter().map(|b| (b.1.rect.x, b.1.rect.right())).collect();
+        let (after, before, lean) = smooth_core::layout::between(&row, own, (x - half, x + half), self.screens[n].ctx.w);
+        let [after, before] = [after, before].map(|o| o.map(|o| bar[o].0));
+        // It goes to an edge, or away from it, only if it is pulled that way, and not by a hand that trembles.
+        let lean = match x - began {
+            d if d > 24.0 => lean.max(0.5),
+            d if d < -24.0 => lean.min(0.5),
+            _ => 0.5,
+        };
         // The screen decides whose list is being arranged.
         let screen = self.st.screen_of(self.screens[n].m.id);
         let mut bar = self.st.cfg.bar.clone();
-        bar.carry(screen, i, after, before);
+        bar.carry(screen, i, after, before, lean);
         if bar != self.st.cfg.bar {
+            self.held_from = x;
             self.set(|c| c.bar = bar);
         }
     }
@@ -1296,24 +1456,29 @@ impl App {
         let Some((what, r)) = self.screens[n].surface(slot).map(|s| (s.what.clone(), s.rect)) else { return };
         if what == What::Island(Island::Downloads) {
             if self.st.fetched().count() > 1 {
-                // Fine wheels send many small steps.
-                self.turned += delta;
-                let steps = self.turned / FETCH_WHEEL;
-                if steps != 0 {
-                    self.turned -= steps * FETCH_WHEEL;
+                let step = -self.notches.turn(delta, Instant::now(), self.motion.belt());
+                if step != 0 {
                     self.st.fetch_aside = false;
-                    self.st.fetch_turn.turn(-steps.signum());
-                    self.turn_fetch(-steps.signum());
+                    self.st.fetch_turn.turn(step);
+                    self.turn_fetch(step);
                 }
             }
             return;
         }
         if what == What::Island(Island::Clock) && self.fetch_way(n, slot, false).is_some() {
+            let step = -self.notches.turn(delta, Instant::now(), self.motion.belt());
+            if step != 0 {
+                self.turn_face(step);
+            }
+            return;
+        }
+        let drum = self.screens[n].hit(&self.st, x, y).and_then(|(slot, place)| self.screens[n].spot(slot, place?)).and_then(|(s, _)| if let Act::Drum(m) = s.act { Some(m) } else { None });
+        if let Some(minutes) = drum {
             self.turned += delta;
-            let steps = self.turned / FETCH_WHEEL;
-            if steps != 0 {
-                self.turned -= steps * FETCH_WHEEL;
-                self.turn_face(-steps.signum());
+            let steps = self.turned / DRUM_WHEEL;
+            self.turned -= steps * DRUM_WHEEL;
+            if steps != 0 && !matches!(self.grab, Grab::Drum { .. }) {
+                self.turn_drum(minutes, -steps);
             }
             return;
         }
@@ -1363,42 +1528,6 @@ impl App {
             && self.st.outlets().next().is_some()
             && self.screens[n].spot(slot, place).is_some_and(|(s, _)| matches!(s.act, Act::Outlet | Act::Toggle(What::Quick(Quick::Main | Quick::Sound))))
     }
-    /// Every pull is one output, and one back in the same pull leads to where it began. Nothing is switched before the hand lets go.
-    fn pull_outlet(&mut self, up: f32) {
-        const ROUND: usize = i32::MAX as usize;
-        let was = self.st.outlet_turn.by;
-        if self.st.outlet_turn.pull(up, ROUND, ROUND) {
-            self.outlet_turned(was);
-        }
-        self.belts();
-    }
-    fn outlet_turned(&mut self, was: i32) {
-        let by = self.st.outlet_turn.by.wrapping_sub(was);
-        if by != 0 {
-            let all: Vec<_> = self.st.outlets().map(|d| d.id.clone()).collect();
-            let all: Vec<_> = all.iter().map(String::as_str).collect();
-            if let Some(o) = &mut self.st.outlet {
-                o.by += by;
-                o.to = smooth_core::outputs::turned(&all, &o.from, o.by).map_or_else(|| o.from.clone(), |i| all[i].into());
-            }
-            self.dirty |= topic::SOUND;
-        }
-    }
-    fn outlet_ends(&mut self) {
-        win::pointer(win::Pointer::Arrow);
-        let was = self.st.outlet_turn.by;
-        self.st.outlet_turn.end();
-        self.outlet_turned(was);
-        // It is where it was: there is nothing to say about it.
-        if self.st.outlet.as_ref().is_some_and(|o| o.by == 0) {
-            self.st.outlet = None;
-        }
-        self.belts();
-        if let Some(to) = self.st.outlet.as_ref().map(|o| o.to.clone()).filter(|to| *to != self.st.sound.device) {
-            self.put_out(to);
-        }
-        self.later(Tick::Outlet, 1800);
-    }
     /// The sound comes out of this from now on.
     pub fn put_out(&mut self, id: String) {
         self.st.sound.device.clone_from(&id);
@@ -1418,7 +1547,7 @@ impl App {
         self.cancel(Tick::Tuck);
         self.dirty |= topic::TIMER;
     }
-    /// Every pull is one download, as it is one song in the pill. They go round.
+    /// Every pull is one step: the other side of the clock, or aside the next download. They go round.
     fn pull_fetch(&mut self, up: f32, face: bool) {
         const ROUND: usize = i32::MAX as usize;
         let was = self.st.fetch_turn.by;

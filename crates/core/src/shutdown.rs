@@ -1,4 +1,4 @@
-//! Switching the computer off after a while. It goes by the clock and not by a count: a computer that slept through the moment must not go off the minute somebody opens it.
+//! Switching the computer off after a while, or sending it to sleep. It goes by the clock and not by a count: a computer that slept through the moment must not go off the minute somebody opens it.
 
 /// How long before it says so, in seconds.
 const WARNINGS: [i64; 2] = [60, 5 * 60];
@@ -12,6 +12,8 @@ const MOST: i64 = 24 * 60 * 60;
 pub struct Plan {
     /// Seconds since 1970.
     pub at: i64,
+    /// It only goes to sleep.
+    pub sleep: bool,
     /// The last warning there was, or that is not needed.
     told: i64,
 }
@@ -25,12 +27,12 @@ pub enum Now {
     Missed,
 }
 impl Plan {
-    pub fn new(now: i64, secs: i64) -> Plan {
-        Plan::at(now + secs.clamp(LEAST, MOST), now)
+    pub fn new(now: i64, secs: i64, sleep: bool) -> Plan {
+        Plan::at(now + secs.clamp(LEAST, MOST), now, sleep)
     }
     /// One that another copy of the program made. Whoever has just chosen a short time knows it.
-    pub fn at(at: i64, now: i64) -> Plan {
-        Plan { at, told: WARNINGS.into_iter().find(|w| at - now <= *w).unwrap_or(i64::MAX) }
+    pub fn at(at: i64, now: i64, sleep: bool) -> Plan {
+        Plan { at, sleep, told: WARNINGS.into_iter().find(|w| at - now <= *w).unwrap_or(i64::MAX) }
     }
     pub fn look(&mut self, now: i64) -> Now {
         let left = self.at - now;
@@ -53,6 +55,22 @@ impl Plan {
         let warnings = WARNINGS.into_iter().filter(|w| *w < self.told).map(|w| self.at - w);
         warnings.chain([self.at]).map(|t| t - now).filter(|t| *t > 0).min().unwrap_or(0) as u64
     }
+    /// What is said so many minutes before.
+    pub fn warning(&self, minutes: i64) -> String {
+        format!("Bilgisayar {minutes} dakika sonra {}", if self.sleep { "uyuyacak" } else { "kapanacak" })
+    }
+    /// What is said when the moment has passed. One that was to sleep has slept.
+    pub fn missed(&self) -> Option<[&'static str; 2]> {
+        (!self.sleep).then_some(["Bilgisayar kapatılmadı", "Kapanma saati uykudayken geçti"])
+    }
+    /// What a copy that is only tried out says instead of doing it.
+    pub fn instead(&self) -> &'static str {
+        if self.sleep {
+            "Bilgisayar şimdi uyurdu"
+        } else {
+            "Bilgisayar şimdi kapanırdı"
+        }
+    }
     /// Minutes left, the one that has begun included.
     pub fn minutes(&self, now: i64) -> i64 {
         ((self.at - now).max(0) + 59) / 60
@@ -73,7 +91,7 @@ mod tests {
 
     #[test]
     fn warns_twice_and_goes_off() {
-        let mut p = Plan::new(1000, 3600);
+        let mut p = Plan::new(1000, 3600, false);
         assert_eq!((p.look(1000), p.next(1000), p.minutes(1000)), (Now::Wait, 3300, 60));
         assert_eq!((p.look(4299), p.look(4300), p.look(4301)), (Now::Wait, Now::Warn(5), Now::Wait));
         assert_eq!((p.next(4301), p.look(4540), p.look(4541)), (239, Now::Warn(1), Now::Wait));
@@ -81,18 +99,25 @@ mod tests {
     }
     #[test]
     fn a_short_time_needs_no_word_at_once() {
-        let mut p = Plan::new(0, 300);
+        let mut p = Plan::new(0, 300, false);
         assert_eq!((p.look(0), p.next(0), p.look(240)), (Now::Wait, 240, Now::Warn(1)));
-        let mut p = Plan::new(0, 5);
+        let mut p = Plan::new(0, 5, false);
         assert_eq!((p.at, p.look(0), p.next(0)), (60, Now::Wait, 60));
-        assert_eq!(Plan::new(0, i64::MAX / 2).at, MOST);
+        assert_eq!(Plan::new(0, i64::MAX / 2, false).at, MOST);
     }
     #[test]
     fn what_was_slept_through_does_not_happen() {
-        let mut p = Plan::new(0, 3600);
+        let mut p = Plan::new(0, 3600, false);
         assert_eq!(p.look(3600 + LATE), Now::Missed);
+        assert!(p.missed().is_some() && Plan { sleep: true, ..p }.missed().is_none(), "it slept, as was asked for");
         // Awake shortly before: one word, about what is left.
         assert_eq!((p.look(3420), p.look(3421)), (Now::Warn(3), Now::Wait));
+    }
+    #[test]
+    fn it_says_what_it_will_do() {
+        let [off, sleep] = [false, true].map(|s| Plan::new(0, 3600, s));
+        assert_eq!((off.warning(5), sleep.warning(1)), ("Bilgisayar 5 dakika sonra kapanacak".into(), "Bilgisayar 1 dakika sonra uyuyacak".into()));
+        assert_eq!((off.at, off.next(0)), (sleep.at, sleep.next(0)));
     }
     #[test]
     fn spans() {
