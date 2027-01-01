@@ -363,6 +363,17 @@ impl App {
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(f) => self.submit(f),
             Act::AskOpen => self.ask(String::new()),
+            Act::ShareFace(k) => {
+                self.st.share.face = k;
+                self.dirty |= topic::VIEW;
+            }
+            Act::ShareSend => self.share_send(),
+            Act::ShareUndraft(i) => self.share_undraft(i),
+            Act::ShareDone(id) => self.share_change(&id, |t| t.done ^= true),
+            Act::ShareGone(id) => self.share_change(&id, |t| t.gone = true),
+            Act::ShareClear => self.share_clear(),
+            Act::SharePair(on) => self.share_pair(on),
+            Act::ShareLeave => self.share_leave(),
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
                     self.act(h.act, at);
@@ -1104,6 +1115,8 @@ impl App {
                     self.ask(q);
                 }
             }
+            Field::Share => self.share_draft(),
+            Field::ShareCode => self.share_join(),
             Field::DiaryTitle | Field::DiaryAnswer => self.diary(crate::diary::Dia::Save),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
@@ -1175,7 +1188,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::Hue | Field::Govee | Field::Discord | Field::Payments | Field::AskProgram => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Hue | Field::Govee | Field::Discord | Field::Payments | Field::AskProgram | Field::ShareName => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1204,6 +1217,12 @@ impl App {
                 let t = t.trim_matches('"').to_string();
                 if self.st.cfg.feeds.payments != t {
                     self.set(|c| c.feeds.payments = t);
+                }
+            }
+            Field::ShareName => {
+                if self.st.cfg.share.name != t {
+                    self.set(|c| c.share.name = t);
+                    self.share_told();
                 }
             }
             Field::AskProgram => {

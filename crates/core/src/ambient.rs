@@ -1,5 +1,7 @@
 //! Lights that go with what is on a screen: which colour a picture has as a whole, and how it is followed without flicker.
 
+use crate::config::Pace;
+
 /// A colour as bright as it can be, and beside it how bright the picture is; all from 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shade {
@@ -62,10 +64,14 @@ pub fn shade(dots: &[u8], wide: usize, at: Option<f32>, rows: Option<(f32, f32)>
 /// Goes after what is seen: slowly through a scene, at once where another begins.
 #[derive(Default)]
 pub struct Follow {
+    pace: Pace,
     now: Option<Shade>,
     told: Option<Shade>,
 }
 impl Follow {
+    pub fn new(pace: Pace) -> Follow {
+        Follow { pace, ..Default::default() }
+    }
     /// A black picture has no colour, so the last one stays while it gets dark.
     fn aim(&self, goal: Shade) -> Shade {
         match self.now {
@@ -83,7 +89,12 @@ impl Follow {
             None => goal,
             Some(now) => {
                 let far = now.apart(&goal);
-                let k = 1.0 - (-after.as_secs_f32() / if far > 0.4 { 0.03 } else { 0.14 }).exp();
+                let (scene, cut) = match self.pace {
+                    Pace::Soft => (0.35, 0.12),
+                    Pace::Even => (0.14, 0.03),
+                    Pace::Quick => (0.05, 0.012),
+                };
+                let k = 1.0 - (-after.as_secs_f32() / if far > 0.4 { cut } else { scene }).exp();
                 let mix = |a: f32, b: f32| if far < 0.02 { b } else { a + (b - a) * k };
                 Shade { rgb: [0, 1, 2].map(|i| mix(now.rgb[i], goal.rgb[i])), level: mix(now.level, goal.level) }
             }
@@ -137,6 +148,16 @@ mod tests {
         let black = Shade { rgb: [1.0; 3], level: 0.0 };
         (0..30).for_each(|_| _ = f.step(black, STEP));
         assert!(f.rests(Some(black)) && f.now == Some(Shade { level: 0.0, ..blue }), "it gets dark, not white");
+    }
+    #[test]
+    fn one_can_choose_how_closely() {
+        let (a, b) = (Shade { rgb: [1.0; 3], level: 0.5 }, Shade { rgb: [1.0; 3], level: 0.8 });
+        let after = |p| {
+            let mut f = Follow::new(p);
+            f.step(a, STEP);
+            f.step(b, STEP).unwrap().level
+        };
+        assert!(after(Pace::Soft) < after(Pace::Even) && after(Pace::Even) < after(Pace::Quick));
     }
     #[test]
     fn each_light_has_its_part_of_the_picture() {

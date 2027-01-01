@@ -65,7 +65,7 @@ pub fn panel_owner(st: &State, w: &What) -> Option<Island> {
         What::Music | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) | What::Weather => Some(Island::Status),
         What::Widget(Island::Downloads) => Some(st.fetch_host(st.monitor).unwrap_or(Island::Downloads)),
-        What::Widget(Island::Ask) => Some(st.ask_host(st.monitor).unwrap_or(Island::Ask)),
+        What::Widget(i) if GUESTS.contains(i) => Some(st.guest_host(st.monitor, *i).unwrap_or(*i)),
         // The apps that did not fit open above their arrow: the others are still wanted.
         What::Widget(Island::Apps) => None,
         What::Widget(i) => Some(*i),

@@ -8,6 +8,7 @@ pub mod lights;
 pub mod menu;
 pub mod quick;
 pub mod settings;
+pub mod share;
 pub mod start;
 pub mod switcher;
 pub mod update;
@@ -105,6 +106,8 @@ pub fn topics(w: &What) -> u32 {
         What::Widget(I::Downloads) => TIMER | VIEW,
         What::Island(I::Ask) => 0,
         What::Widget(I::Ask) => VIEW | EDIT,
+        What::Island(I::Lists) => LISTS,
+        What::Widget(I::Lists) => LISTS | VIEW | EDIT,
         What::Island(I::Timer | I::Downloads) | What::Widget(I::Timer) => TIMER,
         What::Island(I::Discord) => VOICE | ICONS,
         What::Island(I::Rates) | What::Widget(I::Rates) => RATES,
@@ -229,7 +232,7 @@ pub fn key(st: &State, monitor: isize, w: &What) -> Key {
         What::Island(i) if st.tells(monitor, *i) && st.told() == Some(Pill::Toast) => (format!("n\n{}\n", st.toast_no), String::new()),
         What::Island(i) if st.tells(monitor, *i) => ("code".into(), String::new()),
         What::Island(i) if st.face(monitor, *i) == I::Downloads => (turns(&st.fetch().map(Fetch::key)), String::new()),
-        What::Island(i) if *i != I::Ask && st.face(monitor, *i) == I::Ask => (turns(&I::Ask), String::new()),
+        What::Island(i) if st.face(monitor, *i) != *i => (turns(&st.face(monitor, *i)), String::new()),
         What::Island(I::Status) if st.cfg.bar.outputs => (outlet(if st.hosts(monitor, I::Status) { st.fetch_turn.by } else { 0 }), String::new()),
         // The other side of the same island: from one to the other they pass by.
         What::Island(i @ (I::Clock | I::Status)) if st.hosts(monitor, *i) => (turns(i), String::new()),
@@ -252,6 +255,7 @@ pub fn key(st: &State, monitor: isize, w: &What) -> Key {
             },
             String::new(),
         ),
+        What::Widget(I::Lists) => ("common".into(), format!("{:?}", st.share.face)),
         What::Widget(I::Lights) => ("lights".into(), st.lamps.merging.is_some().to_string()),
         w => (format!("{w:?}"), String::new()),
     };

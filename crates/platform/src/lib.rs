@@ -36,6 +36,7 @@ pub mod power;
 pub mod privacy;
 pub mod remote;
 pub mod seal;
+pub mod share;
 pub mod sqlite;
 pub mod stats;
 pub mod tabs;

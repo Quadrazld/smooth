@@ -8,6 +8,16 @@ those who use Smooth: what they will notice, in plain words.
 ### Yeni
 
 - Saatin adasına "Soru sor" eklenebilir. Saati yukarı ya da aşağı çekince gelir; yazdığın soru bu bilgisayardaki Yerel Asistan'da açılır, program kapalıysa önce o açılır. İndirmeler de saatin yerindeyse çekince üçü bir çarkta görünür. Soru internete gitmez, Smooth'ta saklanmaz. Açmak için: Ayarlar > Saat paneli > Soru sor.
+- Ekranla senkronda geçiş seçilebilir: yumuşak, dengeli ya da hızlı. Hızlı, oyunlar içindir; iki çubuklu Govee'ler onda saniyede 25 renk alır. Yeri: Ayarlar > Işıklar.
+- Ortak listeler: evdeki bilgisayarlar aynı eksik ve yemek listesini görür. Saati yukarı ya da aşağı çekince gelir; istersen kendi adası olur. Yazdıkların Onayla'ya basana kadar yalnızca sende durur, basınca hepsi birlikte gider. Birisi bir şey ekleyince haber verir, 20 dakikada en çok bir kez. Bilgisayarlar 6 haneli bir kodla eşleşir; bağlantı şifrelidir ve ev ağından çıkmaz. Açmak için: Ayarlar > Ortak listeler.
+
+### Farklı
+
+- Hue ışıkları ekranı daha düzenli ve daha az gecikmeyle izler.
+
+### Düzeltilen
+
+- Senkron kapanınca ışıkların parlaklık yüzdesi eski hâline dönüyor. Smooth artık ışıklara sorar, dönmeyene yeniden söyler; çubuktaki düğme de senkrondaki kısık yüzdede kalmaz.
 
 ## 2.0.6
 

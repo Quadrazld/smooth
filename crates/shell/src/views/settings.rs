@@ -22,7 +22,7 @@ const ROW_RADIUS: f32 = 14.0;
 const GROUPS: [(&str, &[Page]); 4] = [
     ("Temel", &[Page::General, Page::Look, Page::Bar, Page::Islands, Page::Search, Page::Alerts]),
     ("Paneller", &[Page::Home, Page::Music, Page::Feeds, Page::Ai]),
-    ("Bağlantılar", &[Page::Phone, Page::Discord, Page::Lights]),
+    ("Bağlantılar", &[Page::Phone, Page::Discord, Page::Lights, Page::Share]),
     ("Yardım", &[Page::Guides, Page::Privacy, Page::About]),
 ];
 
@@ -41,6 +41,7 @@ pub fn page(p: Page) -> (char, &'static str) {
         Page::Phone => (g::PHONE, "Telefon"),
         Page::Discord => (g::HEADSET, "Discord"),
         Page::Lights => (g::LAMP, "Işıklar"),
+        Page::Share => (g::TODO, "Ortak listeler"),
         Page::Guides => (g::FILE, "Kurulum talimatları"),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -62,7 +63,8 @@ fn also(p: Page) -> &'static str {
         Page::Ai => "claude codex limit",
         Page::Phone => "iphone kumanda kestirme shortcut anahtar",
         Page::Discord => "ses kanalı mikrofon yayın oda",
-        Page::Lights => "lamba ampul philips hue govee birleştir grup merge senkron ekran renk ambilight sync",
+        Page::Share => "eksik yemek alışveriş market liste eşitle senkron bilgisayar kod ev aile",
+        Page::Lights => "lamba ampul philips hue govee birleştir grup merge senkron ekran renk ambilight sync geçiş hızlı yumuşak",
         Page::Guides => "yardım kurulum nasıl txt rehber",
         Page::Privacy => "gizlilik internet ağ pano",
         Page::About => "sürüm güncelleme çıkış kapat yeniden başlat restart",
@@ -79,6 +81,7 @@ pub fn of_island(i: Island) -> Act {
         Island::Ai => (Page::Ai, tr("On the bar")),
         Island::Github => (Page::Feeds, "GitHub"),
         Island::Lights => (Page::Lights, "Panelde görünenler"),
+        Island::Lists => (Page::Share, "Ortak listeler"),
         Island::Discord => (Page::Discord, "Adada görünenler"),
         Island::Diary => (Page::General, "Günlük"),
         Island::Ask => (Page::Home, "Soru sor"),
@@ -377,7 +380,7 @@ macro_rules! picks {
 
 const ISLANDS: [(&str, &[Island]); 4] = [
     ("Temel", &[Island::Pill, Island::Apps, Island::Status, Island::Clock, Island::Timer, Island::Downloads, Island::Tray, Island::ShowDesktop]),
-    ("Günlük kullanım", &[Island::Rates, Island::Battery, Island::Lights, Island::Discord, Island::Diary, Island::Ask, Island::Wallpaper]),
+    ("Günlük kullanım", &[Island::Rates, Island::Battery, Island::Lights, Island::Discord, Island::Diary, Island::Ask, Island::Lists, Island::Wallpaper]),
     ("Takip", &[Island::Ai, Island::Github, Island::ScreenTime]),
     ("Bilgisayarın durumu", &[Island::Cpu, Island::Gpu, Island::Memory, Island::Disk, Island::Network]),
 ];
@@ -407,6 +410,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ShowDesktop => tr("Show desktop"),
         Island::Diary => "Günlük",
         Island::Ask => super::bar::ASK,
+        Island::Lists => "Ortak listeler",
     }
 }
 
@@ -421,6 +425,7 @@ fn island_sub(i: Island) -> &'static str {
         Island::Battery => "Kulaklık, fare ve telefon. Aşağıdan saatin yanına da alabilirsin",
         Island::Lights => "Philips Hue ve Govee. Ayarı Işıklar sayfasında",
         Island::Diary => "Yeri \"Genel > Günlük\" altında",
+        Island::Lists => "Saati yukarı ya da aşağı çekince gelir. Evdeki eksikler ve yemekler",
         Island::Ask => "Saati yukarı ya da aşağı çekince gelir. Soru, bu bilgisayardaki Yerel Asistan'a gider",
         Island::Discord => "Ses kanalındayken ya da oda düğmesi varsa görünür. Ayarı Discord sayfasında",
         _ => "",
@@ -466,6 +471,55 @@ fn diary(l: &mut List) {
     }
 }
 
+/// Lists the computers of the home have in common.
+fn share(l: &mut List) {
+    let st = l.ui.st;
+    let (cfg, s) = (&st.cfg.share, &st.share);
+    l.intro("Evdeki bilgisayarlar aynı iki listeyi görür: eksikler ve yemekler. Onayla'ya basınca yazdıkların birlikte öbür bilgisayarlara gider. Hesap gerekmez, internete çıkılmaz.");
+    l.section("Ortak listeler");
+    let (on, shown) = (cfg.on, st.shows(Island::Lists));
+    let (screens, chosen): (Vec<Screen>, _) = (st.displays.iter().map(|s| s.1).collect(), st.chosen_screen());
+    let turn = move |c: &mut Config| {
+        c.share.on = !on;
+        if on {
+            screens.iter().for_each(|s| c.bar.put(*s, Island::Lists, Seated::Off));
+        } else if !shown {
+            c.bar.put(chosen, Island::Lists, Seated::Middle);
+        }
+    };
+    l.switch("Ortak listeler", "Saatin adasına gelir. Öbür ekran için: Adalar", on, Act::Set(Rc::new(turn)));
+    if !on {
+        l.note("Kapalıyken hiçbir şey dinlenmez. İlk açışta Windows güvenlik duvarı sorarsa özel ağlar için izin ver, yoksa öbür bilgisayarlar ulaşamaz.");
+        return;
+    }
+    l.field("Adın", "Bir şey ekleyince öbür bilgisayarlarda bu yazar", Field::ShareName, &st.user);
+    l.toggle("Saatin yerinde", "Saati yukarı ya da aşağı çekince gelir. Kapalıyken kendi adası olur", cfg.with_clock, |c| c.share.with_clock ^= true);
+    l.toggle("Ekleyince haber ver", "20 dakikada en çok bir bildirim. Arada eklenenler bir sonrakinde toplanır", cfg.news, |c| c.share.news ^= true);
+    l.section("Bilgisayarlar");
+    match &s.code {
+        Some(code) => {
+            let said = if s.said.is_empty() { "Öbür bilgisayarda bu sayfadaki Kodu gir'e yaz. 10 dakika geçerli" } else { s.said };
+            l.button(&format!("{} {}", &code[..3], &code[3..]), said, "Vazgeç", Act::SharePair(false));
+        }
+        None => l.button("Bilgisayar ekle", "Burada 6 haneli bir kod çıkar, öbür bilgisayara yazarsın", "Kod göster", Act::SharePair(true)),
+    }
+    if s.code.is_none() {
+        l.field("Kodu gir", "Öbür bilgisayarda çıkan 6 hane", Field::ShareCode, "123 456");
+        let (title, said) = match (s.joining, s.said) {
+            (true, _) => ("Bağlanıyor", "Öbür bilgisayar aranıyor"),
+            (_, "") => ("Kodla bağlan", "İki bilgisayar da aynı ev ağında olmalı"),
+            (_, why) => ("Bağlanmadı", why),
+        };
+        l.button(title, said, "Bağlan", Act::Submit(Field::ShareCode));
+    }
+    for m in &s.kept.mates {
+        l.row(&m.name, &format!("Son görülme: {}", super::home::ago(st, m.at / 1000)), 0.0);
+    }
+    if s.kept.key.is_some() && !s.kept.mates.is_empty() {
+        l.button("Bu bilgisayarı ayır", "Listeler burada kalır ama artık eşitlenmez", "Ayır", Act::ShareLeave);
+    }
+    l.note("Yalnızca ev ağında çalışır ve şifrelidir. Kodu bilmeyen bilgisayar listeleri göremez; eşleşen bilgisayar da listelerden başka bir şeye ulaşamaz. Birini tümüyle çıkarmak için ondan ayrıl ya da hepsini ayırıp yeniden eşleştir.");
+}
 /// Questions for the assistant on this computer.
 fn ask(l: &mut List) {
     let st = l.ui.st;
@@ -1012,6 +1066,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Phone => phone(l),
         Page::Discord => discord(l),
+        Page::Share => share(l),
         Page::Lights => {
             l.intro("Odandaki ışıkları telefona uzanmadan çubuktan açar, kapatır, kısar ve rengini değiştirirsin.");
             l.guide("Nasıl kurulur?", Guide::Lights);
@@ -1033,6 +1088,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Ekranla senkron");
             l.row("Işıklar ekrandaki renklere uyar", "Işıklar panelindeki Senkronu başlat ile. Karttaki küçük lamba hangi ışıklar olduğunu seçer", 0.0);
             l.pick("Hangi ekran", "Değişiklik senkronu yeniden başlatınca geçerli olur", picks!(cfg.lights.screen, lights.screen; "Ana ekran" => LitBy::Main, "Öbür ekran" => LitBy::Other));
+            l.pick("Geçiş", "Film yumuşak, oyun hızlı. Senkronu yeniden başlat", picks!(cfg.lights.pace, lights.pace; "Yumuşak" => Pace::Soft, "Dengeli" => Pace::Even, "Hızlı" => Pace::Quick));
             if cfg.govee.on {
                 l.pick(
                     "İki çubuklu Govee",

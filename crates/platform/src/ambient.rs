@@ -2,6 +2,7 @@
 //! the graphics card and is never kept.
 use crate::hue::{NoStream, Stream};
 use smooth_core::ambient::{shade, Follow, Shade};
+use smooth_core::config::Pace;
 use smooth_core::govee::ROWS;
 use smooth_core::hue::{Lan, Secret};
 use std::collections::HashMap;
@@ -67,12 +68,15 @@ pub struct Quick {
     pub lights: HashMap<String, f32>,
 }
 
-/// The quick way takes 25 colours a second. The others are told ten times, and take from that what they can.
-const QUICK: Duration = Duration::from_millis(40);
+/// The bridge gives its lights 25 colours a second, and wants to be told twice as often, as packets get lost. The others are told ten
+/// times, and take from that what they can.
+const QUICK: Duration = Duration::from_millis(20);
 const OTHERS: Duration = Duration::from_millis(100);
+/// Lights of Govee that take many colours in one packet, if somebody wants it quick.
+const CLOSE: Duration = Duration::from_millis(40);
 
-/// `main`: the main screen, or else the first of the others, if there is one.
-pub fn open(main: bool, quick: Option<Quick>, post: impl Fn(Seen) + Send + 'static) -> Eye {
+/// `main`: the main screen, or else the first of the others, if there is one. `close`: some of the others can take more than most.
+pub fn open(main: bool, pace: Pace, close: bool, quick: Option<Quick>, post: impl Fn(Seen) + Send + 'static) -> Eye {
     let over = Arc::new(AtomicBool::new(false));
     let tops: Tops = Arc::new(Mutex::new(quick.as_ref().map(|q| q.lights.clone()).unwrap_or_default()));
     let (o, t) = (over.clone(), tops.clone());
@@ -84,22 +88,24 @@ pub fn open(main: bool, quick: Option<Quick>, post: impl Fn(Seen) + Send + 'stat
             post(Seen::Quick(s.as_ref().map(there).map_err(|e| *e)));
             s.ok()
         });
-        watch(main, &o, &t, stream.as_mut(), &post);
+        watch((main, pace, close && pace == Pace::Quick), &o, &t, stream.as_mut(), &post);
         drop(stream);
         post(Seen::Over);
     });
     Eye { over, tops, thread: Some(thread) }
 }
-fn watch(main: bool, over: &AtomicBool, tops: &Tops, mut stream: Option<&mut Stream>, post: &impl Fn(Seen)) {
+fn watch((main, pace, close): (bool, Pace, bool), over: &AtomicBool, tops: &Tops, mut stream: Option<&mut Stream>, post: &impl Fn(Seen)) {
     let gone = || over.load(Ordering::Relaxed);
     let places: Vec<(u8, f32, Vec<String>)> = stream.iter().flat_map(|s| &s.area.channels).map(|c| (c.id, c.x, c.lights.clone())).collect();
-    let every = if stream.is_some() { QUICK } else { OTHERS };
+    let others = if close { CLOSE } else { OTHERS };
+    let every = if stream.is_some() { QUICK } else { others };
+    let mut turn = Instant::now();
     // In the order of `Shades`, then each place.
     type Part = (Option<f32>, Option<(f32, f32)>);
     let row = |n: usize| (n as f32 / ROWS as f32, (n + 1) as f32 / ROWS as f32);
     let rows = [-1.0, 1.0].into_iter().flat_map(|x| (0..ROWS).map(move |n| (Some(x), Some(row(n)))));
     let parts = [(None, None), (Some(-1.0), None), (Some(1.0), None)].into_iter().chain(rows).chain(places.iter().map(|p| (Some(p.1), None)));
-    let mut all: Vec<(Part, Follow, Option<Shade>)> = parts.map(|p| (p, Follow::default(), None)).collect();
+    let mut all: Vec<(Part, Follow, Option<Shade>)> = parts.map(|p| (p, Follow::new(pace), None)).collect();
     const SHADES: usize = 3 + 2 * ROWS;
     let (mut seen, mut failed, mut told, mut last) = (false, 0, Instant::now(), Instant::now());
     while !gone() {
@@ -138,7 +144,7 @@ fn watch(main: bool, over: &AtomicBool, tops: &Tops, mut stream: Option<&mut Str
                     s.show(&colours);
                 }
             }
-            if now.duration_since(told) >= OTHERS {
+            if now.duration_since(told) + every / 2 >= others {
                 let after = now.duration_since(told).min(Duration::from_millis(200));
                 let new = all[..SHADES].iter_mut().filter_map(|(_, f, goal)| f.step((*goal)?, after)).count() > 0;
                 // All of them come out of one picture, so there is none or all.
@@ -149,7 +155,9 @@ fn watch(main: bool, over: &AtomicBool, tops: &Tops, mut stream: Option<&mut Str
                 }
                 told = now;
             }
-            std::thread::sleep(every);
+            // What the work has taken is no part of the pause.
+            turn = (turn + every).max(Instant::now());
+            std::thread::sleep(turn.saturating_duration_since(Instant::now()));
         }
     }
 }
@@ -256,7 +264,7 @@ mod tests {
     #[ignore]
     fn the_screen_has_a_colour() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let eye = open(true, None, move |s| _ = tx.send(s));
+        let eye = open(true, Pace::Quick, true, None, move |s| _ = tx.send(s));
         println!("{:?}", rx.recv_timeout(Duration::from_secs(5)).unwrap());
         let until = Instant::now() + Duration::from_secs(12);
         let told = std::iter::from_fn(|| rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok())

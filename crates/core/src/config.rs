@@ -25,6 +25,10 @@ choice!(
     /// The screen that lights go with.
     LitBy { Main, Other }
 );
+choice!(
+    /// How closely lights follow the screen: in a film softly, in a game at once.
+    Pace { Even, Soft, Quick }
+);
 choice!(Stages { One, Three, Five, Six, Ten });
 impl Stages {
     /// `None`: one colour, in as many parts as the lamp has.
@@ -256,7 +260,7 @@ macro_rules! islands {
         }
     };
 }
-islands!(Status, Clock, Pill, Timer, Downloads, Apps, Memory, Cpu, Gpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Diary, Tray, ShowDesktop, Ask);
+islands!(Status, Clock, Pill, Timer, Downloads, Apps, Memory, Cpu, Gpu, Disk, Network, Ai, Github, Rates, Battery, Lights, Discord, ScreenTime, Wallpaper, Diary, Tray, ShowDesktop, Ask, Lists);
 
 impl Island {
     /// The pill and the apps are the bar itself; without room for all the rest goes first. The clock is asked for by itself,
@@ -288,9 +292,28 @@ pub struct Config {
     pub discord: DiscordCfg,
     pub diary: DiaryCfg,
     pub ask: AskCfg,
+    pub share: ShareCfg,
     pub ai: Ai,
     /// Lines the user adds to the menus of apps.
     pub actions: Vec<Action>,
+}
+
+/// Lists that the computers of a home have in common. What lets a computer in is not in this file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShareCfg {
+    pub on: bool,
+    /// Who adds something here; empty for the name Windows knows.
+    pub name: String,
+    /// Say when somebody else has added something.
+    pub news: bool,
+    /// In the place of the clock, as the questions are, and not as an island of their own.
+    pub with_clock: bool,
+}
+impl Default for ShareCfg {
+    fn default() -> Self {
+        Self { on: false, name: String::new(), news: true, with_clock: true }
+    }
 }
 
 /// Questions for the assistant on this computer.
@@ -810,6 +833,7 @@ pub struct LightsCfg {
     pub cards: Vec<Card>,
     pub merged: Vec<crate::hue::Merged>,
     pub screen: LitBy,
+    pub pace: Pace,
 }
 /// A room, a zone or a light of Govee; `hue::ALL` is the card for all of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1141,6 +1165,7 @@ impl Config {
             discord: section(&t, "discord"),
             diary: section(&t, "diary"),
             ask: section(&t, "ask"),
+            share: section(&t, "share"),
             ai: section(&t, "ai"),
             actions: t.get("actions").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.clone().try_into().ok()).collect(),
         };
@@ -1676,6 +1701,11 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn nothing_is_shared_unless_asked_for() {
+        let c = Config::parse("[bar]\norder = [\"pill\"]");
+        assert!(!c.share.on && c.share.news && c.share.with_clock && !Config::default().bar.order.contains(&Island::Lists) && !Island::Lists.visits());
     }
     #[test]
     fn questions_are_only_there_when_asked_for() {

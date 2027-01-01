@@ -224,7 +224,9 @@ impl Queue {
                 let busy = self.sent.iter().filter(|s| now.saturating_duration_since(s.1) < Duration::from_secs(2)).count() as u64;
                 Duration::from_millis((busy * 110).clamp(150, 1500))
             }
-            Change::Show(..) | Change::Sides(Some(_)) => Duration::from_millis(80),
+            Change::Show(..) => Duration::from_millis(80),
+            // One packet for all its parts, made for games. It comes that often only if somebody wants it quick.
+            Change::Sides(Some(_)) => Duration::from_millis(35),
             _ => return Duration::ZERO,
         };
         self.sent.iter().find(|s| s.0 == *t && s.2 == c.shows()).map_or(Duration::ZERO, |s| (s.1 + gap).saturating_duration_since(now))
@@ -360,6 +362,10 @@ impl Home {
             Target::Light(id) => self.groups.iter().flat_map(|g| &g.lights).find(|l| l.id == *id).map(|l| (l.on, l.level)),
         }
     }
+    /// Whether it is as it was asked to be. Lamps round their level a little.
+    pub fn is(&self, t: &Target, on: bool, level: Option<f32>) -> bool {
+        self.state(t).is_some_and(|s| s.0 == on && (!on || level.zip(s.1).is_none_or(|(a, b)| (a - b).abs() < 0.02)))
+    }
     /// What `old` says of it counts more, because it was changed a moment ago.
     pub fn keep(&mut self, old: &Home, t: &Target) {
         let mut copy = |id: &str| {
@@ -417,6 +423,11 @@ impl Home {
 impl Group {
     fn count(&mut self) {
         self.on = self.lights.iter().any(|l| l.on && l.there);
+        // What the bridge says of the room may be from while its lights went with a screen.
+        let levels: Vec<f32> = self.lights.iter().filter(|l| l.there && l.on == self.on).filter_map(|l| l.level).collect();
+        if self.level.is_some() && !levels.is_empty() {
+            self.level = Some(levels.iter().sum::<f32>() / levels.len() as f32);
+        }
         self.shine();
     }
     fn shine(&mut self) {
@@ -967,6 +978,18 @@ mod tests {
         late.keep(&h, &Target::Group("g4".into()));
         assert_eq!(late.state(&Target::Group("g4".into())), Some((true, Some(0.1))));
         assert_eq!(late.state(&Target::Light("l3".into())), Some((true, None)));
+    }
+    #[test]
+    fn a_room_is_as_bright_as_its_lights_after_they_went_with_a_screen() {
+        let l = |id: &str, level| Light { id: id.into(), on: true, level: Some(level), there: true, ..Default::default() };
+        let room = |v| Home { groups: vec![Group { id: "g".into(), on: true, level: Some(v), lights: vec![l("a", v), l("b", v)], ..Default::default() }] };
+        let (before, mut seen, g) = (room(0.8), room(0.1), Target::Group("g".into()));
+        ["a", "b"].into_iter().for_each(|id| seen.keep(&before, &Target::Light(id.into())));
+        assert!(seen.is(&g, true, Some(0.8)), "while they do");
+        let mut after = room(0.1);
+        assert!(!after.is(&Target::Light("a".into()), true, Some(0.8)));
+        ["a", "b"].into_iter().for_each(|id| after.apply(&Target::Light(id.into()), Change::Both(Tint::White(2700), 0.8)));
+        assert!(after.is(&g, true, Some(0.79)) && !after.is(&g, false, None), "and when they have it back");
     }
     #[test]
     fn a_lamp_that_is_off_stays_off_when_its_room_is_dimmed() {

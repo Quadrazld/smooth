@@ -473,11 +473,11 @@ because a level still waiting for one lamp could otherwise light it again after 
 
 Lights can go with a screen (`core/ambient.rs`, `platform/ambient.rs`), those of the button on the bar with all that was put together with one of them (`LightsCfg::synced`), and only while somebody has switched that on; it is never on after a start. Windows hands over each new picture of the desktop (desktop duplication),
 the graphics card makes it at most 64 dots wide, and one colour and one level for each light are all that is left of it. A screen that stands still wakes nobody.
-Lights of Hue in an entertainment area of the Hue app take 25 colours a second (`hue::Stream`), each from the part of the picture where the area says it is. That line is DTLS with a shared key, which Windows does not offer to programs, so `platform/dtls.rs` does the
+Lights of Hue in an entertainment area of the Hue app take 25 colours a second and are told 50 times, as packets get lost (`hue::Stream`), each from the part of the picture where the area says it is. That line is DTLS with a shared key, which Windows does not offer to programs, so `platform/dtls.rs` does the
 little that is needed out of the ciphers Windows has; it was tried against OpenSSL. The key for it comes with being introduced, and was thrown away before 2.0. The bridge listens to nobody else for these lights until they are let go, so what they had comes back only after `Seen::Over`.
-Without that key or an area they go the way of everything else, ten orders a second for all lamps together (`Queue::left`). Govee gets ten colours a second for each lamp, in one order, as colour and brightness apart make it flicker.
+Without that key or an area they go the way of everything else, ten orders a second for all lamps together (`Queue::left`). Govee gets ten colours a second for each lamp (pairs 25, if somebody wants it quick), in one order, as colour and brightness apart make it flicker.
 Two bars of Govee on one cable are one lamp in the network. They can take a colour for each part by a way that is not in Govee's papers, made for the program of Razer (`govee::Pairs`), so it is off until chosen; which bar comes first, which end of it, and how many parts it has they do not tell, hence the choices. After a minute without a word they go back by themselves, so they are told again every ten seconds.
-The level each lamp had is the most it gets. A lamp that is off is not lit for it, and one that is switched off meanwhile stays dark while the others go on (`Sync::hears`): on the quick way it is sent black, as the bridge lets go of all or of none, and is really switched off at the end. What it had before is given back at the end, also when Smooth is closed: colour and level in one order, and a moment later once more, as orders get lost while the bridge lets go of its lamps.
+The level each lamp had is the most it gets. A lamp that is off is not lit for it, and one that is switched off meanwhile stays dark while the others go on (`Sync::hears`): on the quick way it is sent black, as the bridge lets go of all or of none, and is really switched off at the end. What it had before is given back at the end, also when Smooth is closed: colour and level in one order, and a moment later once more, as orders get lost while the bridge lets go of its lamps. Then it is listened to what they say, and those that are not as before are told again, four times at most (`App::unlit_heard`). A room is as bright as its lights (`Group::count`): what the bridge says of it may be from while they went with the screen.
 
 A lamp that can change its colour has a dot in its row, and a click on it opens one line of eight (`core::tint::CHOICE`): four whites of a home and four colours. Only what the lamp can show is there. The bridge is told lamp by
 lamp (`hue::spread`), as not every bridge takes a colour for a room; Govee gets `colorwc`. Lamps of different colours have a dot of three.
@@ -620,9 +620,15 @@ Downloads share the place of the clock (`State::fetch_host`, `State::face`) unle
 to the other changes no size. A new download looks in there once for a few seconds (`State::fetches_come`). If somebody
 has turned to the downloads they stay, a new one falls in from above, and ten seconds after the last one the clock comes back.
 
-Questions for the assistant on this computer are a third side of that place (`State::sides`, `State::face_to`). With two sides a pull is one step, with three it
-opens the drum. `platform/ask.rs` hands the question to the pipe of the assistant and starts it first if nobody listens there. The text never goes on a command
+Questions for the assistant on this computer and the lists of the home are further sides of that place (`GUESTS`, `State::sides`, `State::face_to`). With two
+sides a pull is one step, with more it opens the drum. `platform/ask.rs` hands the question to the pipe of the assistant and starts it first if nobody listens there. The text never goes on a command
 line, where any program could read it, and is not kept. The other end treats it as text typed into its field: it cannot save, delete or confirm anything there.
+
+The lists a home has in common have no server. Each computer keeps all of them (`core/share.rs`), and two that meet take the later word on every thing, so it does
+not matter who was switched off when. What is deleted stays as a mark for a while, or an old copy would bring it back. `platform/share.rs` calls into the home
+network when something has changed and every 20 minutes, in case a call got lost; only those who know the key of the group understand it. Six digits are too few to
+be a key, as whoever listens could try them all at home. So both sides agree on a key first and then prove the code to each other bit by bit: a wrong guess is
+noticed at once and costs the code, and there are only a few new ones. What is written stays a draft until it is confirmed, so that others do not see half a list grow.
 
 Programs paint the badges on their buttons themselves, mostly a small red spot with a number. `core/badge.rs` takes the number off the spot, so that it can be
 painted in the colours of the bar and in the middle. Any other picture stays as it is.
@@ -710,6 +716,7 @@ they grow. It ends with 1 if something is over its limit. 1.4.4 had no such look
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
 - `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
+  For the lists of a home `SMOOTH_TEST=2` is another computer, up to 4.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.
 
 ## Left out on purpose

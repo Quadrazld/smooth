@@ -74,7 +74,7 @@ pub fn least(w: &What) -> f32 {
     match w {
         What::Weather => 360.0,
         What::Widget(Island::Timer) => 260.0,
-        What::Widget(Island::Ask) => 340.0,
+        What::Widget(Island::Ask | Island::Lists) => 340.0,
         What::Widget(Island::Downloads | Island::Memory | Island::Cpu | Island::Gpu | Island::Network) => 300.0,
         What::Widget(Island::ScreenTime) => 320.0,
         _ => f32::MAX,
@@ -96,6 +96,7 @@ fn wanted(st: &State, ctx: Ctx, w: &What, max: f32) -> (f32, f32) {
                 PAD * 2.0 + 30.0 + 56.0 + 36.0 + st.timer.as_ref().map_or(0, |t| t.laps.len().min(LAPS)) as f32 * 28.0 + if st.timer.as_ref().is_some_and(|t| !t.laps.is_empty()) { 10.0 } else { 0.0 },
             ),
             Island::Ask => (400.0, PAD * 2.0 + 30.0 + 38.0 + 30.0 + 34.0),
+            Island::Lists => (400.0, super::share::height(st).min(max)),
             Island::Downloads => (400.0, (PAD * 2.0 + 30.0 + downloads_height(st)).min(max)),
             Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 80.0 + st.stats.gpus.len().saturating_sub(1) as f32 * 26.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
@@ -188,6 +189,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.text(&format!("Tur {}", n + 1), r, 13.0, 400, c.text);
             }
         }
+        Island::Lists => super::share::draw(ui),
         Island::Ask => {
             title(ui, &mut a, super::bar::ASK, "Yerel asistan");
             ui.field(a.cut_top(38.0), Field::Ask, "Sorunu yaz", None, 13.0);
@@ -765,6 +767,9 @@ pub fn body(ui: &mut Ui, w: &What) {
     }
     if *w == What::Widget(Island::Lights) {
         return super::lights::body(ui);
+    }
+    if *w == What::Widget(Island::Lists) {
+        return super::share::body(ui);
     }
     if *w != What::Widget(Island::Wallpaper) {
         return;

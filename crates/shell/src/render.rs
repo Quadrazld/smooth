@@ -431,19 +431,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Island(Island::Downloads)
             }
         }
-        "ask" | "ask-clock" | "ask-status" | "ask-widget" | "ask-going-widget" | "ask-failed-widget" | "ask-reel" => {
+        "ask" | "ask-clock" | "ask-status" | "ask-widget" | "ask-going-widget" | "ask-failed-widget" | "ask-reel" | "lists-reel" => {
             st.code = None;
             let i = if name == "ask-status" { Island::Status } else { Island::Clock };
             st.cfg.bar.order.retain(|o| !matches!(o, Island::Clock | Island::Status));
             st.cfg.bar.order.extend([i, Island::Ask]);
             st.cfg.bar.batteries = Beside::Off;
-            (st.cfg.ask.with_clock, st.ask_face) = (name != "ask", true);
+            (st.cfg.ask.with_clock, st.guest) = (name != "ask", Some(Island::Ask));
             match name {
                 "ask" => What::Island(Island::Ask),
-                "ask-reel" => {
-                    st.cfg.bar.order.push(Island::Downloads);
+                "ask-reel" | "lists-reel" => {
+                    st.cfg.bar.order.extend([Island::Downloads, Island::Lists]);
                     let all = st.sides(1, i);
-                    let mut drum = smooth_core::drum::Drum::line(0, all.len() as i32 - 1, 1);
+                    let mut drum = smooth_core::drum::Drum::line(0, all.len() as i32 - 1, if name == "ask-reel" { 1 } else { 3 });
                     drum.grab();
                     st.reel = Some(Reel { of: Reels::Sides(all), drum });
                     What::Island(i)
@@ -506,6 +506,57 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.alerts.sound = true;
             st.folds.insert(crate::views::settings::part(Page::Alerts, tr("Notifications")), true);
             What::Settings(Page::Alerts)
+        }
+        "lists"
+        | "lists-clock"
+        | "lists-status"
+        | "lists-empty"
+        | "lists-widget"
+        | "lists-empty-widget"
+        | "lists-draft-widget"
+        | "lists-full-widget"
+        | "lists-settings"
+        | "lists-code-settings"
+        | "lists-off-settings" => {
+            use smooth_core::share::{Kept, Kind, Mate};
+            let me = "a".repeat(32);
+            let mut k = Kept { key: Some([0; 32]), id: me.clone(), ..Default::default() };
+            let all = [("Süt", "Ayşe", false), ("Çamaşır deterjanı, büyük boy olanından ve yanında bir de yumuşatıcı", "Mehmet", false), ("Ekmek", "Ali", true), ("Yumurta", "Ali", false)];
+            let more = if name == "lists-full-widget" { 9 } else { 1 };
+            if !name.contains("empty") {
+                for (n, (t, by, done)) in all.iter().cycle().take(all.len() * more).enumerate() {
+                    let id = format!("{n:032x}");
+                    k.book.add(id.clone(), Kind::Need, t, by, &me, 1000 - n as i64);
+                    k.book.change(&id, &me, 2000, |x| x.done = *done);
+                }
+                k.book.add(format!("{:032x}", 99), Kind::Food, "Mantı", "Ayşe", &me, 1);
+                k.mates = vec![Mate { id: me, name: "Ayşe".into(), at: smooth_platform::util::now() * 1000 - 120_000 }];
+            }
+            if name == "lists-draft-widget" {
+                k.drafts = [(Kind::Need, "Domates"), (Kind::Need, "Zeytinyağı")].map(|d| (d.0, d.1.into())).into();
+                k.book.things.iter_mut().for_each(|t| t.done = false);
+            }
+            st.cfg.share.on = !name.contains("off");
+            st.code = None;
+            let i = if name == "lists-status" { Island::Status } else { Island::Clock };
+            st.cfg.bar.order.retain(|o| !matches!(o, Island::Clock | Island::Status));
+            st.cfg.bar.order.extend([i, Island::Lists]);
+            st.cfg.bar.batteries = Beside::Off;
+            (st.cfg.share.with_clock, st.guest) = (!matches!(name, "lists" | "lists-empty"), Some(Island::Lists));
+            st.share.code = (name == "lists-code-settings").then(|| "042817".into());
+            st.share.kept = k;
+            for s in ["Ortak listeler", "Bilgisayarlar"] {
+                st.folds.insert(crate::views::settings::part(Page::Share, s), true);
+            }
+            match name {
+                _ if name.ends_with("settings") => What::Settings(Page::Share),
+                _ if name.ends_with("widget") => {
+                    st.field = Some(Field::Share);
+                    What::Widget(Island::Lists)
+                }
+                "lists-clock" | "lists-status" => What::Island(i),
+                _ => What::Island(Island::Lists),
+            }
         }
         "ask-settings" => {
             st.cfg.bar.order.push(Island::Ask);

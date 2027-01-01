@@ -16,6 +16,7 @@ mod pick;
 mod remote;
 mod render;
 mod search;
+mod share;
 mod state;
 mod surface;
 mod take;

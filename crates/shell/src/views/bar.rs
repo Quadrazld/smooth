@@ -156,7 +156,11 @@ pub fn draw(ui: &mut Ui, i: Island) {
         return message(&mut f, st, true);
     }
     if own != i {
-        return if i == Island::Ask { lone(&mut f, wide, g::ASK, ASK, ("Soru", "sor")) } else { downloads(&mut f, st, Some(wide)) };
+        return match i {
+            Island::Ask => lone(&mut f, wide, g::ASK, ASK, ("Soru", "sor")),
+            Island::Lists => lone(&mut f, wide, g::TODO, LISTS, ("Ortak", "listeler")),
+            _ => downloads(&mut f, st, Some(wide)),
+        };
     }
     if let (Island::Status, Some(d), Some(ui)) = (i, st.outlet_shown(), &mut f.ui) {
         return outlet(ui, d);
@@ -250,6 +254,7 @@ fn answer(st: &State) -> Option<(String, Act)> {
         To::Update => Act::Open(What::Update),
         To::Home => Act::Open(What::Home),
         To::Payments => Act::PaymentsSeen,
+        To::Lists => Act::Open(What::Widget(Island::Lists)),
     };
     Some((format!("{}: {}. {}", t.note.app, t.note.title, t.note.body), act))
 }
@@ -288,6 +293,7 @@ fn whole(st: &State, monitor: isize, i: Island) -> Option<(String, Act)> {
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Diary => Some(("Günlük".into(), Act::Toggle(What::Diary))),
         Island::Ask => Some((ASK.into(), Act::Toggle(What::Widget(i)))),
+        Island::Lists => Some((LISTS.into(), Act::Toggle(What::Widget(i)))),
         Island::Status | Island::Apps | Island::Tray | Island::Battery | Island::Discord => None,
     }
 }
@@ -449,6 +455,7 @@ pub fn fetch_buttons(x: &Fetch) -> Vec<(char, &'static str, Act)> {
 const NO_DOWNLOADS: &str = "Şu an aktif bir indirme yok";
 /// The place of the clock was turned to downloads, and there are none.
 pub const ASK: &str = "Soru sor";
+pub const LISTS: &str = "Ortak listeler";
 /// A few words in the place of another island, which keeps its width: on one line, or on `two` where there is no room for that.
 fn lone(f: &mut Flow, all: f32, glyph: char, words: &'static str, two: (&'static str, &'static str)) {
     let (c, sh) = (f.c, f.sh);
@@ -819,6 +826,7 @@ fn reel(ui: &mut Ui, r: &crate::state::Reel) {
                 let Some(s) = nth.and_then(|n| all.get(n)) else { continue };
                 let (glyph, title, below) = match s {
                     Island::Ask => (g::ASK, ASK.into(), "Yerel asistana".into()),
+                    Island::Lists => (g::TODO, LISTS.into(), super::share::told(st)),
                     Island::Downloads => (g::DOWNLOAD, super::settings::island_name(*s).into(), st.fetch().map_or(NO_DOWNLOADS.into(), |x| x.name())),
                     _ => (g::CLOCK, st.clock(minutes(st.now)), smooth_core::i18n::short_date(Date::of(st.now))),
                 };
@@ -1163,6 +1171,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.icon(g::ASK, 15.0, c.dim);
             f.gap(7.0);
             f.text(ASK, 13.0, 600, c.text);
+            return f.gap(13.0);
+        }
+        Island::Lists => {
+            let n: usize = smooth_core::share::Kind::ALL.iter().map(|k| st.share.kept.book.open(*k)).sum();
+            f.gap(12.0);
+            f.icon(g::TODO, 15.0, c.dim);
+            f.gap(7.0);
+            f.text("Liste", 13.0, 600, c.text);
+            if n > 0 {
+                f.gap(6.0);
+                f.text(&n.to_string(), 13.0, 600, c.accent);
+            }
             return f.gap(13.0);
         }
         Island::Discord => {

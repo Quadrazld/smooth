@@ -115,12 +115,13 @@ pub enum Page {
     Phone,
     Discord,
     Lights,
+    Share,
     Guides,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
         Page::General,
         Page::Look,
         Page::Bar,
@@ -134,6 +135,7 @@ impl Page {
         Page::Phone,
         Page::Discord,
         Page::Lights,
+        Page::Share,
         Page::Guides,
         Page::Privacy,
         Page::About,
@@ -185,6 +187,10 @@ pub enum Field {
     /// A question for the assistant, and where that is.
     Ask,
     AskProgram,
+    /// Something for a list the home has in common, who writes it, and the code of another computer.
+    Share,
+    ShareName,
+    ShareCode,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -229,6 +235,9 @@ pub enum Claude {
     App,
     Code,
 }
+
+/// What can share the place of the clock beside the downloads, in the order of the drum.
+pub const GUESTS: [Island; 2] = [Island::Ask, Island::Lists];
 
 /// What happens when something is clicked.
 #[derive(Clone)]
@@ -326,6 +335,16 @@ pub enum Act {
     PaymentsSeen,
     /// The assistant without a question.
     AskOpen,
+    /// Lists the home has in common.
+    ShareFace(smooth_core::share::Kind),
+    ShareSend,
+    ShareUndraft(usize),
+    ShareDone(String),
+    ShareGone(String),
+    ShareClear,
+    /// Show a code for another computer, or not any more.
+    SharePair(bool),
+    ShareLeave,
     PaymentsTry,
     /// What the table calls it, its day there, and when it will be paid instead.
     PaymentLater(String, Date, Option<Date>),
@@ -866,31 +885,36 @@ impl State {
     }
     /// What the place of an island is about on a screen: itself, or the downloads.
     pub fn face(&self, monitor: isize, i: Island) -> Island {
-        if !self.fetch_face && !self.ask_face || self.tells(monitor, i) {
+        if !self.fetch_face && self.guest.is_none() || self.tells(monitor, i) {
             return i;
         }
         let sides = self.sides(monitor, i);
-        let front = [(self.fetch_face, Island::Downloads), (self.ask_face, Island::Ask)];
-        front.into_iter().find(|(on, f)| *on && sides[1..].contains(f)).map_or(i, |f| f.1)
+        let front = [self.fetch_face.then_some(Island::Downloads), self.guest];
+        front.into_iter().flatten().find(|f| sides[1..].contains(f)).unwrap_or(i)
     }
-    /// The island whose place the questions share on a screen, as the downloads do.
-    pub fn ask_host(&self, monitor: isize) -> Option<Island> {
-        let with = self.cfg.ask.with_clock && self.cfg.bar.seat(self.screen_of(monitor), Island::Ask) != smooth_core::config::Seated::Off;
+    /// The island whose place one of the `GUESTS` shares on a screen, as the downloads do.
+    pub fn guest_host(&self, monitor: isize, guest: Island) -> Option<Island> {
+        let wanted = match guest {
+            Island::Ask => self.cfg.ask.with_clock,
+            Island::Lists => self.cfg.share.with_clock,
+            _ => false,
+        };
+        let with = wanted && self.cfg.bar.seat(self.screen_of(monitor), guest) != smooth_core::config::Seated::Off;
         with.then(|| crate::overlay::clock_on(self, monitor)).filter(|i| *i != Island::Pill)
     }
     /// Whether anything else can be in the place of this island.
     pub fn hosts(&self, monitor: isize, i: Island) -> bool {
-        [self.fetch_host(monitor), self.ask_host(monitor)].contains(&Some(i))
+        self.fetch_host(monitor) == Some(i) || GUESTS.iter().any(|g| self.guest_host(monitor, *g) == Some(i))
     }
     /// All that the place of an island can be turned to, itself first.
     pub fn sides(&self, monitor: isize, i: Island) -> Vec<Island> {
         let fetches = self.fetches_told() && self.fetch_host(monitor) == Some(i);
-        let asks = self.ask_host(monitor) == Some(i);
-        [(true, i), (fetches, Island::Downloads), (asks, Island::Ask)].into_iter().filter(|s| s.0).map(|s| s.1).collect()
+        let guests = GUESTS.into_iter().filter(|g| self.guest_host(monitor, *g) == Some(i));
+        [i].into_iter().chain(fetches.then_some(Island::Downloads)).chain(guests).collect()
     }
     /// This one is in front from now on.
     pub fn face_to(&mut self, to: Island) {
-        (self.fetch_face, self.ask_face) = (to == Island::Downloads, to == Island::Ask);
+        (self.fetch_face, self.guest) = (to == Island::Downloads, Some(to).filter(|t| GUESTS.contains(t)));
     }
     /// So many sides further. They go round.
     pub fn turn_side(&mut self, monitor: isize, i: Island, by: i32) {
@@ -1054,6 +1078,8 @@ pub enum To {
     Home,
     /// There as well, at the day of the first one.
     Payments,
+    /// The lists of the home.
+    Lists,
     /// A thread of T3 Code.
     Thread(String),
     Update,
@@ -1306,9 +1332,10 @@ pub struct State {
     pub fetch_aside: bool,
     /// The island they share with the clock is about them just now.
     pub fetch_face: bool,
-    /// It is about questions for the assistant.
-    pub ask_face: bool,
+    /// It is about one of the `GUESTS`.
+    pub guest: Option<Island>,
     pub asked: Asked,
+    pub share: crate::share::Share,
     /// Those that have run while anybody looked, so that each one shows itself only once.
     pub fetch_seen: Vec<(smooth_core::clients::Source, String)>,
     /// A group that is being folded away: how much of it is still there.
@@ -1498,8 +1525,9 @@ impl State {
             fetches_hidden: false,
             fetch_aside: false,
             fetch_face: false,
-            ask_face: false,
+            guest: None,
             asked: Asked::Idle,
+            share: Default::default(),
             fetch_seen: vec![],
             fetch_folds: None,
             fetch_turn: Default::default(),

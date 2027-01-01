@@ -54,6 +54,7 @@ pub mod removal;
 pub mod roman;
 pub mod search;
 pub mod secrets;
+pub mod share;
 pub mod shutdown;
 pub mod song;
 pub mod stash;

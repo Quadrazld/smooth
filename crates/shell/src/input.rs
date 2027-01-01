@@ -1665,6 +1665,7 @@ impl App {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Widget(Island::Ask) => Some(Field::Ask),
+            What::Widget(Island::Lists) => Some(Field::Share),
             What::Music if self.st.finding => Some(Field::Find),
             What::Settings(_) => Some(Field::Settings),
             What::Diary if self.st.desk.room == crate::diary::Room::Open && !self.st.desk.flying => Some(Field::Leaf(self.st.desk.leaf)),

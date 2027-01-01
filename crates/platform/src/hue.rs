@@ -285,7 +285,13 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         self.line = None;
-        let _ = self.turn(false);
+        // Until then the bridge keeps to itself what these lights are told.
+        for n in 1..=3 {
+            if self.turn(false).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150) * n);
+        }
     }
 }
 

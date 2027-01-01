@@ -33,8 +33,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // Downloads that share the place of the clock have none of their own.
     let shared = st.fetch_host(ctx.monitor).is_some();
     order.retain(|i| !shared || *i != Island::Downloads);
-    let asks = st.ask_host(ctx.monitor).is_some();
-    order.retain(|i| !asks || *i != Island::Ask);
+    order.retain(|i| st.guest_host(ctx.monitor, *i).is_none());
     // It is there only while it runs, so nobody has to choose it before. Its place is beside the pill.
     // Downloads are like that too.
     let guests: Vec<Island> = [Island::Timer, Island::Downloads].into_iter().filter(|g| st.cfg.bar.visits(screen, *g) && !(shared && *g == Island::Downloads)).collect();
@@ -410,9 +409,9 @@ mod tests {
         st.cfg.bar.order.retain(|i| *i != Island::Downloads);
         let wide = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).into_iter().map(|i| (i.0, i.1.w)).collect::<Vec<_>>();
         let before = wide(&st, &mut ctx);
-        assert_eq!(st.ask_host(m), None);
+        assert_eq!(st.guest_host(m, Island::Ask), None);
         st.cfg.bar.order.push(Island::Ask);
-        let host = st.ask_host(m).unwrap();
+        let host = st.guest_host(m, Island::Ask).unwrap();
         // Turning to them changes no size, and there are only the two sides until downloads join.
         assert_eq!(wide(&st, &mut ctx), before);
         let sides = st.sides(m, host);
@@ -433,6 +432,16 @@ mod tests {
         assert_eq!(st.face(m, host), Island::Downloads);
         st.fetch_leaves();
         assert_eq!(st.face(m, host), Island::Ask);
+        // The lists of the home are one more side, with a place of their own if that is wanted.
+        st.cfg.bar.order.push(Island::Lists);
+        assert_eq!(st.sides(m, host), [host, Island::Downloads, Island::Ask, Island::Lists]);
+        st.face_to(Island::Lists);
+        assert_eq!((st.face(m, host), crate::overlay::panel_owner(&st, &crate::state::What::Widget(Island::Lists))), (Island::Lists, Some(host)));
+        assert!(!wide(&st, &mut ctx).iter().any(|i| i.0 == Island::Lists));
+        st.cfg.share.with_clock = false;
+        assert_eq!(st.face(m, host), host);
+        assert!(wide(&st, &mut ctx).iter().any(|i| i.0 == Island::Lists));
+        st.face_to(Island::Ask);
         // The panel grows out of the clock, and out of its own island if it has one.
         let what = crate::state::What::Widget(Island::Ask);
         st.monitor = m;

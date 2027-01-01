@@ -53,6 +53,10 @@ impl Key {
         unsafe { BCryptDeriveKeyPBKDF2(BCRYPT_HMAC_SHA256_ALG_HANDLE, Some(password.as_bytes()), Some(&salt), rounds as u64, &mut k.key, 0).ok().ok()? };
         Some(k)
     }
+    /// One that is known already.
+    pub fn of(key: [u8; 32]) -> Key {
+        Key { key, salt: [0; 16], rounds: 0 }
+    }
     /// One that comes from nothing.
     pub fn random() -> Option<Key> {
         Some(Key { key: random()?, salt: [0; 16], rounds: 0 })

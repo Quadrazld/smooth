@@ -77,6 +77,8 @@ pub enum Msg {
     /// Of which file, when that was written, and what is in it or wrong with it.
     /// The assistant has the question, or why not.
     Asked(String, Result<(), &'static str>),
+    /// Another computer of the home said something about the lists.
+    Share(u32, os::share::Heard),
     Payments(String, Option<std::time::SystemTime>, Result<Vec<smooth_core::payments::Payment>, &'static str>),
     Github(Vec<(Date, u8, u32)>),
     /// From whom, and what.

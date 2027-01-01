@@ -26,6 +26,7 @@ NE NEREDE?
   Telefon                iPhone'dan kumanda
   Discord                ses kanalı adası
   Işıklar                Philips Hue ve Govee
+  Ortak listeler         evdeki bilgisayarlarla ortak eksikler ve yemekler
   Kurulum talimatları    bu dosyalar
   Gizlilik               ne, nereye, ne zaman bağlandı
   Hakkında               sürüm, güncelleme, çıkış

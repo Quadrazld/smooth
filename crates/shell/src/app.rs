@@ -86,6 +86,8 @@ struct Synced {
     quick: bool,
     /// It is off, and stays so until somebody lights it.
     out: bool,
+    /// It said itself that it is as it was before.
+    right: bool,
 }
 impl Synced {
     /// How it was, as it is told at once, or `again` a moment later. Orders get lost, most of all just after the bridge has let go of
@@ -160,6 +162,12 @@ pub enum Tick {
     Sink,
     /// The table of payments may have changed.
     Payments,
+    /// Call the other computers with the same lists.
+    Share,
+    /// What they have added may be told.
+    ShareSay,
+    /// The code for another computer is too old.
+    ShareCode,
     /// The sign of the payments catches the eye.
     Blink,
     Second,
@@ -297,6 +305,7 @@ const LOOK: u64 = 6 * 60 * 60_000;
 pub struct Unsaved {
     pub config: bool,
     pub todos: bool,
+    pub share: bool,
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
@@ -427,8 +436,11 @@ pub struct App {
     /// They were off before, and are to be off again in a moment.
     /// What went with the screen and still has to be told once more how it was.
     unlit: Vec<Synced>,
+    /// How often they were told so.
+    unlit_told: u8,
     /// The page for the phone.
     pub page: crate::remote::Page,
+    pub common: crate::share::Common,
     /// The door for the phone, and its number.
     door: Option<os::door::Line>,
     door_number: u32,
@@ -686,8 +698,10 @@ impl App {
             sync: None,
             sync_number: 0,
             unlit: vec![],
+            unlit_told: 0,
             door: None,
             page: Default::default(),
+            common: Default::default(),
             door_number: 0,
             door_stuck: false,
             door_heard: None,
@@ -1162,6 +1176,7 @@ impl App {
     fn govee_said(&mut self, h: os::govee::Heard) {
         match h {
             os::govee::Heard::Home(mut new) => {
+                self.unlit_hears(&new);
                 self.keep_turned(self.st.lamps.govee.clone(), &mut new);
                 if self.st.lamps.govee.as_ref() == Some(&new) {
                     return;
@@ -1205,6 +1220,7 @@ impl App {
         use os::hue::{Heard, Trouble};
         match h {
             Heard::Home(mut new) => {
+                self.unlit_hears(&new);
                 self.keep_turned(self.st.lamps.home.clone(), &mut new);
                 if self.st.lamps.home.as_ref() != Some(&new) || self.st.lamps.trouble.is_some() {
                     self.st.lamps.trouble = None;
@@ -1343,14 +1359,15 @@ impl App {
             .into_iter()
             .map(|(to, was)| match before.iter().find(|b| b.to == to) {
                 // It is not quite back yet, so how it is now is not how it was.
-                Some(b) => Synced { to, top: b.top, quick: false, out: !was.on, was: b.was.clone() },
-                None => Synced { to, top: was.level.unwrap_or(1.0).max(0.05), quick: false, out: !was.on, was },
+                Some(b) => Synced { to, top: b.top, quick: false, out: !was.on, right: false, was: b.was.clone() },
+                None => Synced { to, top: was.level.unwrap_or(1.0).max(0.05), quick: false, out: !was.on, right: false, was },
             })
             .collect();
         let lights: std::collections::HashMap<_, _> = lamps.iter().filter(|l| matches!(l.to, Target::Light(_))).map(|l| (l.was.id.clone(), l.most())).collect();
         let secret = || store::read_kept(&file(HUE_KEY)).and_then(|b| os::hue::unlock(&b));
         let quick = smooth_core::hue::Lan::read(&self.st.cfg.hue.address).filter(|_| !lights.is_empty()).zip(secret()).map(|(at, secret)| os::ambient::Quick { at, secret, lights });
-        self.sync = Some(Sync { lamps, eye: Some(os::ambient::open(main, quick, move |s| link.send(Msg::Seen(n, s)))), then: vec![], last: None });
+        let close = self.st.cfg.govee.bars != smooth_core::config::Bars::One && lamps.iter().any(Synced::pair);
+        self.sync = Some(Sync { lamps, eye: Some(os::ambient::open(main, self.st.cfg.lights.pace, close, quick, move |s| link.send(Msg::Seen(n, s)))), then: vec![], last: None });
         self.st.lamps.sync = Some(self.st.cfg.lights.synced(self.st.lamps.groups()).1);
         self.dirty |= topic::LAMPS;
     }
@@ -1431,13 +1448,42 @@ impl App {
         let (by_hand, lit) = (!sync.then.is_empty(), sync.then.iter().any(|x| x.1 != smooth_core::hue::Change::On(false)));
         sync.then.into_iter().for_each(|(t, c)| self.tell_lamp(t, c));
         self.unlit = sync.lamps.into_iter().filter(|l| !by_hand || !lit && l.out).collect();
+        self.unlit_told = 0;
         if !self.unlit.is_empty() {
             self.after(Tick::Unlit, 1200);
         }
     }
+    /// Once more, for those that do not say that they are as before. The first time for all, as the bridge may only think so.
     fn unlit(&mut self) {
-        for l in std::mem::take(&mut self.unlit) {
+        let first = self.unlit_told == 0;
+        for l in std::mem::take(&mut self.unlit).into_iter().filter(|l| first || !l.right) {
             l.back(true).into_iter().for_each(|c| self.tell_lamp(l.to.clone(), c));
+        }
+    }
+    /// The same, and then it is listened to what they say of it.
+    fn unlit_heard(&mut self) {
+        let first = self.unlit_told == 0;
+        self.unlit.retain(|l| first || !l.right);
+        if self.unlit_told == 4 {
+            self.unlit.clear();
+        }
+        let all: Vec<_> = self
+            .unlit
+            .iter_mut()
+            .flat_map(|l| {
+                l.right = false;
+                l.back(true).into_iter().map(|c| (l.to.clone(), c)).collect::<Vec<_>>()
+            })
+            .collect();
+        all.into_iter().for_each(|(t, c)| self.tell_lamp(t, c));
+        self.unlit_told += 1;
+        if !self.unlit.is_empty() {
+            self.after(Tick::Unlit, 2000);
+        }
+    }
+    fn unlit_hears(&mut self, home: &smooth_core::hue::Home) {
+        for l in self.unlit.iter_mut().filter(|l| home.state(&l.to).is_some()) {
+            l.right = home.is(&l.to, !l.out, l.was.level.map(|_| l.top));
         }
     }
     pub fn pair_hue(&mut self) {
@@ -1890,7 +1936,7 @@ impl App {
     /// until nothing runs any more.
     fn face_fetches(&mut self) {
         let st = &mut self.st;
-        if st.fetches.is_empty() && st.fetch_seen.is_empty() && !st.fetch_face && !st.ask_face {
+        if st.fetches.is_empty() && st.fetch_seen.is_empty() && !st.fetch_face && st.guest.is_none() {
             return;
         }
         if st.fetches_come() {
@@ -1910,7 +1956,7 @@ impl App {
         if st.fetch_face && st.fetch_brief.as_ref().is_some_and(|b| b.1) {
             return;
         }
-        if st.ask_face && !st.fetch_face {
+        if st.guest.is_some() && !st.fetch_face {
             // Nobody asks anything, so it is the clock again.
             if !self.waiting(Tick::Tuck) {
                 self.after(Tick::Tuck, 10_000);
@@ -2122,6 +2168,7 @@ impl App {
         self.follow_govee();
         self.follow_door();
         self.follow_remote();
+        self.follow_share();
         self.follow_discord();
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -2170,6 +2217,9 @@ impl App {
             Tick::Lined => self.lined_up(false),
             Tick::Sleep => self.good_night(),
             Tick::Code => self.end_code(),
+            Tick::Share => self.share_tick(),
+            Tick::ShareSay => self.share_news(),
+            Tick::ShareCode => self.share_pair(false),
             Tick::Peek => {
                 self.st.peek = None;
                 self.dirty |= topic::PILL;
@@ -2418,13 +2468,13 @@ impl App {
             Tick::Rise => self.sky_moves(),
             Tick::Tuck => {
                 let brief = self.st.fetch_brief.as_ref().is_some_and(|b| b.1);
-                let asks = self.st.ask_face && !self.st.fetch_face;
-                let looked_at = self.panel() == Some(&What::Widget(if asks { Island::Ask } else { Island::Downloads }))
+                let guest = self.st.guest.filter(|_| !self.st.fetch_face);
+                let looked_at = self.panel() == Some(&What::Widget(guest.unwrap_or(Island::Downloads)))
                     || self.hover.as_ref().is_some_and(|h| matches!(h.1, Slot::Bar(i) if self.st.displays.iter().any(|d| self.st.hosts(d.0, i))));
-                if (brief || asks) && looked_at || matches!(self.grab, crate::input::Grab::Fetches(..) | crate::input::Grab::Reel(..)) {
-                    self.after(Tick::Tuck, if asks { 3000 } else { 1000 });
-                } else if asks {
-                    self.st.ask_face = false;
+                if (brief || guest.is_some()) && looked_at || matches!(self.grab, crate::input::Grab::Fetches(..) | crate::input::Grab::Reel(..)) {
+                    self.after(Tick::Tuck, if guest.is_some() { 3000 } else { 1000 });
+                } else if guest.is_some() {
+                    self.st.guest = None;
                     self.st.fetch_aside = false;
                     self.st.fetch_turn.turn(1);
                     self.dirty |= topic::TIMER;
@@ -2455,7 +2505,7 @@ impl App {
                 self.sky_goes();
             }
             Tick::Lamps => _ = store::save(&file("lamps.json"), &self.st.lamps.last),
-            Tick::Unlit => self.unlit(),
+            Tick::Unlit => self.unlit_heard(),
             Tick::Dial => {
                 self.st.lamps.dial = None;
                 self.dirty |= topic::LAMPS;
@@ -2553,6 +2603,10 @@ impl App {
                 self.welcome();
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
+                if self.st.cfg.share.on {
+                    // What the others did meanwhile.
+                    self.later(Tick::Share, 8000);
+                }
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
                 }
@@ -2829,6 +2883,7 @@ impl App {
                 }
             }
             Msg::Remote(n, h) => self.remote_said(n, h),
+            Msg::Share(n, h) => self.share_said(n, h),
             Msg::Clip(id, url) => self.clip_found(id, url),
             Msg::Sidebar(all) => self.sidebar_came(all),
             Msg::Again(all) => {
@@ -2893,6 +2948,7 @@ impl App {
                 }
                 self.move_door();
                 self.move_remote();
+                self.move_share();
             }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
@@ -3788,7 +3844,7 @@ impl App {
         let island = match &what {
             // Above the clock, where they share its place.
             What::Widget(Island::Downloads) => self.st.fetch_host(monitor).unwrap_or(Island::Downloads),
-            What::Widget(Island::Ask) => self.st.ask_host(monitor).unwrap_or(Island::Ask),
+            What::Widget(i) if GUESTS.contains(i) => self.st.guest_host(monitor, *i).unwrap_or(*i),
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
             What::Home => crate::overlay::clock_on(&self.st, monitor),
@@ -4050,6 +4106,7 @@ impl App {
                 }
                 self.set_field(Some(Field::Ask));
             }
+            What::Widget(Island::Lists) => self.set_field(Some(Field::Share)),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -4073,6 +4130,7 @@ impl App {
                     (Field::Discord, &c.discord.client_id),
                     (Field::Payments, &c.feeds.payments),
                     (Field::AskProgram, &c.ask.program),
+                    (Field::ShareName, &c.share.name),
                 ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
@@ -4940,6 +4998,10 @@ impl App {
         if u.todos {
             ok &= store::save(&file("todos.json"), &st.todos).is_ok();
         }
+        if u.share {
+            ok &= self.write_share();
+        }
+        let st = &self.st;
         if u.own {
             ok &= store::save(&file("events.json"), &st.own).is_ok();
         }
@@ -5053,6 +5115,7 @@ mod tests {
             top: 0.47,
             quick: true,
             out: !on,
+            right: false,
             was: Light { name: name.into(), on, level: Some(0.47), tint: Some(Tint::White(2700)), ..Default::default() },
         };
         let hue = |on| lamp(Target::Light("a".into()), "Abajur", on);
@@ -5068,7 +5131,7 @@ mod tests {
         use smooth_core::hue::{Change, Light, Target};
         use smooth_core::tint::Tint;
         let t = |id: &str| Target::Light(id.into());
-        let lamp = |id: &str, out| Synced { to: t(id), top: 0.8, quick: true, out, was: Light { id: id.into(), ..Default::default() } };
+        let lamp = |id: &str, out| Synced { to: t(id), top: 0.8, quick: true, out, right: false, was: Light { id: id.into(), ..Default::default() } };
         let mut s = Sync { lamps: vec![lamp("a", false), lamp("b", true)], eye: None, then: vec![], last: None };
         let room = ["a".to_string(), "b".to_string()];
         let most = |s: &Sync| s.lamps.iter().map(Synced::most).collect::<Vec<_>>();
