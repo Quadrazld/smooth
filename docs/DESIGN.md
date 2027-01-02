@@ -581,6 +581,7 @@ How long something takes is chosen on two drums (`core/drum.rs`): they follow th
 
 `core/air.rs` says what is in the air for a weather and how each thing moves, as loops; `views/air.rs` gives it colours, and `compose/air.rs` hands the loops to the compositor. So it moves without the program doing anything, and it is gone with the panel.
 Without animations it stands still. It is the same every time, so painting the panel again does not make it jump.
+What is seen hangs on the sky, on day or night, on how much comes down and on the wind (`air::Scene`). The weather is asked for every half an hour only, so whether it is night is worked out from sunrise and sunset, which come with it (`Weather::lit`). A ray of the sun is one bar through its middle: half a turn is a whole loop.
 
 ## Diaries
 

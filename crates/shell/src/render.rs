@@ -296,12 +296,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.only_open = true;
             return Some(vec![]);
         }
-        "weather-clear" | "weather-partly" | "weather-cloudy" | "weather-rain" | "weather-snow" | "weather-storm" | "weather-night" | "weather-partly-night" => {
+        "weather-clear"
+        | "weather-partly"
+        | "weather-cloudy"
+        | "weather-rain"
+        | "weather-snow"
+        | "weather-storm"
+        | "weather-night"
+        | "weather-partly-night"
+        | "weather-cloudy-night"
+        | "weather-rain-night"
+        | "weather-snow-night"
+        | "weather-storm-night"
+        | "weather-rain-little"
+        | "weather-rain-lot"
+        | "weather-snow-lot" => {
             use smooth_core::feeds::Sky::*;
             if let Some(w) = &mut st.weather {
                 let all = [("clear", Clear), ("night", Clear), ("partly", Partly), ("cloudy", Cloudy), ("rain", Rain), ("snow", Snow), ("storm", Storm)];
                 w.sky = all.into_iter().find(|s| name[8..].starts_with(s.0)).map_or(w.sky, |s| s.1);
                 w.day = !name.ends_with("night");
+                (w.force, w.wind) = if name.ends_with("lot") { (2, 42.0) } else { (!name.ends_with("little") as u8, w.wind) };
             }
             What::Weather
         }
@@ -1376,7 +1391,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
         if *w == What::Weather {
-            if let Some(a) = st.weather.as_ref().map(|w| (w.sky, w.day)) {
+            if let Some(a) = st.weather.as_ref().map(|w| w.scene(0)) {
                 views::air::picture(ui.p, a, st.pal.dark);
             }
         }
@@ -1684,7 +1699,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         humidity: 62.0,
         sky: Sky::Partly,
         day: true,
-        hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
+        force: 1,
+        suns: vec![],
+        hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0, (7..18).contains(&((16 + i) % 24)))).collect(),
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
     });
     let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };

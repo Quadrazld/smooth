@@ -376,7 +376,7 @@ pub enum Poke {
 pub const LEAP: f32 = 15.0;
 pub const STEP: f32 = 6.0;
 
-type Overhead = ((smooth_core::feeds::Sky, bool), (f32, f32), bool);
+type Overhead = (smooth_core::air::Scene, (f32, f32), bool);
 
 /// One content of the glass. Another panel is a new page fading in; another list under the
 /// same chrome keeps this page and cross-fades only the list.

@@ -312,8 +312,8 @@ pub struct Out {
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Vec<Color>)>,
     pub thumbs: Vec<(isize, Rect)>,
-    /// The weather that moves behind the page, by day or not.
-    pub air: Option<(smooth_core::feeds::Sky, bool)>,
+    /// The weather that moves behind the page.
+    pub air: Option<smooth_core::air::Scene>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// What is sung, which comes in like a wave.

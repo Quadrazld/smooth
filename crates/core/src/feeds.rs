@@ -48,6 +48,14 @@ pub fn sky(code: i64) -> Sky {
         _ => Sky::Cloudy,
     }
 }
+/// How much of it comes down, out of the same codes: a little, as usual, or a lot.
+fn force(code: i64) -> u8 {
+    match code {
+        51 | 53 | 56 | 61 | 66 | 71 | 77 | 80 | 85 => 0,
+        65 | 67 | 75 | 82 | 86 | 97 | 99 => 2,
+        _ => 1,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Weather {
@@ -56,11 +64,34 @@ pub struct Weather {
     pub wind: f32,
     pub humidity: f32,
     pub sky: Sky,
+    /// 0 a little, 1 as usual, 2 a lot.
+    pub force: u8,
+    /// Whether the sun was up when it was asked for; `lit` knows it at any time.
     pub day: bool,
-    /// Local hour, temperature, sky, chance of rain.
-    pub hours: Vec<(u8, f32, Sky, f32)>,
+    /// When the sun comes up and goes down, in seconds since 1970.
+    pub suns: Vec<(i64, i64)>,
+    /// Local hour, temperature, sky, chance of rain, whether the sun is up.
+    pub hours: Vec<(u8, f32, Sky, f32, bool)>,
     /// Date, low, high, sky.
     pub days: Vec<(Date, f32, f32, Sky)>,
+}
+
+impl Weather {
+    /// Is the sun up? The weather is asked for now and then only, and may be from before it went down.
+    pub fn lit(&self, utc: i64) -> bool {
+        match (self.suns.first(), self.suns.last()) {
+            (Some(a), Some(b)) if (a.0..b.1).contains(&utc) => self.suns.iter().any(|s| (s.0..s.1).contains(&utc)),
+            _ => self.day,
+        }
+    }
+    pub fn scene(&self, utc: i64) -> crate::air::Scene {
+        crate::air::Scene { sky: self.sky, day: self.lit(utc), force: self.force, wind: (self.wind.clamp(0.0, 60.0) / 10.0).round() as u8 }
+    }
+}
+/// `2026-12-24T07:30` in minutes.
+fn minutes(t: &str) -> Option<i64> {
+    let (h, m) = (t.get(11..13)?.parse::<i64>().ok()?, t.get(14..16)?.parse::<i64>().ok()?);
+    Some(Date::parse(t)?.at(h * 60 + m))
 }
 
 pub fn weather(json: &str) -> Option<Weather> {
@@ -69,15 +100,25 @@ pub fn weather(json: &str) -> Option<Weather> {
     let f = |x: &Value| x.as_f64().unwrap_or(0.0) as f32;
     let now = c["time"].as_str()?;
     let h = &v["hourly"];
+    let d = &v["daily"];
+    // In the time of the town. Where the sun does not come up or go down there is nothing sensible in them.
+    let list = |k: &str| d[k].as_array().into_iter().flatten().take(16).map(|t| t.as_str().and_then(minutes)).collect::<Vec<_>>();
+    let suns: Vec<(i64, i64)> = list("sunrise").into_iter().zip(list("sunset")).filter_map(|(a, b)| a.zip(b)).filter(|s| s.0 < s.1 && s.1 - s.0 < 86_000).collect();
+    let up = |t: &str| {
+        let at = minutes(t)?;
+        suns.iter().find(|s| s.0.div_euclid(86_400) == at.div_euclid(86_400)).map(|s| (s.0..s.1).contains(&(at + 1800)))
+    };
     let hours = h["time"]
         .as_array()?
         .iter()
         .enumerate()
         .filter(|(_, t)| t.as_str().is_some_and(|t| t >= now.get(..13).unwrap_or(now)))
         .take(24)
-        .filter_map(|(i, t)| Some((t.as_str()?.get(11..13)?.parse().ok()?, f(&h["temperature_2m"][i]), sky(h["weather_code"][i].as_i64()?), f(&h["precipitation_probability"][i]))))
+        .filter_map(|(i, t)| {
+            let hour: u8 = t.as_str()?.get(11..13)?.parse().ok()?;
+            Some((hour, f(&h["temperature_2m"][i]), sky(h["weather_code"][i].as_i64()?), f(&h["precipitation_probability"][i]), up(t.as_str()?).unwrap_or_else(|| (6..21).contains(&hour))))
+        })
         .collect();
-    let d = &v["daily"];
     let days = d["time"]
         .as_array()?
         .iter()
@@ -90,7 +131,9 @@ pub fn weather(json: &str) -> Option<Weather> {
         wind: f(&c["wind_speed_10m"]),
         humidity: f(&c["relative_humidity_2m"]),
         sky: sky(c["weather_code"].as_i64()?),
+        force: force(c["weather_code"].as_i64()?),
         day: c["is_day"].as_i64() != Some(0),
+        suns: v["utc_offset_seconds"].as_i64().filter(|o| o.abs() <= 86_400).map_or(vec![], |o| suns.iter().map(|s| (s.0 - o, s.1 - o)).collect()),
         hours,
         days,
     })
@@ -157,6 +200,24 @@ mod tests {
         .unwrap();
         assert_eq!((w.sky, w.hours.len(), w.hours[0].0, w.days[0].3), (Sky::Rain, 2, 11, Sky::Storm));
         assert!(weather("{}").is_none());
+        // Without the times of the sun it is as it was said.
+        assert!(w.suns.is_empty() && w.lit(0) && w.hours[0].4);
+        assert_eq!((w.force, w.scene(0).wind), (0, 1));
+    }
+    #[test]
+    fn the_sun_goes_down_while_the_weather_is_old() {
+        let w = weather(
+            r#"{"utc_offset_seconds":10800,"current":{"time":"2027-01-02T16:15","temperature_2m":5,"weather_code":65,"is_day":1},
+          "hourly":{"time":["2027-01-02T16:00","2027-01-02T18:00","2027-01-03T07:00","2027-01-03T12:00"],"temperature_2m":[4,5,6,7],"weather_code":[0,0,0,0],"precipitation_probability":[1,2,3,4]},
+          "daily":{"time":["2027-01-02","2027-01-03"],"temperature_2m_min":[1,1],"temperature_2m_max":[7,7],"weather_code":[0,0],
+            "sunrise":["2027-01-02T08:25","2027-01-03T08:25"],"sunset":["2027-01-02T17:45","2027-01-03T17:46"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(w.hours.iter().map(|h| h.4).collect::<Vec<_>>(), [true, false, false, true]);
+        let local = |day: u8, m: i64| Date::new(2027, 1, day as _).at(m) - 10_800;
+        assert_eq!([(2, 17 * 60), (2, 18 * 60), (3, 3 * 60), (3, 9 * 60)].map(|(d, m)| w.lit(local(d, m))), [true, false, false, true]);
+        assert!(w.lit(local(9, 0)), "too old to know: as it was said");
+        assert_eq!((w.scene(local(2, 18 * 60)).day, w.force), (false, 2));
     }
     #[test]
     fn reads_contributions() {

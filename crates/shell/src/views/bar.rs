@@ -1253,8 +1253,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    let wide = f.sh.measure(sky_glyph(w.sky, w.day), 14.0, 400, None).0.ceil() + 1.0;
-                    f.add(wide, |ui, r| sky(ui, w.sky, w.day, r, 14.0, smooth_compose::Align::Left));
+                    let day = w.lit(smooth_platform::util::now());
+                    let wide = f.sh.measure(sky_glyph(w.sky, day), 14.0, 400, None).0.ceil() + 1.0;
+                    f.add(wide, |ui, r| sky(ui, w.sky, day, r, 14.0, smooth_compose::Align::Left));
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });

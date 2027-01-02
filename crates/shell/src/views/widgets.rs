@@ -373,12 +373,13 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     if !st.weather_asked {
         ui.icon_button(rect(b.x, h.y + 8.0, 26.0, 26.0), g::REFRESH, "Hava durumunu yenile", Act::AskWeather).tip = Some("Hava durumunu yenile".into());
     }
-    sky(ui, w.sky, w.day, h.cut_left(60.0), 42.0, smooth_compose::Align::Left);
+    let scene = w.scene(smooth_platform::util::now());
+    sky(ui, w.sky, scene.day, h.cut_left(60.0), 42.0, smooth_compose::Align::Left);
     h.cut_left(8.0);
     ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
     ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
     ui.right(if st.weather_asked { "Yenileniyor…" } else { sky_name(w.sky) }, rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
-    ui.out.air = Some((w.sky, w.day));
+    ui.out.air = Some(scene);
     a.cut_top(6.0);
     let percent = |v: f32| smooth_core::i18n::percent(v.round());
     let all = [
@@ -394,9 +395,9 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     a.cut_top(10.0);
     let hours = a.cut_top(92.0);
     ui.card(hours);
-    for (r, (h, t, s, rain)) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(2)) {
+    for (r, (h, t, s, rain, day)) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(2)) {
         ui.center(&st.clock(*h as i64 * 60), rect(r.x, r.y, r.w, 16.0), 10.8, 400, c.faint);
-        sky(ui, *s, (6..21).contains(h), rect(r.x, r.y + 18.0, r.w, 24.0), 17.0, smooth_compose::Align::Center);
+        sky(ui, *s, *day, rect(r.x, r.y + 18.0, r.w, 24.0), 17.0, smooth_compose::Align::Center);
         ui.center(&degrees(st, *t), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
         ui.center(&if *rain >= 10.0 { smooth_core::i18n::percent(rain.round()) } else { String::new() }, rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
     }

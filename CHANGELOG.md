@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.0.9
+
+### Farklı
+
+- Hava durumu panelindeki canlandırma çok daha belirgin: güneşin dönen ışınları, yerde sıçrayan yağmur, daha iri kar, çakan şimşek ve kayan yıldızlar var. Yağmurun ve karın çokluğu o anki yağışa, eğimi rüzgâra göre değişir.
+- Gece artık her havada gece gibidir: gökyüzü koyulaşır, bulutlar ve yağmur da gece rengini alır. Güneş battığında hava durumu henüz yenilenmemişse bile geceye geçer.
+
+### Düzeltilen
+
+- Hava durumunun saatlik satırı akşam karanlığında güneş göstermez; yerinin gün doğumu ve batımına bakar.
+
 ## 2.0.8
 
 ### Düzeltilen

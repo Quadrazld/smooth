@@ -18,7 +18,7 @@ pub struct Grain<'a> {
     pub color: Color,
     pub size: (f32, f32),
     /// In degrees.
-    pub lean: f32,
+    pub lean: Loop<'a>,
     pub x: Loop<'a>,
     pub y: Loop<'a>,
     pub light: Loop<'a>,
@@ -45,11 +45,12 @@ pub fn air<'a>(gfx: &Gfx, k: f32, grains: impl Iterator<Item = Grain<'a>>) -> Re
         v.SetSize(Vector2 { X: w, Y: h })?;
         v.SetBrush(&brush)?;
         v.SetCenterPoint(Vector3 { X: w / 2.0, Y: h / 2.0, Z: 0.0 })?;
-        v.SetRotationAngleInDegrees(g.lean)?;
+        v.SetRotationAngleInDegrees(g.lean.1.first().map_or(0.0, |f| f.1))?;
         let at = |l: &Loop, by: f32| l.1.first().map_or(0.0, |f| f.1 * k - by);
         v.SetOffset(Vector3 { X: at(&g.x, w / 2.0), Y: at(&g.y, h / 2.0), Z: 0.0 })?;
         v.SetOpacity(g.light.1.first().map_or(1.0, |f| f.1))?;
-        for (name, (time, keys), k, by) in [(h!("Offset.X"), g.x, k, w / 2.0), (h!("Offset.Y"), g.y, k, h / 2.0), (h!("Opacity"), g.light, 1.0, 0.0)] {
+        for (name, (time, keys), k, by) in [(h!("Offset.X"), g.x, k, w / 2.0), (h!("Offset.Y"), g.y, k, h / 2.0), (h!("Opacity"), g.light, 1.0, 0.0), (h!("RotationAngleInDegrees"), g.lean, 1.0, 0.0)]
+        {
             if keys.len() > 1 {
                 let a = c.CreateScalarKeyFrameAnimation()?;
                 keys.iter().try_for_each(|(t, x)| a.InsertKeyFrameWithEasingFunction(*t, x * k - by, &linear))?;
