@@ -1,7 +1,8 @@
 //! The remote on the phone: a page that this computer serves at home, encrypted, and what that page may ask for.
 //!
-//! Everything that arrives is written by strangers until its cookie is right. There is no way from here to files, programs, Discord or
-//! the power button: `Ask` is all there is.
+//! Everything that arrives is written by strangers until its cookie is right. `Ask` is all there is: the music,
+//! and, each only if the settings say so, the lights, sending the computer to sleep and switching it off. There is no way from here to files,
+//! programs or Discord.
 use crate::aeri::{is_id, Next};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -66,6 +67,15 @@ pub enum Ask {
     Browsers(bool),
     /// The music stops after so many minutes; 0: it does not.
     Sleep(u16),
+    /// The page shows what it may do with the computer itself, or does not any more.
+    Pc(bool),
+    /// A card of the panel of lights goes on or off.
+    Light(String, bool),
+    /// The computer goes to sleep after so many minutes, or switches itself off. Never at once, so that it can be called off.
+    Doze(u16),
+    Off(u16),
+    /// It does neither of what it was to do.
+    Stay,
     /// The sound of the computer comes out of another thing, by its place among those that the page was told of and its name.
     Output(usize, String),
 }
@@ -90,6 +100,12 @@ impl Ask {
             "browsers" => Ask::Browsers(on()?),
             "sleep" => Ask::Sleep(number("v")?.try_into().ok().filter(|n| *n <= 600)?),
             "output" => Ask::Output(number("v")?, v.get("name")?.as_str().filter(|n| n.len() <= 400)?.to_string()),
+            "pc" => Ask::Pc(on()?),
+            // It is only compared with those on show.
+            "light" => Ask::Light(v.get("id")?.as_str().filter(|i| !i.is_empty() && i.len() <= 100)?.to_string(), on()?),
+            "doze" => Ask::Doze(number("v")?.try_into().ok().filter(|n| (1..=600).contains(n))?),
+            "off" => Ask::Off(number("v")?.try_into().ok().filter(|n| (1..=600).contains(n))?),
+            "stay" => Ask::Stay,
             "shuffle" => Ask::Shuffle,
             "repeat" => Ask::Repeat,
             "jump" => Ask::Jump(number("v")?, id()?),
@@ -352,16 +368,18 @@ pub enum Part {
     Lists,
     /// What one might like to hear again.
     Again,
+    /// The computer itself.
+    Pc,
 }
 impl Part {
-    pub const ALL: [Part; 7] = [Part::Now, Part::Queue, Part::Words, Part::Recent, Part::Wave, Part::Lists, Part::Again];
+    pub const ALL: [Part; 8] = [Part::Now, Part::Queue, Part::Words, Part::Recent, Part::Wave, Part::Lists, Part::Again, Part::Pc];
     pub fn name(self) -> &'static str {
-        ["now", "queue", "words", "recent", "wave", "lists", "again"][self as usize]
+        ["now", "queue", "words", "recent", "wave", "lists", "again", "pc"][self as usize]
     }
 }
 #[derive(Default)]
 struct Shelf {
-    parts: [(u64, String); 7],
+    parts: [(u64, String); 8],
     cover: (u64, Arc<Vec<u8>>),
     /// The small pictures by the names the page has for them. It cannot ask for any other.
     small: HashMap<String, String>,
@@ -378,14 +396,14 @@ const PAGES: u64 = 3;
 /// What somebody has seen of it.
 #[derive(Default)]
 pub struct Seen {
-    parts: [u64; 7],
+    parts: [u64; 8],
     round: u64,
     number: u64,
 }
 impl Seen {
     /// Everything is news again.
     pub fn forget(&mut self) {
-        self.parts = [0; 7];
+        self.parts = [0; 8];
     }
 }
 impl Board {
@@ -452,7 +470,7 @@ impl Board {
         }
         seen.round = s.round;
         let news = Part::ALL.into_iter().filter(|p| s.parts[*p as usize].0 != seen.parts[*p as usize]).map(|p| (p, s.parts[p as usize].1.clone())).collect();
-        seen.parts = [0, 1, 2, 3, 4, 5, 6].map(|i| s.parts[i].0);
+        seen.parts = [0, 1, 2, 3, 4, 5, 6, 7].map(|i| s.parts[i].0);
         Some(news)
     }
 }
@@ -495,6 +513,38 @@ pub struct Now {
     /// What the sound of the computer can come out of, if that may be seen: the name, "h" for headphones or "s" for a monitor, and whether it is this one.
     pub outputs: Vec<(String, &'static str, bool)>,
 }
+/// What the page may do with the computer itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Pc {
+    /// The cards of the panel of lights, as they are there. `None`: that is not allowed.
+    pub lights: Option<Vec<Lamp>>,
+    /// Why there are none.
+    pub why: &'static str,
+    pub sleep: bool,
+    pub off: bool,
+    /// When it is to sleep or to go off by itself, in milliseconds since 1970, if the page may call that off. 0: it is not.
+    pub at: i64,
+    pub sleeps: bool,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Lamp {
+    pub id: String,
+    pub name: String,
+    pub on: bool,
+    /// In hundredths.
+    pub level: Option<u8>,
+    /// It goes with the screen.
+    pub sync: bool,
+}
+impl Pc {
+    /// Something that was planned here is shown, and can be called off, only by who may do the same.
+    pub fn plans(self, p: Option<&crate::shutdown::Plan>) -> Pc {
+        match p.filter(|p| if p.sleep { self.sleep } else { self.off }) {
+            Some(p) => Pc { at: p.at * 1000, sleeps: p.sleep, ..self },
+            None => self,
+        }
+    }
+}
 /// The bars as they go to the page.
 pub fn bars(v: &[f32]) -> String {
     json!(v.iter().map(|x| (x.clamp(0.0, 1.0) * 100.0).round() as u8).collect::<Vec<_>>()).to_string()
@@ -531,7 +581,23 @@ mod tests {
         Ask::read(s.as_bytes())
     }
     #[test]
-    fn asks_for_music_and_nothing_else() {
+    fn a_plan_is_for_who_may_make_one() {
+        let p = crate::shutdown::Plan::new(1000, 60, false);
+        let may = |sleep, off| Pc { sleep, off, ..Default::default() }.plans(Some(&p));
+        assert_eq!((may(true, false).at, may(false, true).at, may(false, true).sleeps), (0, 1_060_000, false));
+        assert_eq!(Pc { off: true, ..Default::default() }.plans(None).at, 0);
+    }
+    #[test]
+    fn the_computer_itself() {
+        assert_eq!(ask(r#"{"c":"light","id":"merged-1","v":false}"#), Some(Ask::Light("merged-1".into(), false)));
+        assert_eq!((ask(r#"{"c":"light","id":"","v":true}"#), ask(r#"{"c":"light","id":"a"}"#), ask(r#"{"c":"light","v":true}"#)), (None, None, None));
+        assert_eq!(ask(&format!(r#"{{"c":"light","id":"{}","v":true}}"#, "a".repeat(101))), None);
+        assert_eq!((ask(r#"{"c":"pc","v":true}"#), ask(r#"{"c":"pc"}"#)), (Some(Ask::Pc(true)), None));
+        assert_eq!((ask(r#"{"c":"doze","v":1}"#), ask(r#"{"c":"off","v":599}"#), ask(r#"{"c":"stay"}"#)), (Some(Ask::Doze(1)), Some(Ask::Off(599)), Some(Ask::Stay)));
+        assert_eq!((ask(r#"{"c":"off"}"#), ask(r#"{"c":"off","v":0}"#), ask(r#"{"c":"doze","v":601}"#)), (None, None, None));
+    }
+    #[test]
+    fn asks_for_what_is_listed_and_nothing_else() {
         assert_eq!(ask(r#"{"c":"volume","v":35}"#), Some(Ask::Volume(35)));
         assert_eq!(ask(r#"{"c":"move","v":7,"id":"a-b","to":0}"#), Some(Ask::Move(7, "a-b".into(), 0)));
         assert_eq!(ask(r#"{"c":"player","v":"18446744073709551615"}"#), Some(Ask::Player(u64::MAX)));

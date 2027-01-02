@@ -6,6 +6,8 @@ const SOUND = '<path fill="currentColor" d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/>', C
 // Names of songs are written by strangers: they only ever become text.
 const el = (tag, name, text) => { const e = document.createElement(tag); if (name) e.className = name; if (text != null) e.textContent = text; return e }
 
+// What may be done with the computer itself, and whether it was told that somebody looks at that.
+let pc = null, told = false, aside = false
 let now = null, queue = [], recent = [], lists = [], again = [], words = null, ahead = 0
 let source = null, tab = 'queue', held = null, late = false, shown = ''
 // What a finger has just set counts for a moment, whatever arrives.
@@ -28,7 +30,7 @@ tock.className = 'tock'; tock.ariaHidden = 'true'; tock.innerHTML = '<input type
 // Newer iPhones want the finger itself on the switch: one that nobody sees lies over what is pressed or held. Never over what scrolls: a list does not move under a finger that is on a switch.
 function feel() {
   for (const b of document.querySelectorAll('button:not(:has(>.tap)),.art:not(:has(>.tap)),.fat:not(:has(>.tap)),.track:not(:has(>.tap))')) {
-    if (b.closest('.sheet') && !b.closest('header,.grip,.plus')) continue
+    if (b.closest('.sheet') && !b.closest('header,.grip,.plus,.press')) continue
     const t = el('input', 'tap')
     t.type = 'checkbox'; t.tabIndex = -1; t.ariaHidden = 'true'; t.setAttribute('switch', '')
     b.classList.add('felt'); b.append(t)
@@ -82,11 +84,13 @@ function tell(text) {
 const face = (name, why, hint) => {
   B.classList.remove('wait', 'lost', 'pair')
   if (name) B.classList.add(name)
+  if (name) aside = false
   if (name) document.querySelectorAll('.sheet').forEach(s => s.classList.remove('up'))
+  if (!name) looks()
   if (why) { $('why').textContent = why; $('hint').textContent = hint }
 }
 const gone = () => { face('lost', 'Bilgisayara ulaşılamıyor', "Bilgisayar kapalı ya da uykuda olabilir. Açıksa interneti ve telefonunla aynı Wi-Fi'da olduğunu kontrol et."); let_go() }
-const locked = () => face('lost', 'Bilgisayar kilitli', 'Kilidi açınca kumanda kendiliğinden çalışır.')
+const locked = () => { face('lost', 'Bilgisayar kilitli', 'Kilidi açınca kumanda kendiliğinden çalışır.'); told = null }
 
 async function post(path, what) {
   const stop = new AbortController(), t = setTimeout(() => stop.abort(), 8000)
@@ -114,6 +118,7 @@ async function slide(k, what) {
 function listen() {
   if (source || away()) return
   const s = source = new EventSource('/watch')
+  told = false
   const on = (n, f) => s.addEventListener(n, e => { f(JSON.parse(e.data)) })
   on('time', t => ahead = t - Date.now())
   on('wave', dance)
@@ -124,6 +129,7 @@ function listen() {
   on('recent', r => { recent = r; if (tab == 'recent') list() })
   on('lists', l => { lists = l; if (tab == 'lists') list() })
   on('again', r => { again = r; shelves() })
+  on('pc', p => { pc = p; pcs() })
   on('words', w => { words = w; sing() })
   s.onerror = () => { deaf(); look() }
 }
@@ -204,7 +210,7 @@ function paint() {
   $('repeat').classList.toggle('none', n.repeat == null); $('repeat').classList.toggle('on', n.repeat > 0); $('repeat').ariaLabel = ['Tekrarla', 'Hepsi tekrarlanıyor', 'Bu şarkı tekrarlanıyor'][n.repeat || 0]
   $('repeat').innerHTML = svg(24, '<path d="M4 11V9a3 3 0 0 1 3-3h12M16.5 3.5L19 6l-2.5 2.5M20 13v2a3 3 0 0 1-3 3H5M7.5 20.5L5 18l2.5-2.5"/>' + (n.repeat == 2 ? '<path d="M11 10.5l1.2-.8v4.8"/>' : ''))
   $('here').disabled = !n.url
-  document.querySelector('.low').hidden = $('here').hidden = n.web
+  $('here').hidden = n.web; lows()
   if (n.web && $('sheet').classList.contains('up')) shut()
   $('addto').hidden = $('dislike').hidden = !n.aeri || !n.title
   $('t-recent').hidden = !n.recent; $('web').ariaChecked = n.browsers
@@ -486,7 +492,7 @@ function next_song(way, v) {
 }
 {
   let id = null, x = 0, y = 0, what = '', whose = 'queue', way = '', far = 1, ways = [], from = 0
-  const reset = () => { id = null; way = '' }
+  const reset = () => { id = null; way = '' }, pulled = () => $(whose == 'pc' ? 'box' : 'sheet')
   document.addEventListener('pointerdown', v => {
     if (!v.isPrimary) return
     reset()
@@ -494,7 +500,7 @@ function next_song(way, v) {
     if (!now || !now.players.length || v.button || !(t instanceof Element) || !t.closest('main') || /over|lost|pair|wait/.test(B.className)) return
     const sing = B.classList.contains('sing'), bared = B.classList.contains('bare')
     what = t.closest('.art') && (!sing || bared) ? 'art' : t.closest('.keys,.low') && !webbed ? 'songs' : sing && !webbed && v.clientY < $('words').getBoundingClientRect().top + 12 ? 'top' : ''
-    whose = t.closest('#mine') ? 'lists' : 'queue'
+    whose = t.closest('#mypc') ? 'pc' : t.closest('#mine') ? 'lists' : 'queue'
     if (what) { id = v.pointerId; x = v.clientX; y = v.clientY; ways = [] }
   })
   document.addEventListener('touchmove', v => { if (id != null && what && v.cancelable) v.preventDefault() }, { passive: false })
@@ -510,13 +516,13 @@ function next_song(way, v) {
       if (way == 'side') from = slid
       if (way == 'up') { slide_to(0); from = f; sings(true); far = Math.max(120, middle($('cover').getBoundingClientRect())[1] - middle($('mini').getBoundingClientRect())[1]) }
       if (way == 'down') { going(); far = g ? 300 : Math.max(120, middle($('cover').getBoundingClientRect())[1] - middle($('mini').getBoundingClientRect())[1]); from = g; if (!f) f = 1; sings(false) }
-      if (way == 'songs') { turn(whose); rise($('sheet')); $('sheet').classList.add('pulls'); far = $('sheet').offsetHeight }
+      if (way == 'songs') { if (whose != 'pc') turn(whose); const s = pulled(); rise(s); s.classList.add('pulls'); far = s.offsetHeight }
     }
     pace(ways, v, way == 'side' ? v.clientX : v.clientY)
     if (way == 'side') slide_to(from + dx || .01)
     if (way == 'up') fly(Math.min(.999, Math.max(.001, from - dy / far)))
     if (way == 'down') { const p = Math.min(.999, Math.max(.001, dy / far)); if (from) put(from * (1 - p)); fly(1 - p) }
-    if (way == 'songs') $('sheet').style.transform = `translateY(${Math.min(far, Math.max(0, far + dy))}px)`
+    if (way == 'songs') pulled().style.transform = `translateY(${Math.min(far, Math.max(0, far + dy))}px)`
   })
   const end = v => {
     if (v.pointerId !== id) return
@@ -532,7 +538,7 @@ function next_song(way, v) {
     if (was == 'up') turned(quick ? fast < 0 : f > .4, -fast * 1000 / far)
     if (was == 'down') { const back = quick ? fast > 0 : f < .6; if (from) vast(!back); turned(!back, -fast * 1000 / far) }
     if (was == 'songs') {
-      const s = $('sheet'), up = quick ? fast < 0 : y - v.clientY > far * .3
+      const s = pulled(), up = quick ? fast < 0 : y - v.clientY > far * .3
       s.classList.remove('pulls'); s.getBoundingClientRect(); s.style.transform = ''
       if (!up) shut()
     }
@@ -664,15 +670,17 @@ $('shuffle').onclick = () => ask({ c: 'shuffle' })
 $('repeat').onclick = () => ask({ c: 'repeat' })
 $('here').onclick = () => { shut(); if (now && /^https:\/\/(music\.youtube\.com|open\.spotify\.com|music\.apple\.com)\//.test(now.url)) window.open(now.url, '_blank', 'noopener') }
 
-const shut = () => { B.classList.remove('over'); document.querySelectorAll('.sheet').forEach(s => s.classList.remove('up')); if (document.activeElement) document.activeElement.blur() }
-const rise = s => { s.classList.remove('high'); s.scrollTop = 0; s.classList.add('up'); B.classList.add('over') }
+const shut = () => { aside = false; B.classList.remove('over'); document.querySelectorAll('.sheet').forEach(s => s.classList.remove('up')); if (document.activeElement) document.activeElement.blur(); looks() }
+const rise = s => { s.classList.remove('high'); s.scrollTop = 0; s.classList.add('up'); B.classList.add('over'); looks() }
+// From the time that is being chosen to the computer it is for. Beside the card, or pulled down, all of it closes.
+const back = () => { $('menu').classList.remove('up'); rise($('box')); aside = false }
 $('shade').onclick = shut
 addEventListener('keydown', k => { if (k.key == 'Escape') shut() })
 // A sheet can be pulled down by its head, the songs also up; a card with choices wherever one holds it, unless there is more to scroll to.
 document.querySelectorAll('.sheet').forEach(s => {
   const h = s.querySelector('header'), menu = s.classList.contains('menu'); let from = null, at = 0, far = 0, free = false, high = 0, moved = 0
   s.addEventListener('pointerdown', e => {
-    if (e.target.closest('[data-close],.wheels') || held) return
+    if (e.target.closest('[data-close],.wheels,.press') || held) return
     free = h.contains(e.target) || menu && s.scrollHeight <= s.clientHeight + 1
     if (!free && (!menu || s.scrollTop > 0)) return
     from = e.clientY; far = 0; at = e.timeStamp; high = s.offsetHeight
@@ -701,11 +709,80 @@ document.querySelectorAll('.sheet').forEach(s => {
   // Whoever has pulled did not mean the line under the finger.
   s.addEventListener('click', e => { if (e.timeStamp - moved < 350 && moved) { e.stopPropagation(); e.preventDefault() } }, true)
 })
-document.querySelectorAll('[data-close]').forEach(b => b.onclick = shut)
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => aside ? back() : shut())
 $('songs').onclick = () => { turn('queue'); rise($('sheet')) }
+$('mypc').onclick = () => rise($('box'))
 $('mine').onclick = () => { turn('lists'); rise($('sheet')) }
 $('more').onclick = () => { $('choices').hidden = false; $('lists').replaceChildren(); $('menu-name').textContent = 'Diğer'; rise($('menu')) }
 function turn(t) { tab = t; $('t-queue').ariaSelected = t == 'queue'; $('t-recent').ariaSelected = t == 'recent'; $('t-lists').ariaSelected = t == 'lists'; $('t-find').ariaSelected = t == 'find'; $('seeks').hidden = t != 'find'; $('find').hidden = t != 'recent';  $('sheet').scrollTop = 0; list(true); if (t == 'lists') ask({ c: 'mine' }); if (t == 'find' && !found.length) $('seeks').focus() }
+// The computer itself. It opens the line to its lights only while they are looked at, so it has to hear when that is.
+function looks() {
+  // While a time is chosen one comes back to it, and the lights are not to be looked for anew.
+  const on = aside || $('box').classList.contains('up')
+  if (!source || on === told) return
+  told = on; post('/do', { c: 'pc', v: on })
+}
+function lows() {
+  const web = !!now && now.web, may = !!pc && !!(pc.lights || pc.sleep || pc.off)
+  for (const b of ['songs', 'verse', 'mine']) $(b).hidden = web
+  $('mypc').hidden = !may; document.querySelector('.low').hidden = web && !may
+  if (!may && $('box').classList.contains('up')) shut()
+}
+function pcs() {
+  lows()
+  const all = pc.lights || [], box = $('lamps'), ids = JSON.stringify([pc.why, all.map(l => l.id)])
+  box.hidden = !pc.lights
+  // The rows stay, so that a switch moves and does not jump.
+  if (box.dataset.is != ids) {
+    box.dataset.is = ids
+    box.replaceChildren(...(all.length ? all.map(l => {
+      const b = el('button', 'm'), s = el('span'); s.append(el('b'), el('small')); b.append(s, el('span', 'sw')); b.role = 'switch'
+      b.onclick = async () => {
+        const me = pc.lights && pc.lights.find(x => x.id == l.id); if (!me) return
+        me.on = !me.on; pcs()
+        const a = await ask({ c: 'light', id: me.id, v: me.on })
+        if (!a.ok) { me.on = !me.on; pcs() }
+      }
+      return b
+    }) : [el('p', 'empty', pc.why)]))
+  }
+  all.forEach((l, i) => {
+    const b = box.children[i]; b.ariaChecked = l.on
+    b.querySelector('b').textContent = l.name
+    b.querySelector('small').textContent = !l.on ? 'Kapalı' : l.sync ? 'Ekranla senkron' : l.level == null ? 'Açık' : 'Açık, %' + l.level
+  })
+  $('doze').hidden = !pc.sleep; $('shutoff').hidden = !pc.off; $('power').hidden = !pc.sleep && !pc.off
+  counts()
+}
+function counts() {
+  const left = pc && pc.at ? Math.ceil((pc.at - Date.now() - ahead) / 1000) : 0
+  $('soon').hidden = left <= 0
+  $('doze').ariaPressed = left > 0 && pc.sleeps; $('shutoff').ariaPressed = left > 0 && !pc.sleeps
+  if (left > 0) $('soon').firstChild.textContent = clock(left) + ' sonra ' + (pc.sleeps ? 'uyuyacak' : 'kapanacak')
+}
+setInterval(() => { if (pc && pc.at && !document.hidden) counts() }, 500)
+$('stay').onclick = () => ask({ c: 'stay' }, 'İptal edildi')
+// A tap asks when; a finger that rests begins with one minute, or calls off what was to come.
+function slowly(b, c, title, verb) {
+  let id = null, x, y, t, h, held = false
+  const begin = v => ask({ c, v }), mine = () => pc.at && pc.sleeps == (c == 'doze')
+  const end = () => { if (id == null) return; id = null; clearTimeout(t); h.end(); b.classList.remove('fills') }
+  b.addEventListener('pointerdown', v => {
+    held = false
+    if (!v.isPrimary || v.button) return
+    end(); id = v.pointerId; x = v.clientX; y = v.clientY; h = hold(b); b.classList.add('fills')
+    t = setTimeout(() => { held = true; h.tick(); end(); if (mine()) $('stay').click(); else begin(1) }, 600)
+  })
+  addEventListener('pointermove', v => { if (v.pointerId === id && Math.hypot(v.clientX - x, v.clientY - y) > 24) { held = true; end() } })
+  for (const n of ['pointerup', 'pointercancel']) addEventListener(n, v => { if (v.pointerId === id) end() })
+  b.onclick = () => {
+    if (held) { held = false; return }
+    aside = true; $('box').classList.remove('up')
+    drums(title, c, verb, v => { back(); begin(v) }, mine() && (() => { back(); $('stay').click() }))
+  }
+}
+slowly($('doze'), 'doze', 'Bilgisayar ne zaman uyusun?', 'uyut')
+slowly($('shutoff'), 'off', 'Bilgisayar ne zaman kapansın?', 'kapat')
 // Songs by words, while one types. The computer asks YouTube Music, and only once the fingers rest for a moment.
 let found = [], seeks = '', rest, asked = 0
 $('t-find').onclick = () => turn('find')
@@ -957,17 +1034,21 @@ function wheel(most, name, value, says) {
   return w
 }
 const long = m => [Math.floor(m / 60) && Math.floor(m / 60) + ' saat', m % 60 && m % 60 + ' dakika'].filter(Boolean).join(' ')
-$('sleep').onclick = () => {
-  $('choices').hidden = true; $('menu-name').textContent = 'Müzik ne zaman dursun?'
-  const last = Math.min(599, +localStorage.getItem('sleep') || 30), box = el('div', 'wheels'), start = el('button', 'wide first')
-  const chosen = () => (h.value || 0) * 60 + (m.value || 0), says = () => { start.disabled = !chosen(); start.textContent = chosen() ? long(chosen()) + ' sonra durdur' : 'Süre seç' }
+// When something is to happen by itself: the music stops, or the computer sleeps or goes off. `off` calls off what runs, if anything does.
+function drums(title, kept, verb, begin, off) {
+  $('choices').hidden = true; $('menu-name').textContent = title
+  const last = Math.min(599, +localStorage.getItem(kept) || 30), box = el('div', 'wheels'), start = el('button', 'wide first')
+  const chosen = () => (h.value || 0) * 60 + (m.value || 0), says = () => { start.disabled = !chosen(); start.textContent = chosen() ? long(chosen()) + ' sonra ' + verb : 'Süre seç' }
   const h = wheel(9, 'Saat', Math.floor(last / 60), () => says()), m = wheel(59, 'Dakika', last % 60, () => says())
   const unit = t => { const b = el('b'); b.append(el('span', '', t)); return b }
   box.append(h, unit('saat'), m, unit('dk'))
-  start.onclick = () => { const v = chosen(); localStorage.setItem('sleep', v); shut(); ask({ c: 'sleep', v }, long(v) + ' sonra müzik duracak') }
-  const off = el('button', 'wide', 'Zamanlayıcıyı kapat'); off.onclick = () => { shut(); ask({ c: 'sleep', v: 0 }, 'Zamanlayıcı kapandı') }
-  $('lists').replaceChildren(box, start, ...(now && now.until ? [off] : [])); rise($('menu')); h.start(); m.start(); says()
+  start.onclick = () => { const v = chosen(); localStorage.setItem(kept, v); begin(v) }
+  const end = el('button', 'wide', 'Zamanlayıcıyı kapat'); end.onclick = off
+  $('lists').replaceChildren(box, start, ...(off ? [end] : [])); rise($('menu')); h.start(); m.start(); says()
 }
+$('sleep').onclick = () => drums('Müzik ne zaman dursun?', 'sleep', 'durdur',
+  v => { shut(); ask({ c: 'sleep', v }, long(v) + ' sonra müzik duracak') },
+  now && now.until && (() => { shut(); ask({ c: 'sleep', v: 0 }, 'Zamanlayıcı kapandı') }))
 // While music plays and this can be seen the phone does not lock itself. It takes the lock back whenever we go out of sight.
 let awake = localStorage.getItem('awake') != '0', lock = null, asks = false
 const let_go = () => { if (lock) { lock.release(); lock = null } }

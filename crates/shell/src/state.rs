@@ -528,12 +528,79 @@ impl Lamps {
         }
         self.home.iter().chain(&self.govee).find_map(|h| h.state(t))
     }
+    /// What is wrong with them, or nothing.
+    pub fn lost(&self) -> &'static str {
+        use os::hue::Trouble;
+        match self.trouble {
+            Some(Trouble::Silent) => "Köprüye ulaşılamıyor",
+            Some(Trouble::Stranger) => "Köprü tanınmadı",
+            Some(Trouble::Refused) => "Köprü bizi tanımıyor",
+            Some(Trouble::Busy | Trouble::Odd) => "Köprüden anlaşılır yanıt gelmedi",
+            None if self.govee_taken => "Govee meşgul",
+            None if self.govee.as_ref().is_some_and(|h| h.groups.is_empty()) => {
+                if self.govee_stopped {
+                    "Güvenlik duvarı Govee'yi engelliyor olabilir"
+                } else {
+                    "Govee bulunamadı"
+                }
+            }
+            None => "",
+        }
+    }
 }
 
 impl State {
     /// The lights the user put together that are there now.
     pub fn merged(&self) -> impl Iterator<Item = smooth_core::hue::Group> + '_ {
         self.cfg.lights.merged.iter().filter_map(|m| m.group(self.lamps.groups()))
+    }
+    /// What the panel shows, in the order the user gave it; `None` is the card for all lights. What is all in one that the user put together
+    /// is not shown twice.
+    pub fn light_cards(&self) -> Vec<Option<std::borrow::Cow<'_, smooth_core::hue::Group>>> {
+        use std::borrow::Cow;
+        let all = std::iter::once((smooth_core::hue::ALL, None)).filter(|_| self.lamps.groups().next().is_some());
+        let rooms = self.lamps.groups().filter(|g| !self.cfg.lights.merged.iter().any(|m| m.swallows(g)));
+        let mut v: Vec<_> = all
+            .map(|(id, g)| (id.to_string(), g))
+            .chain(self.merged().map(Cow::Owned).chain(rooms.map(Cow::Borrowed)).map(|g| (g.id.clone(), Some(g))))
+            .filter_map(|(id, g)| Some((self.cfg.lights.place(&id)?, g)))
+            .collect();
+        v.sort_by_key(|c| c.0);
+        v.into_iter().map(|c| c.1).collect()
+    }
+    /// The same for the page of the phone: whole cards, as they are here.
+    pub fn phone_lamps(&self) -> Vec<smooth_core::remote::Lamp> {
+        use smooth_core::hue::{Target, ALL};
+        let synced = |id: &str| self.lamps.sync.as_ref().is_some_and(|s| s.iter().any(|x| x == id));
+        let row = |id: &str, name: &str, on: bool, level: Option<f32>| smooth_core::remote::Lamp {
+            id: id.into(),
+            name: name.into(),
+            on,
+            level: level.map(|l| (l.clamp(0.0, 1.0) * 100.0).round() as u8),
+            sync: synced(id),
+        };
+        let one = |g: Option<std::borrow::Cow<smooth_core::hue::Group>>| match g {
+            Some(g) => Some(row(&g.id, &g.name, g.on, g.level)),
+            // There is none for a single lamp.
+            None => self.lamps.state(&Target::Group(ALL.into())).map(|(on, level)| row(ALL, "Tüm ışıklar", on, level)),
+        };
+        self.light_cards().into_iter().filter_map(one).take(64).collect()
+    }
+    /// Why there are none of them.
+    pub fn no_lamps(&self) -> &'static str {
+        let k = &self.lamps;
+        let (hue, govee) = (k.paired && smooth_core::hue::Lan::read(&self.cfg.hue.address).is_some(), self.cfg.govee.on);
+        if k.groups().next().is_some() {
+            "Bütün odalar gizli. Görünecekleri bilgisayarda Ayarlar > Işıklar'dan seç"
+        } else if !hue && !govee {
+            "Bilgisayarda bağlı ışık yok. Ayarlar > Işıklar'dan ekle"
+        } else if hue && k.home.is_none() && k.trouble.is_none() || govee && k.govee.is_none() && !k.govee_taken {
+            "Işıklar aranıyor…"
+        } else if k.lost().is_empty() {
+            "Işık bulunamadı"
+        } else {
+            k.lost()
+        }
     }
     /// Those of `LightsCfg::synced` that can show a colour, and whom to tell.
     pub fn colourful(&self) -> Vec<(smooth_core::hue::Target, smooth_core::hue::Light)> {

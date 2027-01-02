@@ -5,6 +5,10 @@ those who use Smooth: what they will notice, in plain words.
 
 ## 2.0.9
 
+### Yeni
+
+- Telefondaki kumandada "Bilgisayarım" sekmesi: ışıkları açıp kapatır, bilgisayarı uyutur ya da kapatır. Işıklar panelindeki kartların aynısını gösterir; sıran, gizlediklerin ve birleştirdiklerin orada da geçerlidir. Uyut'a ya da Kapat'a dokununca süreyi çarkla seçersin, basılı tutunca 1 dakika saymaya başlar. Sayarken yine basılı tutmak iptal eder; bilgisayardan da iptal edilir. Üçünün de ayrı izni vardır, hepsi kapalı gelir: Ayarlar > Telefon > Kumanda sayfası. Bilgisayar kilitliyken çalışmaz, uyuyan bilgisayarı da uyandırmaz.
+
 ### Farklı
 
 - Hava durumu panelindeki canlandırma çok daha belirgin: güneşin dönen ışınları, yerde sıçrayan yağmur, daha iri kar, çakan şimşek ve kayan yıldızlar var. Yağmurun ve karın çokluğu o anki yağışa, eğimi rüzgâra göre değişir.

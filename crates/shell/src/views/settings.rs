@@ -61,7 +61,7 @@ fn also(p: Page) -> &'static str {
         Page::Music => "şarkı spotify aeri apple music lyrics romanization türkçe okunuş karışık çal tekrar döngü shuffle repeat",
         Page::Feeds => "hava durumu şehir takvim ödeme github",
         Page::Ai => "claude codex limit",
-        Page::Phone => "iphone kumanda kestirme shortcut anahtar",
+        Page::Phone => "iphone kumanda kestirme shortcut anahtar bilgisayarım ışık lamba uyku uyut kapat",
         Page::Discord => "ses kanalı mikrofon yayın oda",
         Page::Share => "eksik yemek alışveriş market liste eşitle senkron bilgisayar kod ev aile",
         Page::Lights => "lamba ampul philips hue govee birleştir grup merge senkron ekran renk ambilight sync geçiş hızlı yumuşak",
@@ -573,7 +573,10 @@ fn remote(l: &mut List) {
     l.toggle("Tekrar dinle görünsün", "Telefonda, YouTube Music'in sana önerdiği şarkılar. Aeri'nin ana sayfasından okunur", cfg.again, |c| c.remote.again ^= true);
     l.toggle("Tarayıcıdaki medya da", "Kumanda sayfasında YouTube gibi sekmeler de görünür. Kestirmeler tarayıcıya yine dokunmaz", cfg.browsers, |c| c.remote.browsers ^= true);
     l.toggle("Ses çıkışını telefondan seç", "Telefon cihazların adını görür. Listesi Adalar > Ayrıntılar'da", cfg.outputs, |c| c.remote.outputs ^= true);
-    l.note("Bağlantı şifrelidir. Telefon yalnızca çalan medyayı ve izin verdiysen ses çıkışını yönetir; dosyalarına, programlarına ve Discord'a ulaşamaz. Bilgisayar kilitliyken hiçbir şey yapmaz.");
+    l.toggle("Işıkları telefondan aç kapat", "Bilgisayarım sekmesinde. Sıran, gizlediklerin ve birleştirdiklerin aynıdır", cfg.lights, |c| c.remote.lights ^= true);
+    l.toggle("Bilgisayarı telefondan uyut", "Dokununca süre seçersin, basılı tutunca 1 dakika sayar. Telefondan uyandırılamaz", cfg.sleep, |c| c.remote.sleep ^= true);
+    l.toggle("Bilgisayarı telefondan kapat", "Dokununca süre seçersin, basılı tutunca 1 dakika sayar. Kaydetmediğin iş kaybolabilir", cfg.off, |c| c.remote.off ^= true);
+    l.note("Bağlantı şifrelidir. Telefon çalan medyayı yönetir; ses çıkışını, ışıkları, uykuyu ve kapatmayı yalnızca burada izin verdiysen. Kilidi açık telefonunu eline alan ve ev ağında olan biri de bunları yapabilir. Telefon dosyalarına, programlarına ve Discord'a ulaşamaz, bilgisayar kilitliyken hiçbir şey yapmaz.");
 }
 /// What the sound comes out of, on the island of the clock and status.
 fn outputs(l: &mut List) {

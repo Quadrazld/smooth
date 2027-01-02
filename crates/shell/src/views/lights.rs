@@ -67,21 +67,9 @@ fn synced(st: &State, id: &str) -> bool {
 fn own(st: &State, g: &Group) -> bool {
     st.cfg.lights.merged.iter().any(|m| m.id == g.id)
 }
-/// What the panel shows, in the order the user gave it; `None` is the card for all lights. What is all in one that the user put together
-/// is not shown twice.
-fn cards(st: &State) -> Vec<Option<Cow<'_, Group>>> {
-    let all = std::iter::once((ALL, None)).filter(|_| st.lamps.groups().next().is_some());
-    let mut v: Vec<_> = all
-        .map(|(id, g)| (id.to_string(), g))
-        .chain(st.merged().map(Cow::Owned).chain(st.lamps.groups().filter(|g| !st.cfg.lights.merged.iter().any(|m| m.swallows(g))).map(Cow::Borrowed)).map(|g| (g.id.clone(), Some(g))))
-        .filter_map(|(id, g)| Some((st.cfg.lights.place(&id)?, g)))
-        .collect();
-    v.sort_by_key(|c| c.0);
-    v.into_iter().map(|c| c.1).collect()
-}
 fn list(st: &State) -> f32 {
     let one = |g: Option<Cow<Group>>| g.map_or_else(|| whole(st).map_or(0.0, |l| l.height(st) + GAP), |g| group(st, &g));
-    cards(st).into_iter().map(one).sum()
+    st.light_cards().into_iter().map(one).sum()
 }
 /// The rooms with their lights, to choose from; those of Govee are in none.
 fn places(st: &State) -> Vec<(&str, Vec<Light>)> {
@@ -136,26 +124,12 @@ pub fn height(st: &State) -> f32 {
     if choosing(st).is_some() {
         return 2.0 * PAD + HEAD + NAME + choice(st) + FOOT;
     }
-    2.0 * PAD + HEAD + if cards(st).is_empty() { 150.0 } else { list(st) - GAP + if foot(st) { FOOT } else { 0.0 } }
+    2.0 * PAD + HEAD + if st.light_cards().is_empty() { 150.0 } else { list(st) - GAP + if foot(st) { FOOT } else { 0.0 } }
 }
 
 pub fn draw(ui: &mut Ui, mut a: Rect) {
     let k = &ui.st.lamps;
-    let lost = match k.trouble {
-        Some(Trouble::Silent) => "Köprüye ulaşılamıyor",
-        Some(Trouble::Stranger) => "Köprü tanınmadı",
-        Some(Trouble::Refused) => "Köprü bizi tanımıyor",
-        Some(Trouble::Busy | Trouble::Odd) => "Köprüden anlaşılır yanıt gelmedi",
-        None if k.govee_taken => "Govee meşgul",
-        None if k.govee.as_ref().is_some_and(|h| h.groups.is_empty()) => {
-            if k.govee_stopped {
-                "Güvenlik duvarı Govee'yi engelliyor olabilir"
-            } else {
-                "Govee bulunamadı"
-            }
-        }
-        None => "",
-    };
+    let lost = k.lost();
     if let Some((id, of)) = choosing(ui.st) {
         title(ui, &mut a, "Işıkları birleştir", &format!("{} seçili", of.len()));
         let name = a.cut_top(NAME);
@@ -172,7 +146,7 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
     let some = k.groups().next().is_some();
     title(ui, &mut a, "Işıklar", if some { lost } else { "" });
     if some {
-        if !cards(ui.st).is_empty() {
+        if !ui.st.light_cards().is_empty() {
             if foot(ui.st) {
                 let r = a.cut_bottom(FOOT);
                 feet(ui, rect(r.x, r.bottom() - 36.0, r.w, 36.0));
@@ -224,7 +198,7 @@ pub fn body(ui: &mut Ui) {
         return;
     }
     let going: Vec<String> = if st.lamps.sync.is_some() { st.colourful().into_iter().map(|l| l.1.id).collect() } else { vec![] };
-    for x in cards(st) {
+    for x in st.light_cards() {
         let Some(x) = x else {
             let Some(all) = whole(st) else { continue };
             let mut r = a.cut_top(all.height(st) + GAP);
@@ -395,6 +369,26 @@ pub fn level(on: bool, v: f32) -> Change {
 mod tests {
     use super::*;
     #[test]
+    fn the_phone_has_the_cards_of_the_panel() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        assert_eq!((st.phone_lamps().len(), st.no_lamps()), (0, "Bilgisayarda bağlı ışık yok. Ayarlar > Işıklar'dan ekle"));
+        let light = |id: &str, on| Light { id: id.into(), on, level: Some(0.4), there: true, ..Default::default() };
+        let room = |id: &str, on| Group { id: id.into(), name: id.to_uppercase(), on, level: Some(0.4), lights: vec![light(&format!("{id}1"), on)], ..Default::default() };
+        st.lamps.home = Some(smooth_core::hue::Home { groups: vec![room("a", true), room("b", false), room("c", true)] });
+        st.cfg.lights.learn([(ALL, ""), ("a", ""), ("b", ""), ("c", "")].into_iter());
+        let ids = |st: &State| st.phone_lamps().iter().map(|l| l.id.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(ids(&st), "all a b c");
+        // Two rooms put together are one there too, and do not come a second time.
+        st.cfg.lights.merge(smooth_core::hue::Merged { name: "İkisi".into(), of: vec!["a1".into(), "b1".into()], ..Default::default() });
+        assert_eq!(ids(&st), "merged-1 all c");
+        st.lamps.sync = Some(vec!["merged-1".into()]);
+        let two = &st.phone_lamps()[0];
+        assert_eq!((two.name.as_str(), two.on, two.level, two.sync), ("İkisi", true, Some(40), true));
+        st.cfg.lights.cards.iter_mut().filter(|c| c.id == ALL || c.id == "c").for_each(|c| c.hidden = true);
+        assert_eq!(ids(&st), "merged-1");
+    }
+    #[test]
     fn an_open_group_makes_room_for_its_lights() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
@@ -406,7 +400,7 @@ mod tests {
         st.lamps.open = Some("g".into());
         assert_eq!(height(&st) - shut, 2.0 * ROW + LEVEL + 4.0);
         assert!(shut < empty);
-        let names = |st: &State| cards(st).iter().map(|c| c.as_ref().map_or("*", |g| g.id.as_str()).to_string()).collect::<String>();
+        let names = |st: &State| st.light_cards().iter().map(|c| c.as_ref().map_or("*", |g| g.id.as_str()).to_string()).collect::<String>();
         assert_eq!(names(&st), "*g");
         st.cfg.lights.learn([(ALL, ""), ("g", "")].into_iter());
         st.cfg.lights.first("g");
@@ -415,6 +409,7 @@ mod tests {
         assert_eq!(names(&st), "g");
         st.cfg.lights.cards[0].hidden = true;
         assert_eq!((names(&st), height(&st)), (String::new(), empty));
+        assert!(st.no_lamps().starts_with("Bütün odalar gizli"));
         assert_eq!((level(false, 0.0), level(true, 0.4)), (Change::Level(0.01, true), Change::Level(0.4, false)));
     }
 }

@@ -509,7 +509,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "remote-settings" | "remote-paired" => {
-            (st.cfg.remote.on, st.cfg.remote.recent) = (true, true);
+            (st.cfg.remote.on, st.cfg.remote.recent, st.cfg.remote.lights) = (true, true, true);
             st.remote.address = Some("https://bilgisayar.local:26560".into());
             st.remote.print = smooth_core::remote::fingerprint(&std::array::from_fn(|i| i as u8 * 7));
             st.remote.paired = name == "remote-paired";

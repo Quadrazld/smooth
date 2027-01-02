@@ -822,6 +822,11 @@ pub struct RemoteCfg {
     pub browsers: bool,
     /// What the sound of this computer comes out of may be seen and chosen there.
     pub outputs: bool,
+    /// The lights of the panel may be seen there, and switched.
+    pub lights: bool,
+    /// The computer may be sent to sleep from there, or switched off.
+    pub sleep: bool,
+    pub off: bool,
 }
 
 /// The cards of the panel of lights in their order. They are learned from what the panel finds, and stay when a light is away for a while.

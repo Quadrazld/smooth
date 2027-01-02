@@ -106,7 +106,7 @@ pub fn wait(pid: u32, trial: bool) {
                     off = None;
                 }
                 Now::Off if trial => {
-                    say(&format!("Deneme. {}.", p.instead()), wake);
+                    say(&format!("Deneme. {}.", smooth_core::shutdown::instead(p.sleep)), wake);
                     off = None;
                 }
                 // A timer goes on when it is awake again.

@@ -57,23 +57,24 @@ impl Plan {
     }
     /// What is said so many minutes before.
     pub fn warning(&self, minutes: i64) -> String {
-        format!("Bilgisayar {minutes} dakika sonra {}", if self.sleep { "uyuyacak" } else { "kapanacak" })
+        let after = if minutes < 60 { format!("{minutes} dakika") } else { span(minutes) };
+        format!("Bilgisayar {after} sonra {}", if self.sleep { "uyuyacak" } else { "kapanacak" })
     }
     /// What is said when the moment has passed. One that was to sleep has slept.
     pub fn missed(&self) -> Option<[&'static str; 2]> {
         (!self.sleep).then_some(["Bilgisayar kapatılmadı", "Kapanma saati uykudayken geçti"])
     }
-    /// What a copy that is only tried out says instead of doing it.
-    pub fn instead(&self) -> &'static str {
-        if self.sleep {
-            "Bilgisayar şimdi uyurdu"
-        } else {
-            "Bilgisayar şimdi kapanırdı"
-        }
-    }
     /// Minutes left, the one that has begun included.
     pub fn minutes(&self, now: i64) -> i64 {
         ((self.at - now).max(0) + 59) / 60
+    }
+}
+/// What a copy that is only tried out says instead of doing it.
+pub fn instead(sleep: bool) -> &'static str {
+    if sleep {
+        "Bilgisayar şimdi uyurdu"
+    } else {
+        "Bilgisayar şimdi kapanırdı"
     }
 }
 /// `3 sa 59 dk`
@@ -99,6 +100,8 @@ mod tests {
     }
     #[test]
     fn a_short_time_needs_no_word_at_once() {
+        assert_eq!(Plan::new(0, 60, true).warning(1), "Bilgisayar 1 dakika sonra uyuyacak");
+        assert_eq!(Plan::new(0, 5400, false).warning(90), "Bilgisayar 1 sa 30 dk sonra kapanacak");
         let mut p = Plan::new(0, 300, false);
         assert_eq!((p.look(0), p.next(0), p.look(240)), (Now::Wait, 240, Now::Warn(1)));
         let mut p = Plan::new(0, 5, false);

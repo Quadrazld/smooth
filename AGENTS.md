@@ -125,7 +125,7 @@ Wheel on the pill and the status is volume (Ctrl: only the song). Do not take ge
 - Do not touch the rules around `--restore` and `--try`. The taskbar must come back after a kill at any moment.
 - **Music island and pill:** the user's favourite. Do not change how it looks or cover the words of a song unless asked to.
 - **Security:** nothing to the internet without the user knowing; keys, codes and tokens never in config, log, tooltip, error text or a reply; no user text to a shell; the remote only in the
-  home network, encrypted, off by default, for music only, dead while the PC is locked. Tell the user of any new risk, in plain words, before building it.
+  home network, encrypted, off by default, for music, lights, sleep and shutdown only, dead while the PC is locked. Tell the user of any new risk, in plain words, before building it.
 - Discord: only the official local interface. Aeri: only its local address and the files already read. Phone Link's database is not read. Devices are only read, never written to. A sleeping mouse is not woken.
 - The updater only knows this fork (`release::REPO`), never the original project.
 - **This repository is public.** No names, addresses, home paths, room, bank or payment details in code, tests, texts or commits.

@@ -853,8 +853,15 @@ impl App {
         }
     }
     /// The bridge is asked only while the panel of the lights is open.
+    /// Somebody looks at the lights, here or on the phone, or something is still being done to them.
+    fn lamps_wanted(&self) -> bool {
+        self.sync.is_some()
+            || !self.unlit.is_empty()
+            || self.visible && (self.st.lamps.dial.is_some() || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights)))
+            || self.page_lights()
+    }
     fn follow_hue(&mut self) {
-        let open = self.sync.is_some() || !self.unlit.is_empty() || self.visible && (self.st.lamps.dial.is_some() || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights)));
+        let open = self.lamps_wanted();
         if !open {
             self.st.lamps.tints = None;
             // What was asked for last is still sent.
@@ -1161,7 +1168,7 @@ impl App {
     }
     /// The same for the lights of Govee, which are looked for each time.
     fn follow_govee(&mut self) {
-        let open = self.sync.is_some() || !self.unlit.is_empty() || self.visible && (self.st.lamps.dial.is_some() || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Lights)));
+        let open = self.lamps_wanted();
         if !open || !self.st.cfg.govee.on {
             if self.govee.take().is_some() {
                 (self.st.lamps.govee, self.st.lamps.govee_taken, self.st.lamps.govee_stopped) = (None, false, false);
@@ -4810,6 +4817,27 @@ impl App {
         self.look_off();
         self.dirty |= topic::TIMER;
     }
+    /// It can be called off with a click.
+    pub fn warn_off(&mut self, said: &str) {
+        self.say(said, "İptal etmek için tıkla");
+        if let Some(t) = &mut self.st.toast {
+            t.to = To::Home;
+        }
+    }
+    fn go_off(&mut self, sleep: bool) {
+        self.dirty |= topic::TIMER;
+        // A copy that is only tried out leaves the computer alone.
+        if self.run.hands_off {
+            return self.say("Deneme", shutdown::instead(sleep));
+        }
+        self.close(false);
+        if sleep {
+            return util::session::sleep();
+        }
+        self.save();
+        // Not by force: a program with something unsaved may still object, and Windows asks about it.
+        util::session::shut_down();
+    }
     fn look_off(&mut self) {
         let now = util::now();
         let Some(p) = &mut self.st.off else { return };
@@ -4817,10 +4845,7 @@ impl App {
             shutdown::Now::Wait => {}
             shutdown::Now::Warn(m) => {
                 let said = p.warning(m);
-                self.say(&said, "İptal etmek için tıkla");
-                if let Some(t) = &mut self.st.toast {
-                    t.to = To::Home;
-                }
+                self.warn_off(&said);
             }
             shutdown::Now::Missed => {
                 let said = p.missed();
@@ -4830,21 +4855,9 @@ impl App {
                 }
             }
             shutdown::Now::Off => {
-                let (sleep, instead) = (p.sleep, p.instead());
+                let sleep = p.sleep;
                 self.st.off = None;
-                self.dirty |= topic::TIMER;
-                // A copy that is only tried out leaves the computer alone.
-                if self.run.hands_off {
-                    self.say("Deneme", instead);
-                    return;
-                }
-                self.close(false);
-                if sleep {
-                    return util::session::sleep();
-                }
-                self.save();
-                // Not by force: a program with something unsaved may still object, and Windows asks about it.
-                util::session::shut_down();
+                return self.go_off(sleep);
             }
         }
         self.dirty |= topic::TIMER;

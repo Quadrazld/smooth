@@ -5,7 +5,7 @@ use crate::state::*;
 use crate::views::topic;
 use smooth_core::playlist::{self, List};
 use smooth_core::remote::{self as rules, Ask, Kept, Now, Part, Said};
-use smooth_core::{aeri, door, song};
+use smooth_core::{aeri, door, hue, shutdown, song};
 use smooth_platform::{self as os, image, media, remote};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
@@ -29,6 +29,8 @@ pub struct Page {
     bare: bool,
     /// Its bars dance, and when they were last told how.
     waves: bool,
+    /// It shows what it may do with the computer itself.
+    pc: bool,
     /// The highest each bar has been since the page heard of them.
     highest: [f32; os::audio::BANDS],
     danced: Option<Instant>,
@@ -126,7 +128,7 @@ impl App {
         }
     }
     fn close_remote(&mut self) {
-        (self.page.line, self.page.watched, self.page.waves, self.st.remote.code) = (None, false, false, None);
+        (self.page.line, self.page.watched, self.page.waves, self.page.pc, self.st.remote.code) = (None, false, false, false, None);
         self.cancel(Tick::Code);
         self.dirty |= topic::VIEW;
     }
@@ -185,11 +187,11 @@ impl App {
         match h {
             Heard::Asked(a, back) => self.page_asks(a, back),
             Heard::Watched(on) => {
-                (self.page.watched, self.page.bare, self.page.waves) = (on, on, self.page.waves && on);
+                (self.page.watched, self.page.bare, self.page.waves, self.page.pc) = (on, on, self.page.waves && on, self.page.pc && on);
                 // What is only known for the page is not needed without it.
                 self.page.cover.1 = None;
                 self.watch_mixer();
-                self.dirty |= topic::MEDIA | topic::LYRICS | topic::SOUND;
+                self.dirty |= topic::MEDIA | topic::LYRICS | topic::SOUND | topic::LAMPS;
             }
             Heard::Paired(phone) => {
                 let Some(mut k) = self.page.kept.take() else { return };
@@ -402,9 +404,57 @@ impl App {
         let p = self.page_player()?;
         self.st.track.as_ref().filter(|t| t.app == p.app)
     }
+    /// Are the lights to be seen there? Not while the computer is locked, as then nothing can be.
+    pub fn page_lights(&self) -> bool {
+        self.page.watched && self.page.pc && self.st.cfg.remote.lights && os::door::unlocked()
+    }
+    /// What the phone may do with the computer itself, and how things are.
+    fn page_pc(&self) -> rules::Pc {
+        let smooth_core::config::RemoteCfg { lights, sleep, off, .. } = self.st.cfg.remote;
+        let lamps = lights.then(|| self.st.phone_lamps());
+        let why = if lamps.as_ref().is_some_and(|l| l.is_empty()) { self.st.no_lamps() } else { "" };
+        rules::Pc { lights: lamps, why, sleep, off, ..Default::default() }.plans(self.st.off.as_ref())
+    }
+    /// Each has its own switch in the settings, and is looked at here: the page is not to be trusted with that.
+    fn pc_asks(&mut self, a: Ask) -> Said {
+        const NOT: &str = "Bilgisayarda ayarlardan kapalı";
+        let cfg = self.st.cfg.remote.clone();
+        let may = self.page_pc();
+        let sleeps = matches!(a, Ask::Doze(_));
+        match a {
+            Ask::Pc(on) => {
+                self.page.pc = on;
+                self.dirty |= topic::LAMPS;
+            }
+            Ask::Light(..) if !cfg.lights => return Said::new(false, NOT),
+            Ask::Light(id, on) => {
+                // Only a card that is on show there, so what is hidden here cannot be switched.
+                if !may.lights.iter().flatten().any(|l| l.id == id) {
+                    return Said::new(false, "Bu ışık şu an bulunamıyor");
+                }
+                self.light(hue::Target::Group(id), hue::Change::On(on));
+            }
+            Ask::Doze(m) | Ask::Off(m) if (if sleeps { cfg.sleep } else { cfg.off }) => {
+                let p = shutdown::Plan::new(os::util::now(), m as i64 * 60, sleeps);
+                self.plan_off(Some(p));
+                // Whoever sits here did not ask for it.
+                self.warn_off(&p.warning(m as i64));
+            }
+            Ask::Stay if may.at != 0 => self.plan_off(None),
+            Ask::Stay if self.st.off.is_none() => {}
+            _ => return Said::new(false, NOT),
+        }
+        Said::new(true, "")
+    }
     /// Put up what has changed. Nothing is done here while nobody looks.
     pub fn show_page(&mut self, dirty: u32) {
-        if !self.page.watched || !self.page.bare && dirty & (topic::MEDIA | topic::LYRICS | topic::SOUND | topic::PILL | topic::VIEW) == 0 {
+        if !self.page.watched {
+            return;
+        }
+        if let Some(l) = self.page.line.as_ref().filter(|_| self.page.bare || dirty & (topic::LAMPS | topic::TIMER | topic::VIEW) != 0) {
+            l.board().put(Part::Pc, serde_json::to_string(&self.page_pc()).unwrap_or_default());
+        }
+        if !self.page.bare && dirty & (topic::MEDIA | topic::LYRICS | topic::SOUND | topic::PILL | topic::VIEW) == 0 {
             return;
         }
         let bare = std::mem::take(&mut self.page.bare);
@@ -613,6 +663,7 @@ impl App {
                 }
                 None => Said::new(false, "Bu ses çıkışı artık yok"),
             },
+            a @ (Ask::Pc(_) | Ask::Light(..) | Ask::Doze(_) | Ask::Off(_) | Ask::Stay) => self.pc_asks(a),
             Ask::Browsers(on) => {
                 self.set(|c| c.remote.browsers = on);
                 self.dirty |= topic::MEDIA | topic::VIEW;
