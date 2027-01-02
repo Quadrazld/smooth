@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.0.8
+
+### Düzeltilen
+
+- Senkron sürerken ışıkların yüzdesini değiştirsen de senkron kapanınca başlamadan önceki yüzdelerine dönerler. Yüzde 20'deyken başlatıp 100'e çıkardıysan yine 20 olur. Hue ve Govee için geçerli.
+
 ## 2.0.7
 
 ### Yeni

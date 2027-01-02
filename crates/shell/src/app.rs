@@ -49,7 +49,7 @@ struct Sync {
     last: Option<Box<os::ambient::Shades>>,
 }
 impl Sync {
-    /// Somebody turns a light by hand: `t`, which may be a room of these lights. Its level is from now on how bright it may become,
+    /// Somebody turns a light by hand: `t`, which may be a room of these lights. Until the end its level is how bright it may become,
     /// switched off it stays dark while the others go on, and anything else takes it out. `false` when none is left.
     fn hears(&mut self, t: &smooth_core::hue::Target, room: &[String], c: smooth_core::hue::Change) -> bool {
         use smooth_core::hue::{Change, Target};
@@ -80,7 +80,7 @@ impl Sync {
 struct Synced {
     to: smooth_core::hue::Target,
     was: smooth_core::hue::Light,
-    /// As bright as it may become.
+    /// As bright as it may become while it goes with the screen. Afterwards it has the level it `was` at.
     top: f32,
     /// It hears its colours from the eye itself.
     quick: bool,
@@ -94,15 +94,15 @@ impl Synced {
     /// a lamp, and then it had its colour back but not its level.
     fn back(&self, again: bool) -> Vec<smooth_core::hue::Change> {
         use smooth_core::hue::{Change, Target};
-        let level = self.was.level.map(|_| self.top);
+        let level = self.was.level;
         match (&self.to, self.was.tint) {
             _ if again && self.out => vec![Change::On(false)],
             // Colour and level are for the next time. A lamp of Govee might be lit by them.
-            (Target::Light(_), Some(t)) if self.out && level.is_some() => vec![Change::On(false), Change::Both(t, self.top)],
+            (Target::Light(_), Some(t)) if self.out && level.is_some() => vec![Change::On(false), Change::Both(t, level.unwrap_or(1.0))],
             _ if self.out => self.pair().then_some(Change::Sides(None)).into_iter().chain([Change::On(false)]).collect(),
             (Target::Light(_), Some(t)) if level.is_some() => {
                 // A bridge that takes the lamp to be there already may keep the order to itself, so it is a different one.
-                let v = self.top - if again { 0.0 } else { 0.01 };
+                let v = level.unwrap_or(1.0) - if again { 0.0 } else { 0.01 };
                 vec![Change::Both(t, v.max(0.01))]
             }
             (_, tint) => {
@@ -1357,10 +1357,10 @@ impl App {
         let main = self.st.cfg.lights.screen == smooth_core::config::LitBy::Main;
         let lamps: Vec<_> = lamps
             .into_iter()
-            .map(|(to, was)| match before.iter().find(|b| b.to == to) {
-                // It is not quite back yet, so how it is now is not how it was.
-                Some(b) => Synced { to, top: b.top, quick: false, out: !was.on, right: false, was: b.was.clone() },
-                None => Synced { to, top: was.level.unwrap_or(1.0).max(0.05), quick: false, out: !was.on, right: false, was },
+            .map(|(to, now)| {
+                // One that is not quite back yet was not as it is now.
+                let was = before.iter().find(|b| b.to == to).map_or_else(|| now.clone(), |b| b.was.clone());
+                Synced { to, top: was.level.unwrap_or(1.0).max(0.05), quick: false, out: !now.on, right: false, was }
             })
             .collect();
         let lights: std::collections::HashMap<_, _> = lamps.iter().filter(|l| matches!(l.to, Target::Light(_))).map(|l| (l.was.id.clone(), l.most())).collect();
@@ -1483,7 +1483,7 @@ impl App {
     }
     fn unlit_hears(&mut self, home: &smooth_core::hue::Home) {
         for l in self.unlit.iter_mut().filter(|l| home.state(&l.to).is_some()) {
-            l.right = home.is(&l.to, !l.out, l.was.level.map(|_| l.top));
+            l.right = home.is(&l.to, !l.out, l.was.level);
         }
     }
     pub fn pair_hue(&mut self) {
@@ -5112,7 +5112,8 @@ mod tests {
         use smooth_core::tint::Tint;
         let lamp = |to: Target, name: &str, on: bool| Synced {
             to,
-            top: 0.47,
+            // Turned up by hand while it went with the screen: that was only for then.
+            top: 1.0,
             quick: true,
             out: !on,
             right: false,
